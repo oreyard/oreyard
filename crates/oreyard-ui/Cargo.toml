@@ -1,0 +1,10 @@
+[package]
+name = "oreyard-ui"
+description = "Oreyard's own GPUI components"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+gpui.workspace = true
+unicode-segmentation.workspace = true

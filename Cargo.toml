@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/oreyard/oreyard-desktop"
+
+[workspace.dependencies]
+oreyard-ui = { path = "crates/oreyard-ui" }
+
+# GPUI, pinned to one exact revision so it never changes under us. This is Sonora's fork of
+# Zed's GPUI (Apache-2.0); the prototype decides whether we stay on it.
+gpui = { git = "https://github.com/sonorahq/gpui", rev = "439295d5c1e21682a704b93a6ade6a7d5a585ccd" }
+gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "439295d5c1e21682a704b93a6ade6a7d5a585ccd", features = [
+  "font-kit",
+  "wayland",
+  "x11",
+] }
+
+async-channel = "2.5"
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+unicode-segmentation = "1.13"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# GPUI is far too slow without optimisation, so the libraries are optimised even in debug
+# builds; our own code stays quick to compile.
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
