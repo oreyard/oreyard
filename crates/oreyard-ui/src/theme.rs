@@ -1,4 +1,4 @@
-//! The colours, fonts and sizes every component uses.
+//! The colours, fonts and sizes every component uses: the Oreyard look, orange ore on slate.
 
 use gpui::{App, Global, Hsla, Pixels, SharedString, px, rgb, rgba};
 
@@ -7,47 +7,69 @@ use gpui::{App, Global, Hsla, Pixels, SharedString, px, rgb, rgba};
 pub struct Theme {
     /// The window behind everything.
     pub background: Hsla,
-    /// Cards, fields and plain buttons.
+    /// The sidebar, a little darker than the background.
+    pub sidebar: Hsla,
+    /// Behind the console's text, darker still.
+    pub console: Hsla,
+    /// Cards and fields.
     pub surface: Hsla,
-    pub surface_hover: Hsla,
+    /// Plain buttons, and a card or row under the mouse.
+    pub surface_raised: Hsla,
     pub border: Hsla,
     pub text: Hsla,
-    /// Less important text: hints, placeholders, labels.
+    /// Less important text: hints, labels, times.
     pub text_muted: Hsla,
-    /// Oreyard orange: the main button, progress, the text cursor.
+    /// Text that should almost fade away.
+    pub text_faint: Hsla,
+    /// Oreyard orange: the one main button per screen, progress, focus.
     pub accent: Hsla,
     pub accent_hover: Hsla,
     /// Text on top of the accent colour.
     pub accent_text: Hsla,
     /// Selected text in a field.
     pub selection: Hsla,
-    /// The font for everything except the console.
+    /// Good news: running, joined.
+    pub success: Hsla,
+    /// Something is happening, or a warning: starting, stopping, lagging.
+    pub busy: Hsla,
+    /// Bad news: a crash or an error.
+    pub danger: Hsla,
+    /// The font for everything except the console (Inter, packed into the app).
     pub font: SharedString,
-    /// A font where every letter is equally wide, for the console.
+    /// The console's font, every letter equally wide (JetBrains Mono, packed into the app).
     pub mono_font: SharedString,
-    /// How round the corners are.
+    /// Corners of cards.
     pub radius: Pixels,
+    /// Corners of buttons and fields.
+    pub radius_small: Pixels,
 }
 
 impl Global for Theme {}
 
 impl Theme {
-    /// The dark theme, in the colours of the Oreyard logo: orange ore on slate.
+    /// The dark theme, in the colours of the Oreyard logo.
     pub fn dark() -> Theme {
         Theme {
             background: rgb(0x1e222b).into(),
+            sidebar: rgb(0x191c24).into(),
+            console: rgb(0x15181f).into(),
             surface: rgb(0x2a303c).into(),
-            surface_hover: rgb(0x343b49).into(),
+            surface_raised: rgb(0x343b49).into(),
             border: rgb(0x3a4150).into(),
             text: rgb(0xe8eaee).into(),
             text_muted: rgb(0x9aa1ae).into(),
+            text_faint: rgb(0x6b7280).into(),
             accent: rgb(0xf0752b).into(),
             accent_hover: rgb(0xf7a23e).into(),
             accent_text: rgb(0x1e222b).into(),
             selection: rgba(0xf0752b55).into(),
-            font: ".SystemUIFont".into(),
-            mono_font: MONO_FONT.into(),
-            radius: px(6.),
+            success: rgb(0x5cc46b).into(),
+            busy: rgb(0xffc24b).into(),
+            danger: rgb(0xe5534b).into(),
+            font: "Inter".into(),
+            mono_font: "JetBrains Mono".into(),
+            radius: px(12.),
+            radius_small: px(8.),
         }
     }
 
@@ -56,12 +78,3 @@ impl Theme {
         cx.global::<Theme>()
     }
 }
-
-// GPUI finds fonts by their exact name, so each system gets one it always has.
-// Later the app will carry its own font, so it looks the same everywhere.
-#[cfg(target_os = "windows")]
-const MONO_FONT: &str = "Consolas";
-#[cfg(target_os = "macos")]
-const MONO_FONT: &str = "Menlo";
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-const MONO_FONT: &str = "Noto Sans Mono";

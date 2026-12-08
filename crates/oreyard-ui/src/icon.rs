@@ -1,0 +1,67 @@
+//! Small pictures: the icons on buttons, and the Oreyard diamond.
+
+use gpui::{App, Hsla, Pixels, Window, prelude::*, px, svg};
+
+/// Every icon the app has. Each is an SVG in `assets/icons/`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconName {
+    Check,
+    Copy,
+    Diamond,
+    Play,
+    Plus,
+    Stop,
+}
+
+impl IconName {
+    fn path(self) -> &'static str {
+        match self {
+            IconName::Check => "icons/check.svg",
+            IconName::Copy => "icons/copy.svg",
+            IconName::Diamond => "icons/diamond.svg",
+            IconName::Play => "icons/play.svg",
+            IconName::Plus => "icons/plus.svg",
+            IconName::Stop => "icons/stop.svg",
+        }
+    }
+}
+
+/// An icon, in the text colour unless given one. GPUI draws an SVG as a shape and paints it
+/// in one colour, so one file serves every colour.
+#[derive(IntoElement)]
+pub struct Icon {
+    name: IconName,
+    size: Pixels,
+    color: Option<Hsla>,
+}
+
+impl Icon {
+    pub fn new(name: IconName) -> Icon {
+        Icon {
+            name,
+            size: px(16.),
+            color: None,
+        }
+    }
+
+    pub fn size(mut self, size: Pixels) -> Icon {
+        self.size = size;
+        self
+    }
+
+    pub fn color(mut self, color: Hsla) -> Icon {
+        self.color = Some(color);
+        self
+    }
+}
+
+impl RenderOnce for Icon {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let color = self.color.unwrap_or_else(|| window.text_style().color);
+        svg()
+            .path(self.name.path())
+            .size(self.size)
+            .flex_none()
+            .text_color(color)
+    }
+}

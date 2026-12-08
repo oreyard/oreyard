@@ -1,0 +1,62 @@
+//! One tab in a row of tabs, like "Overview" or "Console".
+
+use gpui::{App, ClickEvent, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
+
+use crate::Theme;
+
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// A tab. The selected one is bright with an orange line under it.
+#[derive(IntoElement)]
+pub struct Tab {
+    id: ElementId,
+    label: SharedString,
+    selected: bool,
+    on_click: Option<OnClick>,
+}
+
+impl Tab {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool) -> Tab {
+        Tab {
+            id: id.into(),
+            label: label.into(),
+            selected,
+            on_click: None,
+        }
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Tab {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Tab {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::of(cx);
+        let (text, line) = if self.selected {
+            (theme.text, theme.accent)
+        } else {
+            (theme.text_muted, gpui::transparent_black())
+        };
+        let hover = theme.text;
+        let tab = div()
+            .id(self.id)
+            .py_3()
+            .border_b(px(2.))
+            .border_color(line)
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(text)
+            .cursor_pointer()
+            .hover(move |style| style.text_color(hover))
+            .child(self.label);
+        match self.on_click {
+            Some(on_click) => tab.on_click(on_click),
+            None => tab,
+        }
+    }
+}

@@ -7,8 +7,10 @@ repository.workspace = true
 
 [dependencies]
 async-channel.workspace = true
+ctrlc.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+oreyard-core.workspace = true
 oreyard-ui.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

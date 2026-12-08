@@ -1,0 +1,437 @@
+//! The window's frame: the server list on the left, and for the chosen server its header and
+//! tabs, with the chosen tab below.
+
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Subscription, Window, div,
+    prelude::*, px,
+};
+use oreyard_ui::{Button, Icon, IconName, InputEvent, Tab, TextInput, Theme, status_dot};
+
+use crate::servers::{ServerEntry, Servers};
+use crate::views::{console_page, home, status};
+
+/// The tabs of a server. More come in the next steps (Friends, Backups, Settings).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Console,
+}
+
+pub struct Shell {
+    pub(crate) servers: Entity<Servers>,
+    /// The server chosen in the sidebar, by name.
+    selected: Option<String>,
+    pub(crate) page: Page,
+    /// The Console tab's command box. One for the window; it types into the chosen server.
+    pub(crate) command: Entity<TextInput>,
+    /// "Copied" shows on the invite button for a moment after copying.
+    pub(crate) copied: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Shell {
+    pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
+        let command =
+            cx.new(|cx| TextInput::new("Type a command, like say hello or time set day", cx));
+        let subscriptions = vec![
+            // Redraw whenever the servers change.
+            cx.observe(&servers, |_shell, _servers, cx| cx.notify()),
+            // When the window comes to the front, read the list again: a server may have been
+            // made or started from a terminal meanwhile.
+            cx.observe_window_activation(window, |shell, window, cx| {
+                if window.is_window_active() {
+                    shell.servers.update(cx, |servers, cx| servers.refresh(cx));
+                }
+            }),
+            // Enter in the command box sends the command to the chosen server.
+            cx.subscribe(&command, |shell, _input, event: &InputEvent, cx| {
+                let InputEvent::Submit(text) = event;
+                shell.send(text, cx);
+            }),
+        ];
+        let mut shell = Shell {
+            servers,
+            selected: None,
+            page: Page::Overview,
+            command,
+            copied: false,
+            _subscriptions: subscriptions,
+        };
+        shell.dev_start(cx);
+        shell
+    }
+
+    /// For developing only (debug builds): `OREYARD_DEV_START=<server>` starts that server and
+    /// `OREYARD_DEV_PAGE=console` opens the Console tab, so screens can be checked without
+    /// clicking. Release builds leave this out entirely.
+    #[cfg(debug_assertions)]
+    fn dev_start(&mut self, cx: &mut Context<Shell>) {
+        if let Ok(name) = std::env::var("OREYARD_DEV_START") {
+            self.selected = Some(name.clone());
+            self.servers
+                .update(cx, |servers, cx| servers.start(&name, cx));
+        }
+        if std::env::var("OREYARD_DEV_PAGE").as_deref() == Ok("console") {
+            self.page = Page::Console;
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn dev_start(&mut self, _cx: &mut Context<Shell>) {}
+
+    /// The chosen server's name; the first server if none was chosen (or it's gone).
+    pub(crate) fn selected_name(&self, cx: &gpui::App) -> Option<String> {
+        let servers = self.servers.read(cx);
+        self.selected
+            .as_ref()
+            .filter(|name| servers.entry(name).is_some())
+            .cloned()
+            .or_else(|| servers.entries.first().map(|e| e.server.name.clone()))
+    }
+
+    pub(crate) fn send(&mut self, command: &str, cx: &mut Context<Shell>) {
+        if let Some(name) = self.selected_name(cx) {
+            self.servers
+                .update(cx, |servers, cx| servers.send(&name, command, cx));
+        }
+    }
+
+    pub(crate) fn show(&mut self, page: Page, cx: &mut Context<Shell>) {
+        self.page = page;
+        cx.notify();
+    }
+
+    /// Copies text and shows "Copied" on the button for two seconds.
+    pub(crate) fn copy(&mut self, text: String, cx: &mut Context<Shell>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.copied = true;
+        cx.notify();
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.copied = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn sidebar(&self, selected: Option<&str>, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+        let theme = Theme::of(cx).clone();
+        let servers = self.servers.read(cx);
+        let items: Vec<AnyElement> = servers
+            .entries
+            .iter()
+            .map(|entry| {
+                let name = entry.server.name.clone();
+                let is_selected = selected == Some(name.as_str());
+                let (word, color) = status::label(&entry.status, &theme);
+                let running = color == theme.success || color == theme.busy;
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("side-{name}"))))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px_3()
+                    .py(px(10.))
+                    .rounded(theme.radius_small)
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(is_selected, |item| {
+                        item.bg(theme.surface).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!is_selected, |item| {
+                        item.hover(|style| style.bg(theme.background))
+                    })
+                    .child(status_dot(if running { color } else { theme.text_faint }))
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .when(running, |item| {
+                        item.child(div().text_xs().text_color(theme.text_muted).child(word))
+                    })
+                    .on_click(cx.listener(move |shell, _event, _window, cx| {
+                        shell.selected = Some(name.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .w(px(232.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_5()
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.surface)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px_3()
+                    .pb_5()
+                    .child(logo(&theme))
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Oreyard"),
+                    ),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .pb(px(6.))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_muted)
+                    .child("YOUR SERVERS"),
+            )
+            .children(items)
+    }
+
+    fn header(&self, entry: &ServerEntry, cx: &Context<Shell>) -> impl IntoElement + use<> {
+        let theme = Theme::of(cx).clone();
+        let config = &entry.server.config;
+        let name = entry.server.name.clone();
+        let (word, color) = status::label(&entry.status, &theme);
+        let servers = self.servers.clone();
+
+        let button = if entry.can_stop() {
+            Button::new("stop", "Stop")
+                .icon(IconName::Stop)
+                .on_click(move |_event, _window, cx| servers.update(cx, |s, cx| s.stop(&name, cx)))
+                .into_any_element()
+        } else if entry.can_start() {
+            Button::new("start", "Start")
+                .primary()
+                .icon(IconName::Play)
+                .on_click(move |_event, _window, cx| servers.update(cx, |s, cx| s.start(&name, cx)))
+                .into_any_element()
+        } else {
+            let busy = if entry.is_ours() { "Stop" } else { "Start" };
+            Button::new("busy", busy).disabled(true).into_any_element()
+        };
+
+        let initial = entry
+            .server
+            .name
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_default();
+
+        div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .size(px(56.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme.radius)
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_2xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.accent)
+                    .child(initial),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::BOLD)
+                            .truncate()
+                            .child(entry.server.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child(status_dot(color))
+                            .child(
+                                div()
+                                    .text_color(color)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(word),
+                            )
+                            .child(format!(
+                                "·  {} {}  ·  {} of memory",
+                                config.kind,
+                                config.version,
+                                status::memory(config.memory_mb)
+                            )),
+                    ),
+            )
+            .child(button)
+    }
+}
+
+/// The Oreyard diamond: orange, with a lighter one inside.
+pub fn logo(theme: &Theme) -> impl IntoElement + use<> {
+    div()
+        .relative()
+        .size(px(22.))
+        .flex_none()
+        .child(
+            Icon::new(IconName::Diamond)
+                .size(px(22.))
+                .color(theme.accent),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(5.5))
+                .left(px(5.5))
+                .child(Icon::new(IconName::Diamond).size(px(11.)).color(theme.busy)),
+        )
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let narrow = window.viewport_size().width < px(1000.);
+        let selected = self.selected_name(cx);
+        let sidebar = self.sidebar(selected.as_deref(), cx);
+
+        let servers = self.servers.read(cx);
+        let quitting = servers.quitting;
+        let error = servers.error.clone();
+        let main: AnyElement = match selected.as_deref().and_then(|name| servers.entry(name)) {
+            Some(entry) => {
+                let header = self.header(entry, cx).into_any_element();
+                let detail = status::detail(&entry.status).map(|text| {
+                    let border = if status::is_problem(&entry.status) {
+                        theme.danger
+                    } else {
+                        theme.border
+                    };
+                    div()
+                        .px_4()
+                        .py_3()
+                        .rounded(theme.radius_small)
+                        .border_1()
+                        .border_color(border)
+                        .text_sm()
+                        .child(text)
+                });
+                let content = match self.page {
+                    Page::Overview => home::render(self, narrow, cx).into_any_element(),
+                    Page::Console => console_page::render(self, cx).into_any_element(),
+                };
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .px(px(28.))
+                    .py_6()
+                    .child(header)
+                    .child(
+                        div()
+                            .flex()
+                            .gap_6()
+                            .border_b_1()
+                            .border_color(theme.surface)
+                            .child(
+                                Tab::new("tab-overview", "Overview", self.page == Page::Overview)
+                                    .on_click(cx.listener(|shell, _e, _w, cx| {
+                                        shell.show(Page::Overview, cx)
+                                    })),
+                            )
+                            .child(
+                                Tab::new("tab-console", "Console", self.page == Page::Console)
+                                    .on_click(cx.listener(|shell, _e, _w, cx| {
+                                        shell.show(Page::Console, cx)
+                                    })),
+                            ),
+                    )
+                    .children(detail)
+                    .child(div().flex_1().min_h_0().flex().flex_col().child(content))
+                    .into_any_element()
+            }
+            None => empty_state(error, &theme).into_any_element(),
+        };
+
+        div()
+            .size_full()
+            .flex()
+            .bg(theme.background)
+            .text_color(theme.text)
+            .font_family(theme.font.clone())
+            .child(sidebar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .when(quitting, |main| {
+                        main.child(
+                            div()
+                                .px_6()
+                                .py_3()
+                                .bg(theme.surface)
+                                .border_b_1()
+                                .border_color(theme.busy)
+                                .text_sm()
+                                .child("Stopping your servers and saving their worlds before Oreyard quits…"),
+                        )
+                    })
+                    .child(main),
+            )
+    }
+}
+
+fn empty_state(error: Option<String>, theme: &Theme) -> impl IntoElement + use<> {
+    let (title, text) = match error {
+        Some(error) => ("Couldn't read your servers".to_string(), error),
+        None => (
+            "You don't have a server yet".to_string(),
+            "For now, make one in a terminal with `oreyard new <name>`. The friendly setup comes in a later step.".to_string(),
+        ),
+    };
+    div().flex_1().flex().items_center().justify_center().child(
+        div()
+            .w(px(440.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_6()
+            .rounded(theme.radius)
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(div().text_sm().text_color(theme.text_muted).child(text)),
+    )
+}

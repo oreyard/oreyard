@@ -3,20 +3,34 @@
 //! Every component takes its colours, fonts and sizes from one [`Theme`], so the whole app
 //! looks like one thing and a colour changes in one place.
 
+mod assets;
+mod badge;
 mod button;
+mod card;
 mod console;
+mod icon;
 mod input;
+mod label;
 mod progress;
+mod tab;
 mod theme;
 
+pub use assets::Assets;
+pub use badge::Badge;
 pub use button::Button;
-pub use console::Console;
+pub use card::Card;
+pub use console::{Console, ConsoleLine, Tone, console_row};
+pub use icon::{Icon, IconName};
 pub use input::{InputEvent, TextInput};
+pub use label::{section_label, status_dot};
 pub use progress::ProgressBar;
+pub use tab::Tab;
 pub use theme::Theme;
 
-/// Sets up everything the components need: the theme and the text input's keys.
+/// Sets up everything the components need: the fonts, the theme and the text field's keys.
+/// The app must also be started with `.with_assets(Assets)`, for the icons.
 pub fn init(cx: &mut gpui::App) {
+    assets::load_fonts(cx);
     cx.set_global(Theme::dark());
     input::bind_keys(cx);
 }

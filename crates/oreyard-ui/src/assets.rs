@@ -1,0 +1,56 @@
+//! Files packed into the program itself: the fonts and the icons. Packing them in means the
+//! app looks the same on every PC, whatever fonts it has installed.
+
+use std::borrow::Cow;
+
+use gpui::{App, AssetSource, Result, SharedString};
+
+/// Inter, the font for everything (SIL Open Font License, `assets/fonts/Inter-OFL.txt`).
+const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
+/// JetBrains Mono, for the console (SIL Open Font License, `assets/fonts/JetBrainsMono-OFL.txt`).
+const JETBRAINS_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono.ttf");
+
+/// `include_bytes!` copies each file into the program when it's compiled.
+const FILES: &[(&str, &[u8])] = &[
+    (
+        "icons/check.svg",
+        include_bytes!("../assets/icons/check.svg"),
+    ),
+    ("icons/copy.svg", include_bytes!("../assets/icons/copy.svg")),
+    (
+        "icons/diamond.svg",
+        include_bytes!("../assets/icons/diamond.svg"),
+    ),
+    ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
+    ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
+];
+
+/// Hands GPUI the packed files when it asks for one by path. Give it to the app with
+/// `application().with_assets(Assets)`.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(FILES
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(FILES
+            .iter()
+            .filter(|(name, _)| name.starts_with(path))
+            .map(|(name, _)| SharedString::from(*name))
+            .collect())
+    }
+}
+
+pub(crate) fn load_fonts(cx: &mut App) {
+    let fonts = vec![Cow::Borrowed(INTER), Cow::Borrowed(JETBRAINS_MONO)];
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        // The system's fonts still work, so this isn't worth stopping for.
+        eprintln!("Couldn't load Oreyard's fonts: {error}");
+    }
+}

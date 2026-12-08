@@ -101,14 +101,20 @@ impl TextInput {
         &self.content
     }
 
-    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+    /// Empties the field and gives back what was in it (e.g. for a Send button).
+    pub fn take(&mut self, cx: &mut Context<Self>) -> String {
         let text = self.content.to_string();
         self.content = SharedString::default();
         self.selected_range = 0..0;
         self.selection_reversed = false;
         self.marked_range = None;
-        cx.emit(InputEvent::Submit(text));
         cx.notify();
+        text
+    }
+
+    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        let text = self.take(cx);
+        cx.emit(InputEvent::Submit(text));
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
@@ -640,9 +646,10 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
+            .h(px(44.))
+            .items_center()
             .px_3()
-            .py_2()
-            .rounded(theme.radius)
+            .rounded(theme.radius_small)
             .border_1()
             .border_color(if focused { theme.accent } else { theme.border })
             .bg(theme.surface)
