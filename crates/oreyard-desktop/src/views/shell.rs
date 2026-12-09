@@ -9,12 +9,12 @@ use gpui::{
 };
 use oreyard_core::FriendChange;
 use oreyard_ui::{
-    Avatar, Button, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, status_dot,
+    Avatar, Button, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, fade, status_dot,
 };
 
 use crate::commands::{self, Suggestion};
 
-use crate::servers::{ServerEntry, Servers};
+use crate::servers::{ServerEntry, Servers, Status};
 use crate::views::people::server_icon;
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{backups, chat_page, console_page, friends, home, settings, status};
@@ -533,27 +533,28 @@ impl Shell {
                 let running = color == theme.success || color == theme.busy;
                 // The status sits on the icon's corner: green, yellow or red; none when off.
                 let badge = (running || color == theme.danger).then(|| {
-                    div()
-                        .absolute()
-                        .right(px(-3.))
-                        .bottom(px(-3.))
-                        .size(px(12.))
-                        .rounded_full()
-                        .border_2()
-                        .border_color(if is_selected {
-                            theme.surface
-                        } else {
-                            theme.sidebar
-                        })
-                        .bg(color)
+                    let state = format!("side-badge-{name}-{word}");
+                    fade(
+                        state,
+                        div()
+                            .absolute()
+                            .right(px(-3.))
+                            .bottom(px(-3.))
+                            .size(px(12.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(if is_selected {
+                                theme.surface
+                            } else {
+                                theme.sidebar
+                            })
+                            .bg(color),
+                    )
                 });
-                // While friends are on, the sidebar says how many: worth a look.
+                // The dot on the icon tells the state; words only when friends are on, which is
+                // worth a look. (A "Starting" here squeezed the name, then let it go again.)
                 let on = entry.activity.online().len();
-                let word = if on > 0 {
-                    format!("{on} on")
-                } else {
-                    word.to_string()
-                };
+                let friends_on = (on > 0).then(|| format!("{on} on"));
                 div()
                     .id(ElementId::Name(SharedString::from(format!("side-{name}"))))
                     .flex()
@@ -584,9 +585,15 @@ impl Shell {
                             .truncate()
                             .child(entry.server.title().to_string()),
                     )
-                    .when(running, |item| {
-                        item.child(div().text_xs().text_color(theme.text_muted).child(word))
-                    })
+                    .children(friends_on.map(|friends_on| {
+                        fade(
+                            format!("side-on-{name}"),
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child(friends_on),
+                        )
+                    }))
                     .on_click(cx.listener(move |shell, _event, _window, cx| {
                         shell.selected = Some(name.clone());
                         shell.confirm = None;
@@ -781,13 +788,14 @@ impl Shell {
                             .text_sm()
                             .text_color(theme.text_muted)
                             .child(status_dot(color))
-                            .child(
+                            .child(fade(
+                                format!("status-{word}"),
                                 div()
                                     .flex_none()
                                     .text_color(color)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(word),
-                            )
+                            ))
                             .child(
                                 div()
                                     .min_w_0()
@@ -796,15 +804,17 @@ impl Shell {
                             ),
                     ),
             )
-            // The address and the button wrap under the name together, never apart.
-            .child(
+            // The address and the button wrap under the name together, never apart. Start
+            // turning into the address and Stop fades, rather than jumping.
+            .child(fade(
+                format!("actions-{}", entry.is_running()),
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
                     .children(invite)
                     .child(button),
-            )
+            ))
     }
 }
 
@@ -829,21 +839,27 @@ impl Render for Shell {
         let main: AnyElement = match selected.as_deref().and_then(|name| servers.entry(name)) {
             Some(entry) => {
                 let header = self.header(entry, cx).into_any_element();
-                let detail = status::detail(&entry.status).map(|text| {
-                    let border = if status::is_problem(&entry.status) {
-                        theme.danger
-                    } else {
-                        theme.border
-                    };
-                    div()
-                        .px_4()
-                        .py_3()
-                        .rounded(theme.radius_small)
-                        .border_1()
-                        .border_color(border)
-                        .text_sm()
-                        .child(text)
-                });
+                // Only for states that last (a crash, a server started from a terminal). Getting
+                // ready to start takes a moment: a bar for it pushed the page down and back up,
+                // so its steps show in the Performance tile instead.
+                let preparing = matches!(entry.status, Status::Preparing(_));
+                let detail = status::detail(&entry.status)
+                    .filter(|_| !preparing)
+                    .map(|text| {
+                        let border = if status::is_problem(&entry.status) {
+                            theme.danger
+                        } else {
+                            theme.border
+                        };
+                        div()
+                            .px_4()
+                            .py_3()
+                            .rounded(theme.radius_small)
+                            .border_1()
+                            .border_color(border)
+                            .text_sm()
+                            .child(text)
+                    });
                 // Messages ("Riya can join now.") float over the bottom of the page instead
                 // of pushing it down: nothing moves under the pointer when they come and go.
                 let message = entry.message.clone().map(|message| {

@@ -15,7 +15,7 @@ use gpui::{
 use oreyard_core::{
     FeedItem, FeedKind, Oreyard, PcUsage, ProcessUsage, ServerState, Timestamp, WorldFacts,
 };
-use oreyard_ui::{Avatar, Card, Link, Theme, section_label};
+use oreyard_ui::{Avatar, Card, Link, Theme, fade, section_label};
 
 use crate::servers::{SAMPLES_KEPT, ServerEntry, Status, Task};
 use crate::views::shell::{Page, Shell};
@@ -187,8 +187,11 @@ fn columns(width: f32, min: f32) -> u16 {
 }
 
 /// One of the four numbers on top: a label, the number big, and a line under it.
+/// `state` names what the tile is showing ("Starting", "Smooth", …): when it changes, the
+/// new value fades in; when only the number moves, nothing fades.
 fn tile(
     label: &'static str,
+    state: &str,
     value: Div,
     below: Option<AnyElement>,
     cx: &Context<Shell>,
@@ -197,8 +200,15 @@ fn tile(
         .h(px(TILE_HEIGHT))
         .min_w_0()
         .child(section_label(label, cx))
-        .child(value.mt(px(10.)))
-        .children(below)
+        .child(fade(
+            format!("tile-{label}-{state}"),
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(value.mt(px(10.)))
+                .children(below),
+        ))
         .into_any_element()
 }
 
@@ -260,11 +270,18 @@ fn players_tile(
     };
     if phase == Phase::Elsewhere {
         let value = big("–", out_of, theme.text, theme);
-        return tile("Players", value, Some(sub("Can't be seen", theme)), cx);
+        return tile(
+            "Players",
+            "hidden",
+            value,
+            Some(sub("Can't be seen", theme)),
+            cx,
+        );
     }
     let on = entry.activity.online().len();
     tile(
         "Players",
+        "seen",
         big(on.to_string(), out_of, theme.text, theme),
         Some(sub(peak, theme)),
         cx,
@@ -301,9 +318,13 @@ fn performance_tile(
         Phase::Starting => (
             "Starting",
             theme.busy,
-            entry
-                .startup
-                .map_or(String::new(), |(step, _)| step.to_string()),
+            match &entry.status {
+                // Before Minecraft runs: finding or fetching Java, the server file.
+                Status::Preparing(step) => step.clone(),
+                _ => entry
+                    .startup
+                    .map_or(String::new(), |(step, _)| step.to_string()),
+            },
         ),
         Phase::Stopping => ("Stopping", theme.busy, "Saving the world".into()),
         Phase::Problem => (
@@ -327,6 +348,7 @@ fn performance_tile(
     };
     tile(
         "Performance",
+        word,
         big(word, None, color, theme),
         (!below.is_empty()).then(|| sub(below, theme)),
         cx,
@@ -348,9 +370,9 @@ fn memory_tile(
         .copied()
         .flatten()
         .map(|usage| usage.memory_mb);
-    let value = match used.filter(|_| phase.running()) {
-        Some(used) => gb(used),
-        None => status::memory(entry.server.config.memory_mb),
+    let (state, value) = match used.filter(|_| phase.running()) {
+        Some(used) => ("used", gb(used)),
+        None => ("given", status::memory(entry.server.config.memory_mb)),
     };
     let free = pc.map(|pc| pc.memory_total_mb.saturating_sub(pc.memory_used_mb));
     let below = free.map(|free| {
@@ -366,6 +388,7 @@ fn memory_tile(
     });
     tile(
         "Server memory",
+        state,
         big(value, None, theme.text, theme),
         below,
         cx,
@@ -379,11 +402,18 @@ fn time_tile(entry: &ServerEntry, phase: Phase, now: Timestamp, cx: &Context<She
         let started = entry.activity.started();
         let value = started.map_or("–".to_string(), |started| time::duration(now - started));
         let below = started.map(|started| sub(format!("Since {}", time::clock(started)), &theme));
-        return tile("On for", big(value, None, theme.text, &theme), below, cx);
+        return tile(
+            "On for",
+            "",
+            big(value, None, theme.text, &theme),
+            below,
+            cx,
+        );
     }
     match entry.activity.last_run() {
         Some(run) => tile(
             "Last on",
+            "",
             big(
                 capitalized(&time::ago_short(run.end, now)),
                 None,
@@ -398,6 +428,7 @@ fn time_tile(entry: &ServerEntry, phase: Phase, now: Timestamp, cx: &Context<She
         ),
         None => tile(
             "Last on",
+            "",
             big("Not yet", None, theme.text, &theme),
             None,
             cx,
@@ -827,7 +858,10 @@ fn people_card(
             ),
             cx,
         ))
-        .child(body)
+        .child(fade(
+            format!("people-{}", phase.running()),
+            div().flex().flex_col().min_h_0().child(body),
+        ))
         .into_any_element()
 }
 
