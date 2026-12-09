@@ -36,16 +36,11 @@ pub fn detail(status: &Status) -> Option<String> {
     match status {
         Status::Preparing(message) => Some(message.clone()),
         Status::RunningElsewhere { pid } => Some(format!(
-            "Started from a terminal (process {pid}). Stop it there with Ctrl+C."
+            "Started from a terminal (process {pid}): stop it there."
         )),
-        Status::Live(ServerState::Starting) => {
-            Some("Loading the world. Friends can join once it says Running.".into())
-        }
         Status::Live(ServerState::Crashed { code }) => Some(match code {
-            Some(code) => format!(
-                "It ended on its own with an error (exit code {code}). The Console tab shows why."
-            ),
-            None => "It ended on its own. The Console tab shows why.".into(),
+            Some(code) => format!("Stopped with an error (code {code})."),
+            None => "Stopped with an error.".into(),
         }),
         Status::Failed(message) => Some(message.clone()),
         _ => None,

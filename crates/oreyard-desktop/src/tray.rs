@@ -30,7 +30,7 @@ pub fn start(actions: Sender<TrayAction>) -> Option<impl Sized> {
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            vec![icon(32)]
+            crate::logo::tray_icons()
         }
 
         /// A left click shows the window.
@@ -75,28 +75,4 @@ pub fn start(actions: Sender<TrayAction>) -> Option<impl Sized> {
 #[cfg(not(target_os = "linux"))]
 pub fn start(_actions: Sender<TrayAction>) -> Option<()> {
     None
-}
-
-/// A placeholder icon until the real one is packed in: an orange diamond, like the ore in
-/// the logo. Pixels are ARGB, 4 bytes each, row by row.
-#[cfg(target_os = "linux")]
-fn icon(size: i32) -> ksni::Icon {
-    let mut data = Vec::with_capacity((size * size * 4) as usize);
-    let middle = size / 2;
-    for y in 0..size {
-        for x in 0..size {
-            let inside = (x - middle).abs() + (y - middle).abs() < middle - 1;
-            let pixel = if inside {
-                [0xff, 0xf0, 0x75, 0x2b]
-            } else {
-                [0, 0, 0, 0]
-            };
-            data.extend_from_slice(&pixel);
-        }
-    }
-    ksni::Icon {
-        width: size,
-        height: size,
-        data,
-    }
 }

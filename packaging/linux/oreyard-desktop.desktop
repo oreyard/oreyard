@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Oreyard
+Comment=Play Minecraft with your friends, on your own PC
+Exec=oreyard-desktop
+Icon=oreyard-desktop
+Terminal=false
+Categories=Game;
+StartupWMClass=oreyard-desktop

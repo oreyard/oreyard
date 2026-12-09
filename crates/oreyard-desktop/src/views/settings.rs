@@ -2,8 +2,8 @@
 //! deleting it. A few settings in plain words; everything else is in `server.properties`.
 
 use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
-use oreyard_core::{MIN_MEMORY_MB, max_server_memory_mb, total_memory_mb};
-use oreyard_ui::{Button, Card, Segmented, Slider, Stepper, Switch, Theme, section_label};
+use oreyard_core::{MIN_MEMORY_MB, max_server_memory_mb};
+use oreyard_ui::{Button, Card, Link, Segmented, Slider, Stepper, Switch, Theme, section_label};
 
 use crate::views::shell::{Confirm, Page, Shell};
 use crate::views::status;
@@ -212,9 +212,6 @@ pub fn render(
         .max(memory);
     let steps = ((max_memory - MIN_MEMORY_MB) / MEMORY_STEP_MB + 1) as usize;
     let at = (memory.saturating_sub(MIN_MEMORY_MB) / MEMORY_STEP_MB) as usize;
-    let pc = total_memory_mb()
-        .map(|total| format!("This PC has {}. ", status::memory(round_to_gb(total))))
-        .unwrap_or_default();
     let memory_card = Card::new()
         .gap_2()
         .child(section_label("Memory", cx))
@@ -231,20 +228,14 @@ pub fn render(
                 let _ = this.update(cx, |shell, cx| shell.set_memory(value, cx));
             }
         }))
-        .child(
-            div()
-                .text_xs()
-                .line_height(px(17.))
-                .text_color(theme.text_muted)
-                .child(format!(
-                    "{pc}More helps with many friends.{}",
-                    if running {
-                        " Used from the next start."
-                    } else {
-                        ""
-                    }
-                )),
-        );
+        .when(running, |card| {
+            card.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("Used from the next start."),
+            )
+        });
 
     // Everything else, and deleting.
     let confirm = shell.confirm.clone();
@@ -341,20 +332,11 @@ pub fn render(
                 })),
         ),
     };
-    let accent = theme.accent_hover;
-    let bright = theme.busy;
     let rest = Card::new()
         .gap(px(10.))
         .child(section_label("Everything else", cx))
         .child(
-            div()
-                .id("open-properties")
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(accent)
-                .cursor_pointer()
-                .hover(move |style| style.text_color(bright))
-                .child("Open server.properties")
+            Link::new("open-properties", "Open server.properties")
                 .on_click(move |_event, _window, cx| cx.open_with_system(&properties_file)),
         );
     let delete = div()
@@ -434,21 +416,4 @@ fn cancel_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
             shell.confirm = None;
             cx.notify();
         }))
-}
-
-/// The PC's memory as the box says it ("16 GB"), not the slightly smaller amount the system
-/// reports (15.5 GB, after what the graphics card takes).
-fn round_to_gb(mb: u32) -> u32 {
-    mb.div_ceil(1024) * 1024
-}
-
-#[cfg(test)]
-mod tests {
-    use super::round_to_gb;
-
-    #[test]
-    fn memory_as_on_the_box() {
-        assert_eq!(round_to_gb(15_872), 16_384);
-        assert_eq!(round_to_gb(16_384), 16_384);
-    }
 }

@@ -24,6 +24,8 @@ gpui_platform = { git = "https://github.com/sonorahq/gpui", rev = "439295d5c1e21
 async-channel = "2.5"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 ctrlc = { version = "3.5.4", features = ["termination"] }
+# PNG decoding for the logo (window and tray icons); the same version GPUI uses.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 unicode-segmentation = "1.13"
 

@@ -8,12 +8,14 @@ use gpui::{
     prelude::*, px,
 };
 use oreyard_core::FriendChange;
-use oreyard_ui::{Button, Icon, IconName, InputEvent, InputKey, Tab, TextInput, Theme, status_dot};
+use oreyard_ui::{
+    Avatar, Button, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, status_dot,
+};
 
 use crate::commands::{self, Suggestion};
 
 use crate::servers::{ServerEntry, Servers};
-use crate::views::people::{avatar, server_icon};
+use crate::views::people::server_icon;
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{backups, console_page, friends, home, settings, status};
 
@@ -93,8 +95,7 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
-        let command =
-            cx.new(|cx| TextInput::new("Type a command, like say hello or time set day", cx));
+        let command = cx.new(|cx| TextInput::new("Type a command", cx));
         let friend_name = cx.new(|cx| TextInput::new("Add a friend by their Minecraft name", cx));
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let subscriptions = vec![
@@ -564,21 +565,11 @@ impl Shell {
             )
             .children(items)
             .child(
-                div()
-                    .id("new-server")
+                Link::new("new-server", "New server")
+                    .icon(IconName::Plus)
                     .mt_1()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
                     .px_3()
                     .py(px(10.))
-                    .rounded(theme.radius_small)
-                    .text_sm()
-                    .text_color(theme.accent_hover)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.background))
-                    .child(Icon::new(IconName::Plus).size(px(16.)))
-                    .child("New server")
                     .on_click(
                         cx.listener(|shell, _event, window, cx| {
                             shell.open_setup(false, window, cx)
@@ -600,7 +591,7 @@ impl Shell {
                     .text_color(theme.text_muted)
                     .cursor_pointer()
                     .hover(|style| style.bg(theme.background))
-                    .child(avatar(&owner, 28., &theme))
+                    .child(Avatar::new(&owner, 28.))
                     .child(div().min_w_0().truncate().child(owner))
                     .on_click(
                         cx.listener(|shell, _event, window, cx| shell.open_setup(true, window, cx)),
@@ -697,24 +688,9 @@ impl Shell {
     }
 }
 
-/// The Oreyard diamond: orange, with a lighter one inside.
-pub fn logo(theme: &Theme) -> impl IntoElement + use<> {
-    div()
-        .relative()
-        .size(px(22.))
-        .flex_none()
-        .child(
-            Icon::new(IconName::Diamond)
-                .size(px(22.))
-                .color(theme.accent),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(5.5))
-                .left(px(5.5))
-                .child(Icon::new(IconName::Diamond).size(px(11.)).color(theme.busy)),
-        )
+/// The Oreyard logo, next to the name in the sidebar.
+pub fn logo(_theme: &Theme) -> impl IntoElement + use<> {
+    crate::logo::mark(26.)
 }
 
 impl Render for Shell {
@@ -873,11 +849,8 @@ fn empty_state(
 ) -> impl IntoElement + use<> {
     let can_make = error.is_none();
     let (title, text) = match error {
-        Some(error) => ("Couldn't read your servers".to_string(), error),
-        None => (
-            "You don't have a server yet".to_string(),
-            "Make a world, and play in it with your friends.".to_string(),
-        ),
+        Some(error) => ("Couldn't read your servers".to_string(), Some(error)),
+        None => ("You don't have a server yet".to_string(), None),
     };
     div().flex_1().flex().items_center().justify_center().child(
         div()
@@ -896,7 +869,7 @@ fn empty_state(
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(div().text_sm().text_color(theme.text_muted).child(text))
+            .children(text.map(|text| div().text_sm().text_color(theme.text_muted).child(text)))
             .when(can_make, |card| {
                 card.child(
                     div().pt_3().child(

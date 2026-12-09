@@ -2,6 +2,9 @@
 
 mod commands;
 mod console_lines;
+#[cfg(target_os = "linux")]
+mod desktop_entry;
+mod logo;
 mod servers;
 mod tray;
 mod views;
@@ -31,6 +34,9 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
             oreyard_ui::init(cx);
+            // The launcher, taskbar and window switcher show Oreyard's name and logo.
+            #[cfg(target_os = "linux")]
+            desktop_entry::install_in_background();
             let servers = cx.new(Servers::new);
             cx.set_global(AppServers(servers));
             open_window(cx);
@@ -84,6 +90,7 @@ fn open_window(cx: &mut App) {
         }),
         // On Linux this names the app to the desktop (taskbar icon, window rules).
         app_id: Some("oreyard-desktop".into()),
+        icon: logo::window_icon(),
         window_min_size: Some(size(px(800.), px(560.))),
         ..Default::default()
     };

@@ -2,15 +2,17 @@
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_core::FriendChange;
-use oreyard_ui::{Button, Card, IconName, Switch, Theme, section_label};
+use oreyard_ui::{Avatar, Button, Card, IconName, Switch, Theme};
 
-use crate::views::people::avatar;
 use crate::views::shell::Shell;
 use crate::views::time;
 
+/// The list never gets wider than this: names and their switches stay close on a big window.
+pub(crate) const LIST_MAX_WIDTH: f32 = 820.;
+
 pub fn render(
     shell: &mut Shell,
-    narrow: bool,
+    _narrow: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let theme = Theme::of(cx).clone();
@@ -36,22 +38,11 @@ pub fn render(
             .items_center()
             .gap_4()
             .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Anyone with the address can join right now"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.text_muted)
-                            .child("Turn on the list and only the friends you add can get in."),
-                    ),
+                div().flex_1().flex().flex_col().gap_1().child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Anyone with the address can join right now"),
+                ),
             )
             .child(
                 Button::new("whitelist-on", "Only let friends in")
@@ -127,7 +118,7 @@ pub fn render(
                 .py(px(10.))
                 .border_t_1()
                 .border_color(theme.surface_raised)
-                .child(avatar(&player, 36., &theme))
+                .child(Avatar::new(&player, 36.))
                 .child(
                     div()
                         .flex_1()
@@ -212,31 +203,11 @@ pub fn render(
                 .border_color(theme.surface_raised)
                 .text_sm()
                 .text_color(theme.text_muted)
-                .child("Nobody yet. Add each friend's exact Minecraft name above.")
+                .child("Nobody yet")
                 .into_any_element()
         } else {
             div().children(rows).into_any_element()
         });
-
-    let explain = |title: &'static str, text: &'static str| {
-        Card::new()
-            .gap(px(10.))
-            .child(section_label(title, cx))
-            .child(div().text_sm().line_height(px(21.)).child(text))
-    };
-
-    let side = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(explain(
-            "Only friends on this list",
-            "Anyone else who tries to join is turned away. Strangers can't get in, even with your address.",
-        ))
-        .child(explain(
-            "Admins",
-            "Can use commands in the game, like changing game mode or teleporting. Only pick friends you trust.",
-        ));
 
     // Cards are as tall as what's in them; the page scrolls when they don't fit.
     div()
@@ -248,16 +219,7 @@ pub fn render(
         .flex_col()
         .gap_4()
         .children(warning)
-        .child(if narrow {
-            div().flex().flex_col().gap_4().child(list).child(side)
-        } else {
-            div()
-                .flex()
-                .items_start()
-                .gap_4()
-                .child(div().flex_1().min_w_0().child(list))
-                .child(side.w(px(260.)).flex_none())
-        })
+        .child(div().max_w(px(LIST_MAX_WIDTH)).child(list))
         .into_any_element()
 }
 
@@ -272,7 +234,7 @@ fn adding_row(player: &str, theme: &Theme) -> AnyElement {
         .border_t_1()
         .border_color(theme.surface_raised)
         .opacity(0.6)
-        .child(avatar(player, 36., theme))
+        .child(Avatar::new(player, 36.))
         .child(
             div()
                 .flex_1()

@@ -10,10 +10,9 @@ use gpui::{
 use oreyard_core::{
     FeedKind, Oreyard, ServerState, WorldFacts, free_memory_mb, total_memory_mb, with_port,
 };
-use oreyard_ui::{Button, Card, Icon, IconName, ProgressBar, Theme, section_label};
+use oreyard_ui::{Avatar, Button, Card, Icon, IconName, Link, ProgressBar, Theme, section_label};
 
 use crate::servers::{ServerEntry, Status, Task};
-use crate::views::people::avatar;
 use crate::views::shell::{Page, Shell};
 use crate::views::time;
 
@@ -79,7 +78,7 @@ pub fn render(
     let side = vec![
         health(entry, facts, now, &theme, cx),
         world(entry, facts, owner.as_deref(), now, &theme, cx),
-        safe(entry, &shell.servers, now, &theme, cx),
+        safe(entry, &shell.servers, now, cx),
     ];
 
     let column = |cards: Vec<AnyElement>| div().flex().flex_col().gap_4().children(cards);
@@ -90,7 +89,7 @@ pub fn render(
         .overflow_y_scroll()
         .child(if narrow {
             column(main.into_iter().chain(side).collect())
-                .child(logs(entry, false, &theme, cx))
+                .child(logs(entry, false, cx))
                 .into_any_element()
         } else {
             // At least as tall as the page, so the logs can take the room left under the cards.
@@ -98,12 +97,7 @@ pub fn render(
                 .min_h_full()
                 .flex()
                 .gap_4()
-                .child(
-                    column(main)
-                        .flex_1()
-                        .min_w_0()
-                        .child(logs(entry, true, &theme, cx)),
-                )
+                .child(column(main).flex_1().min_w_0().child(logs(entry, true, cx)))
                 .child(column(side).w(px(280.)).flex_none())
                 .into_any_element()
         })
@@ -118,10 +112,8 @@ fn invite(
     theme: &Theme,
     cx: &Context<Shell>,
 ) -> AnyElement {
-    // On this PC itself the server is at `localhost` (with its port, if not the usual one).
-    let here = with_port("localhost", entry.port());
-    let address = lan_address.unwrap_or_else(|| here.clone());
-    let running = is_running(entry);
+    // Without a network, the server is still at `localhost` on this PC.
+    let address = lan_address.unwrap_or_else(|| with_port("localhost", entry.port()));
     let to_copy = address.clone();
     Card::new()
         .highlighted()
@@ -144,30 +136,20 @@ fn invite(
                         .child(address),
                 )
                 .child(
-                    Button::new("copy-address", if copied { "Copied" } else { "Copy address" })
-                        .primary()
-                        .icon(if copied {
-                            IconName::Check
-                        } else {
-                            IconName::Copy
-                        })
-                        .on_click(cx.listener(move |shell, _event, _window, cx| {
-                            shell.copy(to_copy.clone(), cx)
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(13.))
-                .text_color(theme.text_muted)
-                .child(if running {
-                    format!(
-                        "In Minecraft: Multiplayer → Add Server → paste. On this PC itself, use {here}."
+                    Button::new(
+                        "copy-address",
+                        if copied { "Copied" } else { "Copy address" },
                     )
-                } else {
-                    "Start the server, then friends on the same Wi-Fi can join with this address."
-                        .to_string()
-                }),
+                    .primary()
+                    .icon(if copied {
+                        IconName::Check
+                    } else {
+                        IconName::Copy
+                    })
+                    .on_click(cx.listener(
+                        move |shell, _event, _window, cx| shell.copy(to_copy.clone(), cx),
+                    )),
+                ),
         )
         .into_any_element()
 }
@@ -186,11 +168,9 @@ fn playing(entry: &ServerEntry, now: i64, theme: &Theme, cx: &Context<Shell>) ->
             .text_sm()
             .text_color(theme.text_muted)
             .child(if matches!(entry.status, Status::RunningElsewhere { .. }) {
-                "It was started from a terminal, so Oreyard can't see who's on."
-            } else if is_running(entry) {
-                "Nobody's on yet. Send friends the address above."
+                "Started from a terminal: who's on can't be seen."
             } else {
-                "Start the server, then friends can join."
+                "Nobody's on"
             })
             .into_any_element()
     } else {
@@ -208,7 +188,7 @@ fn playing(entry: &ServerEntry, now: i64, theme: &Theme, cx: &Context<Shell>) ->
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(avatar(player, 36., theme))
+                    .child(Avatar::new(player, 36.))
                     .child(
                         div()
                             .flex()
@@ -235,9 +215,7 @@ fn playing(entry: &ServerEntry, now: i64, theme: &Theme, cx: &Context<Shell>) ->
 /// reason to come back and look.
 /// The server's logs, only to read (commands are typed on the Console tab). `grow`: take the
 /// room left in the column; otherwise a fixed height.
-fn logs(entry: &ServerEntry, grow: bool, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
-    let accent = theme.accent_hover;
-    let bright = theme.busy;
+fn logs(entry: &ServerEntry, grow: bool, cx: &Context<Shell>) -> AnyElement {
     Card::new()
         .gap_3()
         .when(grow, |card| card.flex_1().min_h(px(LOGS_MIN_HEIGHT)))
@@ -249,14 +227,8 @@ fn logs(entry: &ServerEntry, grow: bool, theme: &Theme, cx: &Context<Shell>) -> 
                 .justify_between()
                 .child(section_label("Logs", cx))
                 .child(
-                    div()
-                        .id("open-console")
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(accent)
-                        .cursor_pointer()
-                        .hover(move |style| style.text_color(bright))
-                        .child("Type a command →")
+                    Link::new("open-console", "Type a command →")
+                        .small()
                         .on_click(
                             cx.listener(|shell, _event, _window, cx| shell.show(Page::Console, cx)),
                         ),
@@ -277,7 +249,7 @@ fn today(entry: &ServerEntry, theme: &Theme, cx: &Context<Shell>) -> AnyElement 
         div()
             .text_sm()
             .text_color(theme.text_muted)
-            .child("Joins and chat from today show up here.")
+            .child("Nothing yet today")
             .into_any_element()
     } else {
         div()
@@ -350,30 +322,21 @@ fn health(
     cx: &Context<Shell>,
 ) -> AnyElement {
     let lagging = entry.last_lag.is_some_and(|lag| now - lag < LAG_SHOWN_FOR);
-    let (icon, word, note, color) = match &entry.status {
-        Status::Live(ServerState::Running) | Status::RunningElsewhere { .. } if lagging => (
-            Some(IconName::Info),
-            "Running slow",
-            Some("The PC can't keep up right now. Fewer programs open helps."),
-            theme.busy,
-        ),
-        Status::Live(ServerState::Running) | Status::RunningElsewhere { .. } => (
-            Some(IconName::Check),
-            "Running smoothly",
-            None,
-            theme.success,
-        ),
-        Status::Live(ServerState::Crashed { .. }) | Status::Failed(_) => (
-            Some(IconName::Info),
-            "Stopped by a problem",
-            Some("The Console tab says what happened."),
-            theme.danger,
-        ),
-        Status::Preparing(_) | Status::Live(ServerState::Starting) => {
-            (None, "Starting…", None, theme.busy)
+    let (icon, word, color) = match &entry.status {
+        Status::Live(ServerState::Running) | Status::RunningElsewhere { .. } if lagging => {
+            (Some(IconName::Info), "Running slow", theme.busy)
         }
-        Status::Live(ServerState::Stopping) => (None, "Stopping…", None, theme.busy),
-        _ => (None, "Stopped", None, theme.text_muted),
+        Status::Live(ServerState::Running) | Status::RunningElsewhere { .. } => {
+            (Some(IconName::Check), "Running smoothly", theme.success)
+        }
+        Status::Live(ServerState::Crashed { .. }) | Status::Failed(_) => {
+            (Some(IconName::Info), "Stopped by a problem", theme.danger)
+        }
+        Status::Preparing(_) | Status::Live(ServerState::Starting) => {
+            (None, "Starting…", theme.busy)
+        }
+        Status::Live(ServerState::Stopping) => (None, "Stopping…", theme.busy),
+        _ => (None, "Stopped", theme.text_muted),
     };
     let memory = facts.total_mb.zip(facts.free_mb).map(|(total, free)| {
         let used = total.saturating_sub(free);
@@ -408,12 +371,6 @@ fn health(
                 .children(icon.map(|icon| Icon::new(icon).size(px(18.)).color(color)))
                 .child(word),
         )
-        .children(note.map(|note| {
-            div()
-                .text_size(px(13.))
-                .text_color(theme.text_muted)
-                .child(note)
-        }))
         .children(memory)
         .into_any_element()
 }
@@ -487,7 +444,6 @@ fn safe(
     entry: &ServerEntry,
     servers: &gpui::Entity<crate::servers::Servers>,
     now: i64,
-    theme: &Theme,
     cx: &Context<Shell>,
 ) -> AnyElement {
     let last_backup = entry.backups.first().map(|b| time::timestamp_of(b.created));
@@ -495,8 +451,6 @@ fn safe(
     let busy = entry.task.is_some();
     let servers = servers.clone();
     let name = entry.server.name.clone();
-    let accent = theme.accent_hover;
-    let bright = theme.busy;
     Card::new()
         .gap_1()
         .child(div().pb_1().child(section_label(
@@ -512,38 +466,19 @@ fn safe(
             None => "No backup yet".to_string(),
         }))
         .child(
-            div()
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child("Every time the server stops"),
-        )
-        .child(
-            div()
-                .id("home-backup")
-                .pt_2()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .when(busy, |link| link.text_color(theme.text_muted))
-                .when(!busy, |link| {
-                    link.text_color(accent)
-                        .cursor_pointer()
-                        .hover(move |style| style.text_color(bright))
-                        .on_click(move |_event, _window, cx| {
-                            servers.update(cx, |servers, cx| servers.backup_now(&name, cx))
-                        })
-                })
-                .child(if backing_up {
+            Link::new(
+                "home-backup",
+                if backing_up {
                     "Backing up…"
                 } else {
                     "Back up now"
-                }),
+                },
+            )
+            .disabled(busy)
+            .pt_2()
+            .on_click(move |_event, _window, cx| {
+                servers.update(cx, |servers, cx| servers.backup_now(&name, cx))
+            }),
         )
         .into_any_element()
-}
-
-fn is_running(entry: &ServerEntry) -> bool {
-    matches!(
-        entry.status,
-        Status::Live(ServerState::Running) | Status::RunningElsewhere { .. }
-    )
 }

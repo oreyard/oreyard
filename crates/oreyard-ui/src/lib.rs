@@ -4,14 +4,19 @@
 //! looks like one thing and a colour changes in one place.
 
 mod assets;
+mod avatar;
 mod badge;
 mod button;
 mod card;
 mod checkbox;
+mod choice;
 mod console;
+mod field;
 mod icon;
 mod input;
 mod label;
+mod link;
+mod pill;
 mod progress;
 mod segmented;
 mod slider;
@@ -21,14 +26,19 @@ mod tab;
 mod theme;
 
 pub use assets::Assets;
+pub use avatar::{Avatar, color_of};
 pub use badge::Badge;
 pub use button::Button;
 pub use card::Card;
 pub use checkbox::Checkbox;
+pub use choice::ChoiceCard;
 pub use console::{Console, ConsoleLine, Tone, console_row};
+pub use field::Field;
 pub use icon::{Icon, IconName};
 pub use input::{InputEvent, InputKey, TextInput};
 pub use label::{section_label, status_dot};
+pub use link::Link;
+pub use pill::Pill;
 pub use progress::ProgressBar;
 pub use segmented::Segmented;
 pub use slider::Slider;

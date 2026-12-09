@@ -2,8 +2,8 @@
 //! hand, and any of them can be put back.
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
-use oreyard_core::{BackupKind, STOP_BACKUPS_KEPT};
-use oreyard_ui::{Button, Card, Icon, IconName, Theme, section_label};
+use oreyard_core::BackupKind;
+use oreyard_ui::{Button, Card, Icon, IconName, Link, Theme};
 
 use crate::servers::Task;
 use crate::views::shell::{Confirm, Shell};
@@ -11,7 +11,7 @@ use crate::views::{status, time};
 
 pub fn render(
     shell: &mut Shell,
-    narrow: bool,
+    _narrow: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let theme = Theme::of(cx).clone();
@@ -27,17 +27,9 @@ pub fn render(
     let folder = servers.oreyard().map(|oreyard| oreyard.backups_dir(&name));
 
     // The top card: is the world safe, and the button to make it safer now.
-    let (title, text) = match entry.backups.first() {
-        Some(_) => (
-            "Your world is safe".to_string(),
-            format!(
-                "Backed up every time the server stops. The newest {STOP_BACKUPS_KEPT} are kept."
-            ),
-        ),
-        None => (
-            "No backups yet".to_string(),
-            "One is made every time the server stops. You can also make one now.".to_string(),
-        ),
+    let title = match entry.backups.first() {
+        Some(_) => "Your world is safe",
+        None => "No backups yet",
     };
     let backing_up = entry.task == Some(Task::BackingUp);
     let servers_handle = shell.servers.clone();
@@ -49,24 +41,12 @@ pub fn render(
         .p_4()
         .child(
             // `min_w_0` lets the sentence wrap instead of pushing the button out of the card.
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme.text_muted)
-                        .child(text),
-                ),
+            div().flex_1().min_w_0().flex().flex_col().gap_1().child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            ),
         )
         .child(
             Button::new(
@@ -151,7 +131,7 @@ pub fn render(
                 let server = name.clone();
                 let file = file.clone();
                 let stops = if running {
-                    " The server stops while it's put back, then starts again."
+                    " The server restarts."
                 } else {
                     ""
                 };
@@ -163,7 +143,7 @@ pub fn render(
                     .flex_col()
                     .gap_3()
                     .child(div().text_sm().child(format!(
-                        "Put the world back to {when_in_sentence}? Your world as it is now is backed up first, so nothing is lost.{stops}"
+                        "Put the world back to {when_in_sentence}? Your world now is backed up first.{stops}"
                     )))
                     .child(
                         div()
@@ -200,42 +180,14 @@ pub fn render(
         .child(top)
         .children(rows);
 
-    let side = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(
-            Card::new()
-                .gap(px(10.))
-                .child(section_label("Restoring", cx))
-                .child(div().text_sm().line_height(px(21.)).child(
-                    "Puts the world back to that moment. Your world as it is now is backed up first, so nothing is ever lost.",
-                ))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .line_height(px(19.))
-                        .text_color(theme.text_muted)
-                        .child("The server stops while it restores, then starts again."),
-                ),
-        )
-        .children(folder.map(|folder| {
-            let accent = theme.accent_hover;
-            let bright = theme.busy;
-            div()
-                .id("open-backups")
-                .px_1()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(accent)
-                .cursor_pointer()
-                .hover(move |style| style.text_color(bright))
-                .child("Open the backups folder")
-                .on_click(move |_event, _window, cx| {
-                    let _ = std::fs::create_dir_all(&folder);
-                    cx.open_with_system(&folder)
-                })
-        }));
+    let open_folder = folder.map(|folder| {
+        Link::new("open-backups", "Open the backups folder")
+            .px_1()
+            .on_click(move |_event, _window, cx| {
+                let _ = std::fs::create_dir_all(&folder);
+                cx.open_with_system(&folder)
+            })
+    });
 
     // Cards are as tall as what's in them; the page scrolls when they don't fit.
     div()
@@ -243,15 +195,14 @@ pub fn render(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .child(if narrow {
-            div().flex().flex_col().gap_4().child(list).child(side)
-        } else {
+        .child(
             div()
+                .max_w(px(crate::views::friends::LIST_MAX_WIDTH))
                 .flex()
-                .items_start()
-                .gap_4()
-                .child(div().flex_1().min_w_0().child(list))
-                .child(side.w(px(260.)).flex_none())
-        })
+                .flex_col()
+                .gap_3()
+                .child(list)
+                .children(open_folder),
+        )
         .into_any_element()
 }
