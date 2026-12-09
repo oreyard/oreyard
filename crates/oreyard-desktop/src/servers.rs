@@ -3,7 +3,7 @@
 //! This lives outside the window on purpose: closing the window doesn't touch a running
 //! server, and a window opened again shows everything as it is.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,6 +22,8 @@ use oreyard_core::{
 use oreyard_ui::{Console, Tone};
 
 use crate::console_lines;
+use crate::notify::{self, Notice};
+use crate::views::Page;
 use crate::views::time;
 
 /// Console lines kept per server.
@@ -174,7 +176,15 @@ pub struct Servers {
     pub pc_usage: VecDeque<PcUsage>,
     /// Friends joining from anywhere, through playit.gg.
     pub internet: Internet,
+    /// Desktop notifications are wanted (from `profile.toml`; on unless turned off).
+    pub notifications: bool,
+    /// When each player was last announced, by server and player, so a friend whose game
+    /// keeps reconnecting doesn't fill the corner of the screen.
+    announced: HashMap<(String, String, bool), Instant>,
 }
+
+/// A player is announced again only after this long.
+const ANNOUNCE_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 
 /// Friends joining from anywhere, through playit.gg: an address per server that works from
 /// any network.
@@ -241,9 +251,12 @@ impl Servers {
             monitor: Monitor::new(),
             pc_usage: VecDeque::new(),
             internet: Internet::default(),
+            notifications: true,
+            announced: HashMap::new(),
         };
         servers.refresh(cx);
         if let Some(oreyard) = &servers.oreyard {
+            servers.notifications = oreyard.notifications_on();
             let playit = oreyard.playit();
             servers.internet.linked = playit.is_linked();
             servers.internet.addresses = playit.addresses();
@@ -393,6 +406,38 @@ impl Servers {
     /// The owner's Minecraft name.
     pub fn owner(&self) -> Option<&str> {
         self.owner.as_deref()
+    }
+
+    /// Turns desktop notifications on or off, and remembers it.
+    pub fn set_notifications(&mut self, on: bool, cx: &mut Context<Servers>) {
+        self.notifications = on;
+        if let Some(oreyard) = &self.oreyard
+            && let Err(error) = oreyard.set_notifications(on)
+        {
+            eprintln!("Couldn't save the notification setting: {error}");
+        }
+        cx.notify();
+    }
+
+    /// Shows the notifications worth showing: none while Oreyard's window is in front (it's
+    /// all on screen already), and nobody announced twice within a few minutes.
+    fn send_notices(&mut self, notices: Vec<Notice>, cx: &mut Context<Servers>) {
+        if !self.notifications || notices.is_empty() || cx.active_window().is_some() {
+            return;
+        }
+        let now = Instant::now();
+        self.announced
+            .retain(|_, at| now.duration_since(*at) < ANNOUNCE_AGAIN_AFTER);
+        for notice in notices {
+            if let Some(player) = &notice.player {
+                let key = (notice.server.clone(), player.clone(), notice.let_in);
+                if self.announced.contains_key(&key) {
+                    continue;
+                }
+                self.announced.insert(key, now);
+            }
+            notify::show(notice);
+        }
     }
 
     /// Reads the owner's name again, after it changed.
@@ -1113,10 +1158,15 @@ impl Servers {
     fn apply(&mut self, name: &str, updates: Vec<Update>, cx: &mut Context<Servers>) {
         let quitting = self.quitting;
         let oreyard = self.oreyard.clone();
+        let owner = self.owner.clone();
         let now = time::now();
         let Some(entry) = self.entry_mut(name) else {
             return;
         };
+        let title = entry.server.title().to_string();
+        // What's worth a notification, sent once the updates are in.
+        let mut notices = Vec::new();
+        let mut ready = false;
         let mut lines = Vec::new();
         let mut then = None;
         let mut save_activity = false;
@@ -1139,6 +1189,14 @@ impl Servers {
                 Update::Event(ServerEvent::Line(line)) => {
                     if let Some(event) = player_event(&line) {
                         save_activity |= entry.activity.record(&event, now);
+                        notices.extend(player_notice(
+                            name,
+                            &title,
+                            &entry.activity,
+                            &event,
+                            owner.as_deref(),
+                            now,
+                        ));
                     }
                     if console_lines::is_lag_line(&line) {
                         entry.last_lag = Some(now);
@@ -1167,6 +1225,7 @@ impl Servers {
                         entry.startup = None;
                     }
                     if state == ServerState::Running {
+                        ready = !quitting;
                         dev_lines(&mut entry.activity, &mut lines, now);
                         // A first start writes `server.properties`; a start may change it.
                         if let Some(oreyard) = &oreyard {
@@ -1205,6 +1264,14 @@ impl Servers {
                         }
                         ServerState::Crashed { .. } => {
                             entry.restore_after_stop = None;
+                            notices.push(Notice {
+                                summary: format!("{title} stopped on its own"),
+                                body: "The Console shows why.".into(),
+                                server: name.to_string(),
+                                page: Page::Console,
+                                player: None,
+                                let_in: false,
+                            });
                             lines.push(oreyard_line(
                                 "The server stopped on its own. The lines above usually say why.",
                                 Tone::Bad,
@@ -1234,6 +1301,20 @@ impl Servers {
         if let (Some(port), Some(tunnels)) = (started_on, &self.internet.tunnels) {
             tunnels.want(name, port);
         }
+        if ready && let Some(entry) = self.entry(name) {
+            notices.push(Notice {
+                summary: format!("{title} is ready"),
+                body: match self.invite_address(entry) {
+                    Some(address) => format!("Friends can join at {address}"),
+                    None => String::new(),
+                },
+                server: name.to_string(),
+                page: Page::Overview,
+                player: None,
+                let_in: false,
+            });
+        }
+        self.send_notices(notices, cx);
         match then {
             Some(Then::BackUpAfterStop(played)) => self.backup_after_stop(name, played, cx),
             Some(Then::Restore(file_name)) => self.restore_now(name, file_name, true, cx),
@@ -1499,6 +1580,57 @@ fn chat_text(text: &str) -> String {
     text.trim().chars().take(CHAT_MAX_CHARS).collect()
 }
 
+/// The notification for a player event, if it deserves one: a friend joined (not the owner:
+/// they know), or someone tried to join and isn't on the list.
+fn player_notice(
+    name: &str,
+    title: &str,
+    activity: &Activity,
+    event: &PlayerEvent,
+    owner: Option<&str>,
+    now: i64,
+) -> Option<Notice> {
+    let (summary, body, page, player, let_in) = match event {
+        PlayerEvent::Joined(player) => {
+            if owner.is_some_and(|owner| owner.eq_ignore_ascii_case(player)) {
+                return None;
+            }
+            // `record` has just put the join in the feed: is it their very first?
+            let first = activity
+                .feed_since(now)
+                .any(|item| item.kind == FeedKind::FirstJoin && item.player == *player);
+            let playing = activity.online().len();
+            (
+                if first {
+                    format!("{player} joined for the first time")
+                } else {
+                    format!("{player} joined")
+                },
+                format!("{title} · {playing} playing"),
+                Page::Overview,
+                player,
+                false,
+            )
+        }
+        PlayerEvent::NotOnList(player) => (
+            format!("{player} can't join {title}"),
+            "They aren't on your friends list.".to_string(),
+            Page::Friends,
+            player,
+            true,
+        ),
+        _ => return None,
+    };
+    Some(Notice {
+        summary,
+        body,
+        server: name.to_string(),
+        page,
+        player: Some(player.clone()),
+        let_in,
+    })
+}
+
 /// The command that shows `<owner> text` to everyone, like a message typed in the game.
 /// `tellraw` takes JSON: quotes and backslashes in the text are escaped, so nothing typed can
 /// end the text early and slip in anything else.
@@ -1527,6 +1659,36 @@ fn oreyard_line(text: &str, tone: Tone) -> oreyard_ui::ConsoleLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn announces_friends_but_not_the_owner() {
+        let temp = tempfile::tempdir().unwrap();
+        let oreyard = Oreyard::at(temp.path());
+        let mut activity = oreyard.activity("sunny");
+        let notice = |activity: &mut Activity, event: PlayerEvent, now| {
+            activity.record(&event, now);
+            player_notice("sunny", "Sunny Hills", activity, &event, Some("Alex"), now)
+        };
+
+        let first = notice(&mut activity, PlayerEvent::Joined("Riya".into()), 100).unwrap();
+        assert_eq!(first.summary, "Riya joined for the first time");
+        assert_eq!(first.body, "Sunny Hills · 1 playing");
+        assert!(!first.let_in);
+
+        let left = PlayerEvent::Left("Riya".into());
+        assert!(notice(&mut activity, left, 200).is_none());
+        let again = notice(&mut activity, PlayerEvent::Joined("Riya".into()), 300).unwrap();
+        assert_eq!(again.summary, "Riya joined");
+
+        // The owner knows they joined: no notification, whatever the capitals.
+        assert!(notice(&mut activity, PlayerEvent::Joined("alex".into()), 400).is_none());
+
+        let blocked = notice(&mut activity, PlayerEvent::NotOnList("Max".into()), 500).unwrap();
+        assert_eq!(blocked.summary, "Max can't join Sunny Hills");
+        assert!(blocked.let_in);
+        assert!(matches!(blocked.page, Page::Friends));
+        assert_eq!(blocked.player.as_deref(), Some("Max"));
+    }
 
     #[test]
     fn chat_goes_out_as_one_safe_command() {

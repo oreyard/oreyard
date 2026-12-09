@@ -5,6 +5,7 @@ mod console_lines;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod logo;
+mod notify;
 mod servers;
 mod tray;
 mod views;
@@ -17,14 +18,46 @@ use gpui_platform::application;
 
 use oreyard_ui::Assets;
 
+use oreyard_core::FriendChange;
+
 use crate::servers::Servers;
-use crate::tray::TrayAction;
-use crate::views::Shell;
+use crate::tray::TrayState;
+use crate::views::{Page, Shell};
+
+/// The name the desktop knows Oreyard by: its launcher entry, icons and notifications.
+pub const APP_ID: &str = "oreyard-desktop";
 
 /// The app's one list of servers, reachable from anywhere through `cx.global`.
 struct AppServers(Entity<Servers>);
 
 impl Global for AppServers {}
+
+/// Whether this desktop shows Oreyard's tray icon: without one, a closed window couldn't
+/// come back, so closing it can't keep servers running.
+pub struct HasTray(pub bool);
+
+impl Global for HasTray {}
+
+/// What the tray, notifications and the system ask the app to do. They live on other
+/// threads, so they send these through a channel.
+pub enum AppAction {
+    Show,
+    /// Show a server on one of its tabs.
+    Open {
+        server: String,
+        page: Page,
+    },
+    Start(String),
+    Stop(String),
+    CopyInvite(String),
+    /// Someone who couldn't join, added from their notification.
+    AddFriend {
+        server: String,
+        player: String,
+    },
+    SetNotifications(bool),
+    Quit,
+}
 
 fn main() {
     // `Explicit`: closing the window doesn't quit, so servers keep running and the tray icon
@@ -41,36 +74,47 @@ fn main() {
             cx.set_global(AppServers(servers));
             open_window(cx);
 
-            // The tray runs on its own thread and talks to the app through a channel.
+            // The tray and notifications run on their own threads and talk to the app
+            // through a channel.
             let (sender, receiver) = async_channel::unbounded();
+            notify::init(sender.clone());
             // When the system asks the app to close (logging out, shutting down, Ctrl+C in a
             // terminal), quit the same safe way as the tray's Quit. Without this the servers
             // would be left running with nothing to stop them. A second signal while quitting
             // changes nothing: the servers are already stopping.
             let on_signal = sender.clone();
             if let Err(error) = ctrlc::set_handler(move || {
-                let _ = on_signal.send_blocking(TrayAction::Quit);
+                let _ = on_signal.send_blocking(AppAction::Quit);
             }) {
                 eprintln!("Couldn't listen for the system's quit signal: {error}");
             }
-            let tray = tray::start(sender);
-            if tray.is_none() {
-                // No tray on this desktop: a closed window could never come back, so closing
-                // it quits (safely).
-                cx.on_window_closed(|cx, _window| {
-                    if cx.windows().is_empty() {
-                        quit(cx);
+            let servers = cx.global::<AppServers>().0.clone();
+            let tray = tray::start(sender, TrayState::of(servers.read(cx)));
+            cx.set_global(HasTray(tray.is_some()));
+            // Keep the tray showing what's on. It's told only when what it shows changed.
+            if let Some(tray) = tray {
+                let mut shown = TrayState::of(servers.read(cx));
+                cx.observe(&servers, move |servers, cx| {
+                    let state = TrayState::of(servers.read(cx));
+                    if state != shown {
+                        shown = state.clone();
+                        tray.show(state);
                     }
                 })
                 .detach();
             }
+            // The window closed with nothing running: Oreyard is done. (With a server
+            // running, the window only closes when "Keep running in the tray" was chosen.)
+            cx.on_window_closed(|cx, _window| {
+                let servers = cx.global::<AppServers>().0.clone();
+                if cx.windows().is_empty() && servers.read(cx).running() == 0 {
+                    quit(cx);
+                }
+            })
+            .detach();
             cx.spawn(async move |cx| {
-                let _tray = tray; // Keeps the tray icon alive as long as the app runs.
                 while let Ok(action) = receiver.recv().await {
-                    cx.update(|cx| match action {
-                        TrayAction::Show => show_window(cx),
-                        TrayAction::Quit => quit(cx),
-                    });
+                    cx.update(|cx| act(action, cx));
                 }
             })
             .detach();
@@ -117,6 +161,51 @@ fn window_size() -> gpui::Size<gpui::Pixels> {
     size(px(1100.), px(720.))
 }
 
+/// Does what the tray, a notification or the system asked.
+fn act(action: AppAction, cx: &mut App) {
+    let servers = cx.global::<AppServers>().0.clone();
+    match action {
+        AppAction::Show => show_window(cx),
+        AppAction::Open { server, page } => open_server(server, page, cx),
+        AppAction::Start(name) => servers.update(cx, |servers, cx| servers.start(&name, cx)),
+        AppAction::Stop(name) => servers.update(cx, |servers, cx| servers.stop(&name, cx)),
+        AppAction::CopyInvite(name) => {
+            let servers = servers.read(cx);
+            let Some(entry) = servers.entry(&name) else {
+                return;
+            };
+            if let Some(address) = servers.invite_address(entry) {
+                let text =
+                    views::invitation(entry.server.title(), &entry.server.config.version, &address);
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            }
+        }
+        AppAction::AddFriend { server, player } => {
+            // Show the Friends tab, where they appear as "Adding…".
+            open_server(server.clone(), Page::Friends, cx);
+            servers.update(cx, |servers, cx| {
+                servers.change_friends(&server, FriendChange::Add(player), cx);
+            });
+        }
+        AppAction::SetNotifications(on) => {
+            servers.update(cx, |servers, cx| servers.set_notifications(on, cx));
+        }
+        AppAction::Quit => quit(cx),
+    }
+}
+
+/// Brings the window back and shows a server on one of its tabs.
+fn open_server(server: String, page: Page, cx: &mut App) {
+    show_window(cx);
+    if let Some(window) = cx
+        .windows()
+        .first()
+        .and_then(|window| window.downcast::<Shell>())
+    {
+        let _ = window.update(cx, |shell, _window, cx| shell.open(server, page, cx));
+    }
+}
+
 /// Brings the window back, or opens a new one if it was closed.
 fn show_window(cx: &mut App) {
     match cx.windows().first() {
@@ -129,7 +218,7 @@ fn show_window(cx: &mut App) {
 }
 
 /// Quits once every running server has stopped and saved its world.
-fn quit(cx: &mut App) {
+pub fn quit(cx: &mut App) {
     let servers = cx.global::<AppServers>().0.clone();
     if servers.read(cx).running() > 0 && cx.windows().is_empty() {
         // Show the window, so it's clear why Oreyard hasn't gone yet.

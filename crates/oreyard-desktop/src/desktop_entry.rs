@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 /// The window's app ID, which is also the name of the `.desktop` file and the icon.
-pub const APP_ID: &str = "oreyard-desktop";
+use crate::APP_ID;
 
 const ICONS: [(u32, &[u8]); 4] = [
     (32, include_bytes!("../assets/logo/oreyard-32.png")),

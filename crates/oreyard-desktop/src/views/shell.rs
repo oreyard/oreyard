@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, ElementId, Entity, FollowMode, FontWeight, ListAlignment, ListState,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, Entity, FocusHandle, FollowMode, FontWeight, KeyDownEvent,
+    ListAlignment, ListState, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use oreyard_core::FriendChange;
 use oreyard_ui::{
@@ -100,6 +100,10 @@ pub struct Shell {
     /// Commands sent, oldest first, for ↑ and ↓ in an empty box; and where ↑ ↓ are in it.
     history: Vec<String>,
     history_at: Option<usize>,
+    /// The window's close button was pressed while a server runs: ask what to do.
+    closing: bool,
+    /// Holds the keyboard while that question is open, for Enter and Escape.
+    closing_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -195,8 +199,16 @@ impl Shell {
             confirm: None,
             setup: None,
             facts: None,
+            closing: false,
+            closing_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
+        // The close button: with a server running, ask first (see `should_close`).
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |shell, cx| shell.should_close(window, cx))
+                .unwrap_or(true)
+        });
         // The first run: Oreyard doesn't know who you are yet.
         let first_run = shell
             .servers
@@ -208,6 +220,133 @@ impl Shell {
         }
         shell.dev_start(cx);
         shell
+    }
+
+    /// Shows a server on one of its tabs (a click on a notification or in the tray).
+    pub fn open(&mut self, name: String, page: Page, cx: &mut Context<Shell>) {
+        if self.setup.is_none() {
+            self.selected = Some(name);
+            self.page = page;
+            self.confirm = None;
+            cx.notify();
+        }
+    }
+
+    /// Can the window close? Not while a server runs: closing would leave it with no window,
+    /// so the person chooses between stopping it and keeping it running in the tray.
+    fn should_close(&mut self, window: &mut Window, cx: &mut Context<Shell>) -> bool {
+        let servers = self.servers.read(cx);
+        let on = servers.entries.iter().any(ServerEntry::is_ours);
+        if servers.quitting || !on {
+            return true;
+        }
+        self.closing = true;
+        window.focus(&self.closing_focus, cx);
+        cx.notify();
+        false
+    }
+
+    /// The question when closing the window while a server runs.
+    fn closing_question(&self, theme: &Theme, cx: &mut Context<Shell>) -> impl IntoElement {
+        let servers = self.servers.read(cx);
+        let on: Vec<&ServerEntry> = servers
+            .entries
+            .iter()
+            .filter(|entry| entry.is_ours())
+            .collect();
+        let title = match on.as_slice() {
+            [entry] => format!("{} is still on", entry.server.title()),
+            _ => format!("{} servers are still on", on.len()),
+        };
+        let playing: usize = on.iter().map(|entry| entry.activity.online().len()).sum();
+        let playing = match playing {
+            0 => None,
+            1 => Some("1 friend is playing.".to_string()),
+            n => Some(format!("{n} friends are playing.")),
+        };
+        let has_tray = cx.global::<crate::HasTray>().0;
+        let stop = |shell: &mut Shell, cx: &mut Context<Shell>| {
+            shell.closing = false;
+            crate::quit(cx);
+        };
+        let cancel = |shell: &mut Shell, cx: &mut Context<Shell>| {
+            shell.closing = false;
+            cx.notify();
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::black().opacity(0.55))
+            .track_focus(&self.closing_focus)
+            .on_key_down(
+                cx.listener(move |shell, event: &KeyDownEvent, _window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "enter" => stop(shell, cx),
+                        "escape" => cancel(shell, cx),
+                        _ => {}
+                    }
+                }),
+            )
+            // Clicks on the dimmed page do nothing while the question is open.
+            .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
+                cx.stop_propagation()
+            })
+            .child(
+                div()
+                    .w(px(420.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_6()
+                    .rounded(theme.radius)
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .children(
+                        playing
+                            .map(|text| div().text_sm().text_color(theme.text_muted).child(text)),
+                    )
+                    .child(
+                        div()
+                            .mt_4()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                Button::new("close-stop", "Stop and quit")
+                                    .primary()
+                                    .on_click(
+                                        cx.listener(move |shell, _e, _w, cx| stop(shell, cx)),
+                                    ),
+                            )
+                            .when(has_tray, |buttons| {
+                                buttons.child(
+                                    Button::new("close-keep", "Keep running in the tray").on_click(
+                                        cx.listener(|shell, _e, window, cx| {
+                                            shell.closing = false;
+                                            window.remove_window();
+                                            cx.notify();
+                                        }),
+                                    ),
+                                )
+                            })
+                            .child(div().flex().justify_center().pt_1().child(
+                                Link::new("close-cancel", "Cancel").on_click(
+                                    cx.listener(move |shell, _e, _w, cx| cancel(shell, cx)),
+                                ),
+                            )),
+                    ),
+            )
     }
 
     /// Opens the setup: at Welcome (`welcome`), or at "Make your world" for another server.
@@ -880,8 +1019,15 @@ pub fn logo(_theme: &Theme) -> impl IntoElement + use<> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
+        let closing = self
+            .closing
+            .then(|| self.closing_question(&theme, cx).into_any_element());
         if let Some((setup, _)) = &self.setup {
-            return div().size_full().child(setup.clone());
+            return div()
+                .relative()
+                .size_full()
+                .child(setup.clone())
+                .children(closing);
         }
         let narrow = window.viewport_size().width < px(1000.);
         let selected = self.selected_name(cx);
@@ -1007,6 +1153,7 @@ impl Render for Shell {
         };
 
         div()
+            .relative()
             .size_full()
             .flex()
             .bg(theme.background)
@@ -1034,6 +1181,7 @@ impl Render for Shell {
                     })
                     .child(main),
             )
+            .children(closing)
     }
 }
 

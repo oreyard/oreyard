@@ -15,8 +15,7 @@ It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built o
 [Oreyard core](https://github.com/oreyard/oreyard), written in Rust with [GPUI](https://www.gpui.rs).
 
 > **Status: in development.** Linux only for now (Windows is planned), Java Edition only (Paper
-> and Vanilla). Friends on your Wi-Fi can join today; an invite address for friends anywhere comes
-> next.
+> and Vanilla).
 
 <p align="center"><img src="docs/home.png" alt="Oreyard Desktop: the Home screen of a running server" width="860"></p>
 
@@ -25,18 +24,33 @@ It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built o
 - **First run:** finds your Minecraft name and version in your launcher (the official one or
   TLauncher), so your friends match. Paper or Vanilla, memory, and the right Java, downloaded if
   you don't have it. Works for friends with bought accounts and for those without.
-- **Home:** the address to join, who's playing now, what happened today, health, world stats and
-  the last backup, with the server's logs below.
+- **Invite:** the address to join and a ready-made invite message to send on WhatsApp or Discord.
+  Friends on your Wi-Fi join straight away.
+- **From anywhere:** one click gives each server an address that works from any network, through
+  [playit.gg](https://playit.gg) (a free account; you approve Oreyard in your browser once). No
+  router settings, nothing to install: Oreyard runs playit.gg's open-source agent itself.
+- **Home:** players now and today's peak, how smoothly it runs, its memory, how long it's been on,
+  the PC's CPU, memory and disk over the last five minutes, who's playing, who came today, your
+  world's age and size, the last backup, and the server's logs.
+- **Chat:** read what everyone says in the game, with joins and leaves in between, and reply.
 - **Friends:** only people on your list can join. Add someone by their Minecraft name, and make
   them an admin with one switch.
 - **Console:** every line the server prints, and a command box that suggests commands, player
   names and items as you type (Tab fills in).
-- **Backups:** automatic every time the server stops, the newest 20 kept. Restoring backs up the
-  current world first.
+- **Backups:** automatic when the server stops (if someone played, every time, or never: you
+  choose per world), kept for a week, two weeks or a month. Restoring backs up the current world
+  first.
 - **Settings:** how your server looks in Minecraft's server list (name and icon), difficulty, game
-  mode, PvP, players and memory.
-- **Runs quietly:** closing the window keeps your servers running in the tray. Quitting, logging out
-  or shutting down stops them safely, so worlds are never cut off mid-save.
+  mode, PvP, players, memory and backups.
+- **Notifications:** "Riya joined", "Sunny Hills is ready", and when someone who isn't on your list
+  tries to join, with a button to add them. Only while Oreyard's window isn't in front, and never
+  the same one twice in a short while. Turn them off in the tray.
+- **Tray:** the icon gets a green dot while a server is on; its menu starts, stops and opens each
+  server and copies its invite. Closing the window while a server runs asks whether to stop it or
+  keep it running in the tray. Quitting, logging out or shutting down stops servers safely, so
+  worlds are never cut off mid-save.
+
+<p align="center"><img src="docs/chat.png" alt="The Chat tab" width="860"></p>
 
 <p align="center"><img src="docs/friends.png" alt="The Friends tab" width="860"></p>
 
@@ -70,7 +84,8 @@ servers made with one show up in the other:
 ├── servers/<name>/   the server's files, plus oreyard.toml
 ├── backups/<name>/   dated backups
 ├── java/<version>/   Java that Oreyard downloaded itself
-└── profile.toml      your Minecraft name
+├── playit/           the playit.gg key (readable only by you) and each server's address
+└── profile.toml      your Minecraft name, and whether you want notifications
 ```
 
 Set `OREYARD_HOME` to use another folder, e.g. to try things out.
@@ -87,6 +102,12 @@ cargo test
 cargo clippy --all-targets
 cargo run -p oreyard-desktop --example gate   # the GPUI prototype checked first
 ```
+
+## Thanks
+
+Addresses that work from anywhere come from [playit.gg](https://playit.gg). Oreyard builds in their
+[agent](https://github.com/playit-cloud/playit-agent), which is open source under the BSD 2-Clause
+licence.
 
 ## Not affiliated with Mojang
 

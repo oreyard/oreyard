@@ -9,12 +9,12 @@ mod people;
 mod settings;
 mod setup;
 mod shell;
-mod status;
+pub(crate) mod status;
 pub mod time;
 mod today;
 mod usage_chart;
 
-pub use shell::Shell;
+pub use shell::{Page, Shell};
 
 /// The message friends get, for WhatsApp or Discord: what to do, and the address.
 pub(crate) fn invitation(title: &str, version: &str, address: &str) -> String {
