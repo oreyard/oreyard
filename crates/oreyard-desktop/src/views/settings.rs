@@ -3,7 +3,10 @@
 
 use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_core::{AfterStop, BackupRules, KeepFor, MIN_MEMORY_MB, max_server_memory_mb};
-use oreyard_ui::{Button, Card, Link, Segmented, Slider, Stepper, Switch, Theme, section_label};
+use oreyard_ui::{
+    Button, Card, IconName, Link, Segmented, Slider, Stepper, Switch, Theme, section_label,
+    status_dot,
+};
 
 use crate::views::shell::{Confirm, Page, Shell};
 use crate::views::status;
@@ -60,6 +63,13 @@ pub fn render(
         .unwrap_or(20);
     let memory = entry.server.config.memory_mb;
     let rules = entry.server.config.backups;
+    let internet = (
+        servers.internet.linked,
+        servers.internet.linking.clone().map(|(url, _)| url),
+        servers.internet.online,
+        servers.internet_address(entry),
+        servers.internet.problems.get(&name).cloned(),
+    );
     // The name people see (its title), next to `name`, the folder name the code works with.
     let title = entry.server.title().to_string();
     let busy = entry.task.is_some();
@@ -261,6 +271,9 @@ pub fn render(
             .into_any_element(),
         ));
 
+    // Friends on other networks, through playit.gg.
+    let anywhere = from_anywhere(shell, &name, internet, &theme, cx);
+
     // Memory: a slider in half-gigabyte steps, from the least that works to half the PC.
     let max_memory = max_server_memory_mb()
         .unwrap_or(DEFAULT_MAX_MEMORY_MB)
@@ -432,7 +445,8 @@ pub fn render(
                             .gap_4()
                             .child(looks)
                             .child(game)
-                            .child(backups),
+                            .child(backups)
+                            .child(anywhere),
                     )
                     .child(
                         div()
@@ -472,4 +486,137 @@ fn cancel_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
             shell.confirm = None;
             cx.notify();
         }))
+}
+
+/// The "From anywhere" card: whether Oreyard is connected to playit.gg, this server's address
+/// for friends on other networks, and connecting or disconnecting.
+fn from_anywhere(
+    shell: &Shell,
+    name: &str,
+    (linked, linking, online, address, problem): (
+        bool,
+        Option<String>,
+        bool,
+        Option<String>,
+        Option<String>,
+    ),
+    theme: &Theme,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let servers = shell.servers.clone();
+    let row = |label: &'static str, value: gpui::AnyElement| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .py(px(10.))
+            .border_t_1()
+            .border_color(theme.surface_raised)
+            .child(div().flex_1().min_w_0().text_sm().child(label))
+            .child(div().flex_none().min_w_0().child(value))
+    };
+    let card = Card::new().child(div().pb_2().child(section_label("From anywhere", cx)));
+
+    if !linked {
+        let action = match linking {
+            Some(url) => div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    Button::new("settings-approve-playit", "Approve on playit.gg")
+                        .small()
+                        .icon(IconName::Globe)
+                        .on_click(move |_event, _window, cx| cx.open_url(&url)),
+                )
+                .child(
+                    Link::new("settings-cancel-playit", "Cancel")
+                        .small()
+                        .quiet()
+                        .on_click(move |_event, _window, cx| {
+                            servers.update(cx, |servers, cx| servers.cancel_link(cx))
+                        }),
+                )
+                .into_any_element(),
+            None => {
+                let name = name.to_string();
+                Button::new("settings-connect-playit", "Connect playit.gg")
+                    .small()
+                    .icon(IconName::Globe)
+                    .on_click(move |_event, _window, cx| {
+                        let url = servers.update(cx, |servers, cx| servers.link_playit(&name, cx));
+                        if let Some(url) = url {
+                            cx.open_url(&url);
+                        }
+                    })
+                    .into_any_element()
+            }
+        };
+        return card.child(row("Friends on other networks", action));
+    }
+
+    let (word, color) = if online {
+        ("Connected", theme.success)
+    } else {
+        ("Connecting…", theme.busy)
+    };
+    let status = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .text_color(color)
+        .child(status_dot(color))
+        .child(word)
+        .into_any_element();
+    let address = match (address, problem) {
+        (Some(address), _) => div()
+            .font_family(theme.mono_font.clone())
+            .text_sm()
+            .child(address),
+        (None, Some(problem)) => div().text_sm().text_color(theme.danger).child(problem),
+        (None, None) => div()
+            .text_sm()
+            .text_color(theme.text_muted)
+            .child("Made when it starts"),
+    };
+    let disconnect = if matches!(shell.confirm, Some(Confirm::Unlink)) {
+        let name = name.to_string();
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.text_muted)
+                    .child("Friends outside your Wi-Fi can't join until you connect again."),
+            )
+            .child(
+                Button::new("unlink-playit", "Disconnect")
+                    .danger()
+                    .small()
+                    .on_click(cx.listener(move |shell, _event, _window, cx| {
+                        shell.confirm = None;
+                        shell
+                            .servers
+                            .update(cx, |servers, cx| servers.unlink_playit(&name, cx));
+                    })),
+            )
+            .child(cancel_button(cx))
+            .into_any_element()
+    } else {
+        Link::new("ask-unlink-playit", "Disconnect")
+            .small()
+            .quiet()
+            .on_click(cx.listener(|shell, _event, _window, cx| {
+                shell.confirm = Some(Confirm::Unlink);
+                cx.notify();
+            }))
+            .into_any_element()
+    };
+    card.child(row("playit.gg", status))
+        .child(row("Address", address.into_any_element()))
+        .child(div().pt_2().child(disconnect))
 }

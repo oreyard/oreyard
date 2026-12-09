@@ -1207,8 +1207,28 @@ impl Setup {
             entry.map_or(DEFAULT_PORT, |entry| entry.port()),
         );
         let address = entry
-            .and_then(|entry| servers.lan_address(entry))
+            .and_then(|entry| servers.invite_address(entry))
             .unwrap_or_else(|| here.clone());
+        // Not yet set up for friends on other networks: offered next to the message.
+        let anywhere = (!servers.internet.linked).then(|| {
+            let keep = self.servers.clone();
+            let server = name.clone();
+            match servers.internet.linking.clone() {
+                Some((url, _)) => Button::new("ready-approve-playit", "Approve on playit.gg")
+                    .small()
+                    .icon(IconName::Globe)
+                    .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url)),
+                None => Button::new("ready-from-anywhere", "From anywhere")
+                    .small()
+                    .icon(IconName::Globe)
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        let url = keep.update(cx, |servers, cx| servers.link_playit(&server, cx));
+                        if let Some(url) = url {
+                            cx.open_url(&url);
+                        }
+                    }),
+            }
+        });
         let owner = servers.owner().unwrap_or_default().to_string();
         let mut friends = entry.map(|entry| entry.friends.clone()).unwrap_or_default();
         let adding = entry.map(|entry| entry.adding.clone()).unwrap_or_default();
@@ -1291,7 +1311,8 @@ impl Setup {
                                 setup.copy(invitation.clone(), Copied::Message, cx)
                             },
                         )),
-                    ),
+                    )
+                    .children(anywhere),
             );
 
         let chips: Vec<AnyElement> = friends

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,9 @@ use async_channel::Sender;
 use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
-    FriendChange, Java, Monitor, Oreyard, PcUsage, PlayerEvent, ProcessUsage, Server, ServerEvent,
-    ServerState, java_to_install, local_address, player_event, with_port,
+    FriendChange, Java, Link, Monitor, Oreyard, PcUsage, PlayerEvent, ProcessUsage, Server,
+    ServerEvent, ServerState, TunnelEvent, Tunnels, java_to_install, local_address, player_event,
+    with_port,
 };
 use oreyard_ui::{Console, Tone};
 
@@ -170,6 +172,27 @@ pub struct Servers {
     monitor: Option<Monitor>,
     /// The PC's readings, oldest first, one every [`SAMPLE_EVERY`].
     pub pc_usage: VecDeque<PcUsage>,
+    /// Friends joining from anywhere, through playit.gg.
+    pub internet: Internet,
+}
+
+/// Friends joining from anywhere, through playit.gg: an address per server that works from
+/// any network.
+#[derive(Default)]
+pub struct Internet {
+    /// Connected to a playit.gg account.
+    pub linked: bool,
+    /// Waiting for the person to approve Oreyard in their browser: the page, and the switch
+    /// that stops the wait.
+    pub linking: Option<(String, Arc<AtomicBool>)>,
+    /// The tunnel is connected to playit.gg.
+    pub online: bool,
+    /// Each server's address, by server name.
+    pub addresses: BTreeMap<String, String>,
+    /// Why a server has no address, in words.
+    pub problems: BTreeMap<String, String>,
+    /// The tunnel service, while linked.
+    tunnels: Option<Tunnels>,
 }
 
 /// How often the PC and the servers are measured, for the System card.
@@ -217,9 +240,150 @@ impl Servers {
             lan_ip: None,
             monitor: Monitor::new(),
             pc_usage: VecDeque::new(),
+            internet: Internet::default(),
         };
         servers.refresh(cx);
+        if let Some(oreyard) = &servers.oreyard {
+            let playit = oreyard.playit();
+            servers.internet.linked = playit.is_linked();
+            servers.internet.addresses = playit.addresses();
+        }
+        servers.start_tunnels(cx);
         servers
+    }
+
+    /// The address to give friends: the one that works from anywhere once playit.gg is set
+    /// up and has made it, otherwise the one for the same Wi-Fi.
+    pub fn invite_address(&self, entry: &ServerEntry) -> Option<String> {
+        self.internet_address(entry)
+            .or_else(|| self.lan_address(entry))
+    }
+
+    /// The server's address on the internet, if it has one.
+    pub fn internet_address(&self, entry: &ServerEntry) -> Option<String> {
+        if !self.internet.linked {
+            return None;
+        }
+        self.internet.addresses.get(entry.name()).cloned()
+    }
+
+    /// Starts the tunnel service if Oreyard is connected to playit.gg, and asks for an
+    /// address for every server that's on.
+    fn start_tunnels(&mut self, cx: &mut Context<Servers>) {
+        let Some(oreyard) = &self.oreyard else {
+            return;
+        };
+        if !self.internet.linked || self.internet.tunnels.is_some() {
+            return;
+        }
+        let (events, receiver) = async_channel::unbounded();
+        let tunnels = Tunnels::start(oreyard.playit(), move |event| {
+            let _ = events.send_blocking(event);
+        });
+        for entry in self.entries.iter().filter(|entry| entry.is_ours()) {
+            tunnels.want(entry.name(), entry.port());
+        }
+        self.internet.tunnels = Some(tunnels);
+        cx.spawn(async move |servers, cx| {
+            while let Ok(event) = receiver.recv().await {
+                let applied = servers.update(cx, |servers, cx| servers.tunnel_event(event, cx));
+                if applied.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn tunnel_event(&mut self, event: TunnelEvent, cx: &mut Context<Servers>) {
+        let internet = &mut self.internet;
+        match event {
+            TunnelEvent::Online => internet.online = true,
+            TunnelEvent::Offline => internet.online = false,
+            TunnelEvent::Address { server, address } => {
+                internet.problems.remove(&server);
+                if internet.addresses.get(&server) == Some(&address) {
+                    return;
+                }
+                internet.addresses.insert(server, address);
+            }
+            TunnelEvent::Problem { server, message } => {
+                internet.problems.insert(server.clone(), message.clone());
+                self.say(&server, message, false, cx);
+            }
+            TunnelEvent::Unlinked => {
+                *internet = Internet::default();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Starts connecting Oreyard to playit.gg; returns the page to open in the browser, where
+    /// the person approves it. `name`: the server whose button was pressed, which shows the
+    /// outcome.
+    pub fn link_playit(&mut self, name: &str, cx: &mut Context<Servers>) -> Option<String> {
+        let oreyard = self.oreyard.clone()?;
+        if let Some((url, _)) = &self.internet.linking {
+            return Some(url.clone());
+        }
+        let link = Link::new();
+        let url = link.url();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.internet.linking = Some((url.clone(), cancelled.clone()));
+
+        let (done, result) = async_channel::bounded(1);
+        thread::spawn(move || {
+            let _ = done.send_blocking(link.wait(&oreyard.playit(), &cancelled));
+        });
+        let name = name.to_string();
+        cx.spawn(async move |servers, cx| {
+            let Ok(result) = result.recv().await else {
+                return;
+            };
+            let _ = servers.update(cx, |servers, cx| {
+                servers.internet.linking = None;
+                match result {
+                    Ok(()) => {
+                        servers.internet.linked = true;
+                        servers.start_tunnels(cx);
+                        servers.say(
+                            &name,
+                            "Connected to playit.gg. Making your address…",
+                            true,
+                            cx,
+                        );
+                    }
+                    Err(oreyard_core::Error::LinkCancelled) => {}
+                    Err(error) => servers.say(&name, error.to_string(), false, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+        Some(url)
+    }
+
+    /// Stops waiting for the approval on playit.gg.
+    pub fn cancel_link(&mut self, cx: &mut Context<Servers>) {
+        if let Some((_, cancelled)) = self.internet.linking.take() {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+        cx.notify();
+    }
+
+    /// Disconnects Oreyard from playit.gg. Friends can no longer join from outside until it's
+    /// connected again (which makes new addresses).
+    pub fn unlink_playit(&mut self, name: &str, cx: &mut Context<Servers>) {
+        let Some(oreyard) = &self.oreyard else {
+            return;
+        };
+        // Dropping the service stops the tunnel.
+        self.internet = Internet::default();
+        if let Err(error) = oreyard.playit().unlink() {
+            self.say(name, error.to_string(), false, cx);
+        }
+        cx.notify();
     }
 
     pub fn oreyard(&self) -> Option<&Oreyard> {
@@ -956,6 +1120,8 @@ impl Servers {
         let mut lines = Vec::new();
         let mut then = None;
         let mut save_activity = false;
+        // It started, on this port.
+        let mut started_on = None;
         for update in updates {
             match update {
                 Update::Preparing(message) => entry.status = Status::Preparing(message),
@@ -966,6 +1132,7 @@ impl Servers {
                     }
                     entry.console = Some(console);
                     entry.activity.server_started(now);
+                    started_on = Some(entry.port());
                     entry.startup = Some(("Starting Minecraft", 10));
                     entry.last_lag = None;
                 }
@@ -1062,6 +1229,10 @@ impl Servers {
             entry
                 .output
                 .update(cx, |output, cx| output.push_lines(lines, cx));
+        }
+        // Friends from anywhere: make sure it has its address, leading to its port.
+        if let (Some(port), Some(tunnels)) = (started_on, &self.internet.tunnels) {
+            tunnels.want(name, port);
         }
         match then {
             Some(Then::BackUpAfterStop(played)) => self.backup_after_stop(name, played, cx),

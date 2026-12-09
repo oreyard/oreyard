@@ -9,7 +9,8 @@ use gpui::{
 };
 use oreyard_core::FriendChange;
 use oreyard_ui::{
-    Avatar, Button, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, fade, status_dot,
+    Avatar, Button, Icon, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, fade,
+    status_dot,
 };
 
 use crate::commands::{self, Suggestion};
@@ -61,6 +62,8 @@ pub enum Confirm {
     Delete,
     /// Delete its backups too? The second question.
     DeleteEverything,
+    /// Disconnect Oreyard from playit.gg?
+    Unlink,
 }
 
 pub struct Shell {
@@ -684,14 +687,16 @@ impl Shell {
 
         // While it runs: where friends join, and the invite to send them. When it's off: one
         // big Start, the only thing to do.
+        let state = self.servers.read(cx);
+        let internet = &state.internet;
         let invite = entry.is_running().then(|| {
-            // Without a network, the server is still at `localhost` on this PC.
-            let address = self
-                .servers
-                .read(cx)
-                .lan_address(entry)
+            // The address that works from anywhere once there is one; until then the one for
+            // the same Wi-Fi; without a network, `localhost` on this PC.
+            let address = state
+                .invite_address(entry)
                 .unwrap_or_else(|| oreyard_core::with_port("localhost", entry.port()));
             let message = super::invitation(entry.server.title(), &config.version, &address);
+            let anywhere = state.internet_address(entry).is_some();
             div()
                 .flex()
                 .items_center()
@@ -704,17 +709,29 @@ impl Shell {
                 .bg(theme.surface)
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .text_xs()
                         .text_color(theme.text_muted)
+                        // The globe: this address works from any network, not just this Wi-Fi.
+                        .when(anywhere, |label| {
+                            label.child(
+                                Icon::new(IconName::Globe)
+                                    .size(px(13.))
+                                    .color(theme.success),
+                            )
+                        })
                         .child("Join at"),
                 )
-                .child(
+                .child(fade(
+                    format!("address-{address}"),
                     div()
                         .font_family(theme.mono_font.clone())
                         .text_size(px(15.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(address),
-                )
+                        .child(address.clone()),
+                ))
                 .child(
                     Button::new(
                         "copy-invite",
@@ -731,6 +748,42 @@ impl Shell {
                         move |shell, _event, _window, cx| shell.copy(message.clone(), cx),
                     )),
                 )
+        });
+        // Not set up for friends elsewhere yet: one button does it (approved on playit.gg).
+        let from_anywhere = (entry.is_ours() && !internet.linked).then(|| {
+            let servers = self.servers.clone();
+            let name = name.clone();
+            match internet.linking.clone() {
+                Some((url, _)) => div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        Button::new("approve-playit", "Approve on playit.gg")
+                            .small()
+                            .icon(IconName::Globe)
+                            .on_click(move |_event, _window, cx| cx.open_url(&url)),
+                    )
+                    .child(
+                        Link::new("cancel-playit", "Cancel")
+                            .small()
+                            .quiet()
+                            .on_click(move |_event, _window, cx| {
+                                servers.update(cx, |servers, cx| servers.cancel_link(cx))
+                            }),
+                    )
+                    .into_any_element(),
+                None => Button::new("from-anywhere", "From anywhere")
+                    .small()
+                    .icon(IconName::Globe)
+                    .on_click(move |_event, _window, cx| {
+                        let url = servers.update(cx, |servers, cx| servers.link_playit(&name, cx));
+                        if let Some(url) = url {
+                            cx.open_url(&url);
+                        }
+                    })
+                    .into_any_element(),
+            }
         });
         let button = if entry.can_stop() {
             Button::new("stop", "Stop")
@@ -813,6 +866,7 @@ impl Shell {
                     .items_center()
                     .gap_3()
                     .children(invite)
+                    .children(from_anywhere)
                     .child(button),
             ))
     }
