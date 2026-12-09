@@ -8,9 +8,12 @@ use gpui::{
     prelude::*, px,
 };
 use oreyard_core::FriendChange;
-use oreyard_ui::{Button, Icon, IconName, InputEvent, Tab, TextInput, Theme, status_dot};
+use oreyard_ui::{Button, Icon, IconName, InputEvent, InputKey, Tab, TextInput, Theme, status_dot};
+
+use crate::commands::{self, Suggestion};
 
 use crate::servers::{ServerEntry, Servers};
+use crate::views::people::{avatar, server_icon};
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{backups, console_page, friends, home, settings, status};
 
@@ -73,6 +76,18 @@ pub struct Shell {
     pub(crate) confirm: Option<Confirm>,
     /// The first-run screens (or making another server), covering the window while open.
     setup: Option<(Entity<Setup>, Subscription)>,
+    /// Numbers Home reads from files, kept for a moment (see `home::Facts`).
+    pub(crate) facts: Option<home::Facts>,
+    /// The command box's suggestions: the one picked (↑ ↓), and the text it was picked for.
+    pub(crate) pick: usize,
+    pick_for: String,
+    /// ↑ or ↓ moved the pick, so Enter takes the suggestion instead of sending.
+    picked_by_keys: bool,
+    /// Escape hid the suggestions while the box holds this text.
+    hidden_for: Option<String>,
+    /// Commands sent, oldest first, for ↑ and ↓ in an empty box; and where ↑ ↓ are in it.
+    history: Vec<String>,
+    history_at: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -80,7 +95,7 @@ impl Shell {
     pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let command =
             cx.new(|cx| TextInput::new("Type a command, like say hello or time set day", cx));
-        let friend_name = cx.new(|cx| TextInput::new("Friend's exact Minecraft name", cx));
+        let friend_name = cx.new(|cx| TextInput::new("Add a friend by their Minecraft name", cx));
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let subscriptions = vec![
             // Redraw whenever the servers change.
@@ -94,17 +109,22 @@ impl Shell {
             }),
             // Enter in the command box sends the command to the chosen server.
             cx.subscribe(&command, |shell, _input, event: &InputEvent, cx| {
-                let InputEvent::Submit(text) = event;
-                shell.send(text, cx);
+                shell.command_event(event, cx);
             }),
             cx.subscribe(&friend_name, |shell, input, event: &InputEvent, cx| {
-                let InputEvent::Submit(text) = event;
-                // Enter empties the box; the name goes back until the friend is on the list.
-                input.update(cx, |input, cx| input.set_text(text.clone(), cx));
-                shell.add_friend(text, cx);
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
+                // Enter empties the box; the name only comes back if it was refused (a typo
+                // is then fixed, not typed again).
+                if !shell.add_friend(text, cx) {
+                    input.update(cx, |input, cx| input.set_text(text.clone(), cx));
+                }
             }),
             cx.subscribe(&motd, |shell, _input, event: &InputEvent, cx| {
-                let InputEvent::Submit(text) = event;
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
                 shell.set_property("motd", text, cx);
                 // Enter empties the box (right for commands); put the saved message back.
                 shell.motd_for = None;
@@ -142,8 +162,15 @@ impl Shell {
             motd,
             motd_for: None,
             copied: false,
+            pick: 0,
+            pick_for: String::new(),
+            picked_by_keys: false,
+            hidden_for: None,
+            history: Vec::new(),
+            history_at: None,
             confirm: None,
             setup: None,
+            facts: None,
             _subscriptions: subscriptions,
         };
         // The first run: Oreyard doesn't know who you are yet.
@@ -216,6 +243,140 @@ impl Shell {
             .or_else(|| servers.entries.first().map(|e| e.server.name.clone()))
     }
 
+    /// The suggestions for what's in the command box (none after Escape, until it changes).
+    pub(crate) fn suggestions(&mut self, cx: &mut Context<Shell>) -> Vec<Suggestion> {
+        let text = self.command.read(cx).text().to_string();
+        if self.pick_for != text {
+            self.pick_for = text.clone();
+            self.pick = 0;
+            self.picked_by_keys = false;
+            // Typing over a command from before leaves the history.
+            if self
+                .history_at
+                .is_some_and(|at| self.history.get(at) != Some(&text))
+            {
+                self.history_at = None;
+            }
+        }
+        if self.hidden_for.as_deref() == Some(text.as_str()) {
+            return Vec::new();
+        }
+        let players = self
+            .selected_name(cx)
+            .map(|name| self.players(&name, cx))
+            .unwrap_or_default();
+        let suggestions = commands::suggest(&text, &players);
+        self.pick = self.pick.min(suggestions.len().saturating_sub(1));
+        suggestions
+    }
+
+    /// Names to suggest in commands: who's on first, then the friends list.
+    fn players(&self, name: &str, cx: &gpui::App) -> Vec<String> {
+        let servers = self.servers.read(cx);
+        let Some(entry) = servers.entry(name) else {
+            return Vec::new();
+        };
+        let mut players: Vec<String> = Vec::new();
+        let online = entry
+            .activity
+            .online()
+            .into_iter()
+            .map(|(player, _)| player);
+        let friends = entry.friends.iter().map(|friend| friend.name.clone());
+        for player in online
+            .chain(friends)
+            .chain(servers.owner().map(str::to_string))
+        {
+            if !players.iter().any(|p| p.eq_ignore_ascii_case(&player)) {
+                players.push(player);
+            }
+        }
+        players
+    }
+
+    /// Puts a suggestion in the command box.
+    pub(crate) fn take_suggestion(&mut self, suggestion: &Suggestion, cx: &mut Context<Shell>) {
+        let fill = suggestion.fill.clone();
+        self.command
+            .update(cx, |input, cx| input.set_text(fill, cx));
+        cx.notify();
+    }
+
+    /// Keys in the command box: Enter sends; Tab completes; ↑ ↓ pick a suggestion, or go
+    /// through the commands sent before; Escape hides the suggestions.
+    fn command_event(&mut self, event: &InputEvent, cx: &mut Context<Shell>) {
+        let key = match event {
+            InputEvent::Submit(text) => {
+                // A suggestion picked with ↑ ↓: Enter takes it (the box emptied itself).
+                if self.picked_by_keys && self.pick_for == *text {
+                    self.command
+                        .update(cx, |input, cx| input.set_text(text.clone(), cx));
+                    let suggestions = self.suggestions(cx);
+                    if let Some(suggestion) = suggestions.get(self.pick) {
+                        self.take_suggestion(suggestion, cx);
+                    }
+                    return;
+                }
+                let text = text.trim().to_string();
+                if !text.is_empty() && self.history.last() != Some(&text) {
+                    self.history.push(text.clone());
+                }
+                self.history_at = None;
+                self.send(&text, cx);
+                return;
+            }
+            InputEvent::Key(key) => *key,
+        };
+        let suggestions = self.suggestions(cx);
+        let can_pick = suggestions.iter().any(|s| s.fills(&self.pick_for));
+        match key {
+            InputKey::Tab => {
+                if let Some(suggestion) = suggestions.get(self.pick) {
+                    self.take_suggestion(suggestion, cx);
+                }
+            }
+            InputKey::Up | InputKey::Down if can_pick && self.history_at.is_none() => {
+                let count = suggestions.len();
+                self.pick = match key {
+                    InputKey::Up => (self.pick + count - 1) % count,
+                    _ => (self.pick + 1) % count,
+                };
+                self.picked_by_keys = true;
+            }
+            InputKey::Up => {
+                if self.history.is_empty()
+                    || (self.history_at.is_none() && !self.pick_for.is_empty())
+                {
+                    return;
+                }
+                let at = self
+                    .history_at
+                    .map_or(self.history.len() - 1, |at| at.saturating_sub(1));
+                self.recall(Some(at), cx);
+            }
+            InputKey::Down => {
+                let Some(at) = self.history_at else {
+                    return;
+                };
+                self.recall((at + 1 < self.history.len()).then_some(at + 1), cx);
+            }
+            InputKey::Escape => self.hidden_for = Some(self.pick_for.clone()),
+        }
+        cx.notify();
+    }
+
+    /// Puts a command sent before back in the box (`None`: past the newest, an empty box).
+    fn recall(&mut self, at: Option<usize>, cx: &mut Context<Shell>) {
+        self.history_at = at;
+        let text = at
+            .and_then(|at| self.history.get(at).cloned())
+            .unwrap_or_default();
+        // A command from before is complete; suggestions would only cover it.
+        self.hidden_for = Some(text.clone());
+        self.command
+            .update(cx, |input, cx| input.set_text(text, cx));
+    }
+
     pub(crate) fn send(&mut self, command: &str, cx: &mut Context<Shell>) {
         if let Some(name) = self.selected_name(cx) {
             self.servers
@@ -229,17 +390,18 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn add_friend(&mut self, player: &str, cx: &mut Context<Shell>) {
+    /// Gives back whether the friend is being added (`false`: refused, with a message why).
+    pub(crate) fn add_friend(&mut self, player: &str, cx: &mut Context<Shell>) -> bool {
         let player = player.trim().to_string();
         let Some(name) = self.selected_name(cx) else {
-            return;
+            return false;
         };
         if player.is_empty() {
-            return;
+            return true;
         }
         self.servers.update(cx, |servers, cx| {
             servers.change_friends(&name, FriendChange::Add(player), cx)
-        });
+        })
     }
 
     pub(crate) fn set_property(&mut self, key: &str, value: &str, cx: &mut Context<Shell>) {
@@ -248,6 +410,33 @@ impl Shell {
                 servers.set_property(&name, key, value, cx)
             });
         }
+    }
+
+    /// "Change icon": the system's file picker, then that picture becomes the icon.
+    pub(crate) fn pick_icon(&mut self, cx: &mut Context<Shell>) {
+        let Some(name) = self.selected_name(cx) else {
+            return;
+        };
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use as icon".into()),
+        });
+        cx.spawn(async move |shell, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(picture) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = shell.update(cx, |shell, cx| {
+                shell
+                    .servers
+                    .update(cx, |servers, cx| servers.set_icon(&name, picture, cx));
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn set_memory(&mut self, memory_mb: u32, cx: &mut Context<Shell>) {
@@ -285,6 +474,7 @@ impl Shell {
     fn sidebar(&self, selected: Option<&str>, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         let theme = Theme::of(cx).clone();
         let servers = self.servers.read(cx);
+        let owner = servers.owner().map(str::to_string);
         let items: Vec<AnyElement> = servers
             .entries
             .iter()
@@ -373,17 +563,49 @@ impl Shell {
                     .child("YOUR SERVERS"),
             )
             .children(items)
-            .child(div().flex_1())
             .child(
-                Button::new("new-server", "New server")
-                    .icon(IconName::Plus)
-                    .full_width()
+                div()
+                    .id("new-server")
+                    .mt_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px_3()
+                    .py(px(10.))
+                    .rounded(theme.radius_small)
+                    .text_sm()
+                    .text_color(theme.accent_hover)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.background))
+                    .child(Icon::new(IconName::Plus).size(px(16.)))
+                    .child("New server")
                     .on_click(
                         cx.listener(|shell, _event, window, cx| {
                             shell.open_setup(false, window, cx)
                         }),
                     ),
             )
+            .child(div().flex_1())
+            // You, at the bottom: click to change your Minecraft name.
+            .children(owner.map(|owner| {
+                div()
+                    .id("owner")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px_3()
+                    .py(px(8.))
+                    .rounded(theme.radius_small)
+                    .text_size(px(13.))
+                    .text_color(theme.text_muted)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.background))
+                    .child(avatar(&owner, 28., &theme))
+                    .child(div().min_w_0().truncate().child(owner))
+                    .on_click(
+                        cx.listener(|shell, _event, window, cx| shell.open_setup(true, window, cx)),
+                    )
+            }))
     }
 
     fn header(&self, entry: &ServerEntry, cx: &Context<Shell>) -> impl IntoElement + use<> {
@@ -393,10 +615,13 @@ impl Shell {
         let (word, color) = status::entry_label(entry, &theme);
         let servers = self.servers.clone();
         let on = entry.activity.online().len();
-        let playing = match on {
-            0 => String::new(),
-            1 => "  ·  1 friend playing".to_string(),
-            n => format!("  ·  {n} friends playing"),
+        // While it runs: how many are on, out of how many can be ("3 of 10 friends playing").
+        let max = entry.property("max-players").map(str::to_string);
+        let playing = match (entry.can_stop(), on, max) {
+            (false, ..) | (true, 0, _) => String::new(),
+            (true, on, Some(max)) => format!("  ·  {on} of {max} playing"),
+            (true, 1, None) => "  ·  1 friend playing".to_string(),
+            (true, on, None) => format!("  ·  {on} friends playing"),
         };
 
         let button = if entry.can_stop() {
@@ -415,14 +640,6 @@ impl Shell {
             Button::new("busy", busy).disabled(true).into_any_element()
         };
 
-        let initial = entry
-            .server
-            .title()
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_default();
-
         div()
             .flex()
             .items_center()
@@ -431,17 +648,11 @@ impl Shell {
                 div()
                     .size(px(56.))
                     .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .rounded(theme.radius)
-                    .bg(theme.surface)
                     .border_1()
                     .border_color(theme.border)
-                    .text_2xl()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.accent)
-                    .child(initial),
+                    .overflow_hidden()
+                    .child(server_icon(entry, 54., px(11.), &theme)),
             )
             .child(
                 div()
@@ -474,12 +685,12 @@ impl Shell {
                             )
                             // The rest ends in "…" when the window is too narrow, instead of
                             // running under the Start/Stop button.
-                            .child(div().min_w_0().truncate().child(format!(
-                                "·  {} {}  ·  {} of memory{playing}",
-                                config.kind,
-                                config.version,
-                                status::memory(config.memory_mb)
-                            ))),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("·  Minecraft {}{playing}", config.version,)),
+                            ),
                     ),
             )
             .child(button)

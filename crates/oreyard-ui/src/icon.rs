@@ -5,6 +5,8 @@ use gpui::{App, Hsla, Pixels, Window, prelude::*, px, svg};
 /// Every icon the app has. Each is an SVG in `assets/icons/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
+    /// A box: a backup.
+    Archive,
     Check,
     Copy,
     Diamond,
@@ -17,6 +19,7 @@ pub enum IconName {
 impl IconName {
     fn path(self) -> &'static str {
         match self {
+            IconName::Archive => "icons/archive.svg",
             IconName::Check => "icons/check.svg",
             IconName::Copy => "icons/copy.svg",
             IconName::Diamond => "icons/diamond.svg",

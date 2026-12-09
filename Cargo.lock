@@ -3968,6 +3968,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "flate2",
+ "image",
  "md-5 0.11.0",
  "serde",
  "serde_json",

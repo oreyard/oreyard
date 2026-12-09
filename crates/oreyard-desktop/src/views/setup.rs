@@ -19,8 +19,8 @@ use oreyard_core::{
     with_port,
 };
 use oreyard_ui::{
-    Button, Card, Checkbox, Icon, IconName, InputEvent, ProgressBar, Segmented, Stepper, TextInput,
-    Theme, section_label,
+    Button, Card, Checkbox, Icon, IconName, InputEvent, ProgressBar, Slider, TextInput, Theme,
+    section_label,
 };
 
 use crate::servers::{Servers, Status, sentence};
@@ -30,6 +30,8 @@ use crate::views::status;
 const EULA_URL: &str = "https://aka.ms/MinecraftEULA";
 const DEFAULT_MEMORY_MB: u32 = 2048;
 const MEMORY_STEP_MB: u32 = 512;
+/// The memory slider's top when the PC's memory can't be found out.
+const DEFAULT_MAX_MEMORY_MB: u32 = 8192;
 
 /// What the setup tells the window when it closes: the server to show, if one was made.
 pub enum SetupEvent {
@@ -58,13 +60,21 @@ enum Version {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Copied {
+    Address,
+    Message,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum VersionFrom {
     /// The Minecraft launcher on this PC plays it.
     Launcher,
     /// The newest release (no launcher found).
     Newest,
-    /// Typed in with "Change".
+    /// Picked from the list under "Change".
     Picked,
+    /// The newest one Paper has, picked by choosing Paper.
+    PaperNewest,
 }
 
 /// The steps the background thread goes through before the server first starts.
@@ -99,14 +109,21 @@ pub struct Setup {
     launcher: Launcher,
     player: Entity<TextInput>,
     world: Entity<TextInput>,
-    version_box: Entity<TextInput>,
     friend: Entity<TextInput>,
     version: Version,
-    changing_version: bool,
+    /// The version being looked up after a click, shown as picked meanwhile.
+    wanted_version: Option<String>,
+    /// All the version families are shown, not just the newest few.
+    all_versions: bool,
+    /// Every Minecraft release, newest first, for the pills (empty until it's fetched).
+    versions: Vec<String>,
+    /// The newest version Paper has, offered when Paper doesn't have the one picked.
+    paper_newest: Option<String>,
+    /// Paper unless the person picked Vanilla: kept when the version changes.
+    prefer_paper: bool,
     offline: bool,
     kind: ServerKind,
     memory_mb: u32,
-    more_options: bool,
     eula: bool,
     error: Option<String>,
     /// The world's title ("Surani's World") and its server's name (`suranis-world`).
@@ -115,7 +132,8 @@ pub struct Setup {
     steps: [StepState; 3],
     /// Set by Cancel; the background thread checks it between steps.
     cancel: Arc<AtomicBool>,
-    copied: bool,
+    /// Which Copy button says "Copied" for a moment: the address or the message.
+    copied: Option<Copied>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -139,28 +157,31 @@ impl Setup {
             input
         });
         let world = cx.new(|cx| TextInput::new("My World", cx));
-        let version_box = cx.new(|cx| TextInput::new("Like 1.21.4", cx));
         let friend = cx.new(|cx| TextInput::new("Type a friend's Minecraft name", cx));
 
         let subscriptions = vec![
             cx.subscribe(&player, |setup, input, event: &InputEvent, cx| {
-                let InputEvent::Submit(text) = event;
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
                 input.update(cx, |input, cx| input.set_text(text.clone(), cx));
                 setup.welcome_done(cx);
             }),
             cx.subscribe(&world, |_setup, input, event: &InputEvent, cx| {
                 // Enter keeps the name; the button below makes the world.
-                let InputEvent::Submit(text) = event;
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
                 input.update(cx, |input, cx| input.set_text(text.clone(), cx));
-            }),
-            cx.subscribe(&version_box, |setup, _input, event: &InputEvent, cx| {
-                let InputEvent::Submit(text) = event;
-                setup.use_version(text.clone(), cx);
             }),
             cx.subscribe(&friend, |setup, input, event: &InputEvent, cx| {
-                let InputEvent::Submit(text) = event;
-                input.update(cx, |input, cx| input.set_text(text.clone(), cx));
-                setup.add_friend(cx);
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
+                // Enter empties the box; the name only comes back if it was refused.
+                if !setup.add_friend(text, cx) {
+                    input.update(cx, |input, cx| input.set_text(text.clone(), cx));
+                }
             }),
             // Follows the new server while it starts, to show progress and then Ready.
             cx.observe(&servers, |setup, _servers, cx| setup.follow_start(cx)),
@@ -179,23 +200,26 @@ impl Setup {
             launcher,
             player,
             world,
-            version_box,
             friend,
             version: Version::Looking,
-            changing_version: false,
+            wanted_version: None,
+            all_versions: false,
+            versions: Vec::new(),
+            paper_newest: None,
+            prefer_paper: true,
             kind: ServerKind::Paper,
             memory_mb: DEFAULT_MEMORY_MB.min(max_memory).max(MIN_MEMORY_MB),
-            more_options: false,
             eula: false,
             error: None,
             title: String::new(),
             server: None,
             steps: [StepState::Waiting; 3],
             cancel: Arc::new(AtomicBool::new(false)),
-            copied: false,
+            copied: None,
             _subscriptions: subscriptions,
         };
         setup.look_up_version(None, cx);
+        setup.fetch_versions(cx);
         if welcome {
             let focus = setup.player.focus_handle(cx);
             window.focus(&focus, cx);
@@ -234,6 +258,8 @@ impl Setup {
             cx.notify();
             return;
         }
+        self.servers
+            .update(cx, |servers, cx| servers.reload_owner(cx));
         self.error = None;
         if self.servers.read(cx).entries.is_empty() {
             self.stage = Stage::MakeWorld;
@@ -268,8 +294,9 @@ impl Setup {
         }
     }
 
-    /// Finds the version on a background thread: `wanted`, or the launcher's, or the newest.
-    fn look_up_version(&mut self, wanted: Option<String>, cx: &mut Context<Setup>) {
+    /// Finds the version on a background thread: `wanted` (and where it came from), or the
+    /// launcher's, or the newest.
+    fn look_up_version(&mut self, wanted: Option<(String, VersionFrom)>, cx: &mut Context<Setup>) {
         self.version = Version::Looking;
         let from_launcher = self.launcher.version.clone();
         let (sender, receiver) = async_channel::bounded(1);
@@ -280,7 +307,7 @@ impl Setup {
             if let Ok(found) = receiver.recv().await {
                 let _ = setup.update(cx, |setup, cx| {
                     if let Version::Found { paper, .. } = &found {
-                        setup.kind = if *paper {
+                        setup.kind = if *paper && setup.prefer_paper {
                             ServerKind::Paper
                         } else {
                             ServerKind::Vanilla
@@ -295,13 +322,61 @@ impl Setup {
         cx.notify();
     }
 
-    fn use_version(&mut self, text: String, cx: &mut Context<Setup>) {
-        let text = text.trim().to_string();
-        if text.is_empty() {
-            return;
+    /// Fetches the list of versions for "Change", and the newest version Paper has, on a
+    /// background thread. Without them the list is empty and Paper isn't offered instead.
+    fn fetch_versions(&mut self, cx: &mut Context<Setup>) {
+        let (sender, receiver) = async_channel::bounded(1);
+        thread::spawn(move || {
+            let catalog = Catalog::new();
+            let versions = catalog.release_versions().unwrap_or_default();
+            let paper = catalog.latest_version(ServerKind::Paper).ok();
+            let _ = sender.send_blocking((versions, paper));
+        });
+        cx.spawn(async move |setup, cx| {
+            if let Ok((versions, paper)) = receiver.recv().await {
+                let _ = setup.update(cx, |setup, cx| {
+                    setup.versions = versions;
+                    setup.paper_newest = paper;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn pick_version(&mut self, version: String, cx: &mut Context<Setup>) {
+        self.wanted_version = Some(version.clone());
+        let from = if self.version_on_pc().as_deref() == Some(version.as_str()) {
+            VersionFrom::Launcher
+        } else {
+            VersionFrom::Picked
+        };
+        self.look_up_version(Some((version, from)), cx);
+    }
+
+    /// The version the Minecraft launcher on this PC plays, once it's known.
+    fn version_on_pc(&self) -> Option<String> {
+        match &self.launcher.version {
+            Some(GameVersion::Exact(version)) => Some(version.clone()),
+            // "Latest release" in the launcher: the newest one.
+            Some(GameVersion::Latest) => self.versions.first().cloned(),
+            None => None,
         }
-        self.changing_version = false;
-        self.look_up_version(Some(text), cx);
+    }
+
+    /// Paper or Vanilla. Paper without the version picked moves to the newest one Paper has.
+    fn pick_kind(&mut self, kind: ServerKind, cx: &mut Context<Setup>) {
+        self.prefer_paper = kind == ServerKind::Paper;
+        match (&self.version, kind) {
+            (Version::Found { paper: false, .. }, ServerKind::Paper) => {
+                if let Some(newest) = self.paper_newest.clone() {
+                    self.wanted_version = Some(newest.clone());
+                    self.look_up_version(Some((newest, VersionFrom::PaperNewest)), cx);
+                }
+            }
+            _ => self.kind = kind,
+        }
+        cx.notify();
     }
 
     /// "Create my world": makes the server on a background thread, step by step.
@@ -418,27 +493,30 @@ impl Setup {
         }
     }
 
-    fn add_friend(&mut self, cx: &mut Context<Setup>) {
+    /// Gives back whether the friend is being added (`false`: refused, with a message why).
+    fn add_friend(&mut self, friend: &str, cx: &mut Context<Setup>) -> bool {
         let Some(name) = self.server.clone() else {
-            return;
+            return false;
         };
-        let friend = self.friend.read(cx).text().trim().to_string();
+        let friend = friend.trim().to_string();
         if friend.is_empty() {
-            return;
+            return true;
         }
         self.servers.update(cx, |servers, cx| {
             servers.change_friends(&name, FriendChange::Add(friend), cx)
-        });
+        })
     }
 
-    fn copy(&mut self, text: String, cx: &mut Context<Setup>) {
+    fn copy(&mut self, text: String, what: Copied, cx: &mut Context<Setup>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.copied = true;
+        self.copied = Some(what);
         cx.notify();
         cx.spawn(async move |setup, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = setup.update(cx, |setup, cx| {
-                setup.copied = false;
+                if setup.copied == Some(what) {
+                    setup.copied = None;
+                }
                 cx.notify();
             });
         })
@@ -448,10 +526,13 @@ impl Setup {
 
 /// Finds which version to make: the one asked for, the launcher's, or the newest release;
 /// checks that it exists, and whether Paper has it yet.
-fn resolve_version(wanted: Option<String>, launcher: Option<GameVersion>) -> Version {
+fn resolve_version(
+    wanted: Option<(String, VersionFrom)>,
+    launcher: Option<GameVersion>,
+) -> Version {
     let catalog = Catalog::new();
     let (version, from) = match (wanted, launcher) {
-        (Some(version), _) => (version, VersionFrom::Picked),
+        (Some(wanted), _) => wanted,
         (None, Some(GameVersion::Exact(version))) => (version, VersionFrom::Launcher),
         (None, latest) => match catalog.latest_version(ServerKind::Vanilla) {
             // "Latest release" in the launcher is the newest one too.
@@ -676,82 +757,101 @@ impl Setup {
     }
 
     fn make_world(&mut self, theme: &Theme, cx: &mut Context<Setup>) -> impl IntoElement + use<> {
-        let can_create =
-            self.eula && !self.changing_version && matches!(self.version, Version::Found { .. });
+        let can_create = self.eula && matches!(self.version, Version::Found { .. });
 
-        // The one question: who are the friends?
-        let choice =
-            |id: &'static str, on: bool, title: &'static str, text: &'static str, offline: bool| {
-                div()
-                    .id(id)
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .gap_3()
-                    .p(px(14.))
-                    .rounded(theme.radius)
-                    .border_2()
-                    .border_color(if on { theme.accent } else { theme.border })
-                    .bg(theme.surface)
-                    .cursor_pointer()
-                    .child(radio(on, theme))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(theme.text_muted)
-                                    .child(text),
-                            ),
-                    )
-                    .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
-                        setup.offline = offline;
-                        cx.notify();
-                    }))
-            };
-        let question = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Do all your friends have a bought Minecraft account?"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(choice(
+        // Who are the friends? Two cards, one picked.
+        let question = section(
+            "Do all your friends have a bought Minecraft account?",
+            None,
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    choice_card(
                         "bought",
                         !self.offline,
                         "Yes, everyone",
                         "Safest: Minecraft checks every name.",
-                        false,
-                    ))
-                    .child(choice(
+                        theme,
+                    )
+                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
+                        setup.offline = false;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    choice_card(
                         "not-bought",
                         self.offline,
                         "Some use TLauncher or similar",
                         "Works for everyone. Only friends you add can join.",
-                        true,
-                    )),
-            );
+                        theme,
+                    )
+                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
+                        setup.offline = true;
+                        cx.notify();
+                    })),
+                ),
+            theme,
+        );
 
-        let version = self.version_row(theme, cx);
-        let options = self.more_options_row(theme, cx);
+        // Paper or Vanilla, the same kind of cards.
+        let paper_note = match (&self.version, &self.paper_newest) {
+            (
+                Version::Found {
+                    version,
+                    paper: false,
+                    ..
+                },
+                Some(newest),
+            ) => Some(format!(
+                "Paper doesn't have {version} yet. Picking Paper uses {newest}, the newest it has."
+            )),
+            (
+                Version::Found {
+                    version,
+                    paper: false,
+                    ..
+                },
+                None,
+            ) => Some(format!("Paper doesn't have {version} yet.")),
+            _ => None,
+        };
+        let kind = section(
+            "Server type",
+            paper_note,
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    choice_card(
+                        "paper",
+                        self.kind == ServerKind::Paper,
+                        "Paper",
+                        "Faster, and can use plugins.",
+                        theme,
+                    )
+                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
+                        setup.pick_kind(ServerKind::Paper, cx)
+                    })),
+                )
+                .child(
+                    choice_card(
+                        "vanilla",
+                        self.kind == ServerKind::Vanilla,
+                        "Vanilla",
+                        "Minecraft exactly as it comes.",
+                        theme,
+                    )
+                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
+                        setup.pick_kind(ServerKind::Vanilla, cx)
+                    })),
+                ),
+            theme,
+        );
+
+        let memory = self.memory_section(theme, cx);
+        let versions = self.version_section(theme, cx);
 
         let eula = Checkbox::new("eula", self.eula)
             .label(
@@ -783,7 +883,7 @@ impl Setup {
             .w(px(600.))
             .flex()
             .flex_col()
-            .gap(px(22.))
+            .gap(px(26.))
             .child(
                 div()
                     .flex()
@@ -800,22 +900,11 @@ impl Setup {
                             .child("Make your world"),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Name"),
-                    )
-                    .child(self.world.clone()),
-            )
+            .child(section("Name", None, self.world.clone(), theme))
             .child(question)
-            .child(version)
-            .child(options)
+            .child(kind)
+            .child(memory)
+            .child(versions)
             .child(eula)
             .children(self.error.clone().map(|error| error_text(error, theme)))
             .child(
@@ -837,232 +926,210 @@ impl Setup {
             })
     }
 
-    fn version_row(&mut self, theme: &Theme, cx: &mut Context<Setup>) -> AnyElement {
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .px_4()
-            .py(px(14.))
-            .rounded(theme.radius)
-            .border_1()
-            .border_color(theme.border);
-        if self.changing_version {
-            return row
-                .child(div().flex_1().child(self.version_box.clone()))
-                .child(Button::new("use-version", "Use").on_click(cx.listener(
-                    |setup, _: &ClickEvent, _, cx| {
-                        let text = setup.version_box.read(cx).text().to_string();
-                        setup.use_version(text, cx);
-                    },
-                )))
-                .child(
-                    Button::new("cancel-version", "Cancel").on_click(cx.listener(
-                        |setup, _: &ClickEvent, _, cx| {
-                            setup.changing_version = false;
-                            cx.notify();
-                        },
-                    )),
-                )
-                .into_any_element();
-        }
-        let change = Button::new("change-version", "Change")
-            .small()
-            .on_click(cx.listener(|setup, _: &ClickEvent, window, cx| {
-                setup.changing_version = true;
-                if let Version::Found { version, .. } = &setup.version {
-                    let version = version.clone();
-                    setup
-                        .version_box
-                        .update(cx, |input, cx| input.set_text(version, cx));
-                }
-                let focus = setup.version_box.focus_handle(cx);
-                window.focus(&focus, cx);
-                cx.notify();
-            }));
-        match &self.version {
-            Version::Looking => row
-                .child(dot_ring(theme.accent))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .text_color(theme.text_muted)
-                        .child("Finding the Minecraft version your friends play…"),
-                )
-                .into_any_element(),
-            Version::Found { version, from, .. } => row
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(px(20.))
-                        .color(theme.success),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("Minecraft {version}")),
-                        )
-                        .child(div().text_size(px(13.)).text_color(theme.text_muted).child(
-                            match from {
-                                VersionFrom::Launcher => {
-                                    "Found on this PC. Friends need the same version."
-                                }
-                                VersionFrom::Newest => {
-                                    "The newest version. Friends need the same version."
-                                }
-                                VersionFrom::Picked => {
-                                    "The one you picked. Friends need the same version."
-                                }
-                            },
-                        )),
-                )
-                .child(change)
-                .into_any_element(),
-            Version::Failed(why) => row
-                .border_color(theme.danger)
-                .child(div().flex_1().text_sm().child(why.clone()))
-                .child(Button::new("retry-version", "Try again").small().on_click(
-                    cx.listener(|setup, _: &ClickEvent, _, cx| setup.look_up_version(None, cx)),
-                ))
-                .child(change)
-                .into_any_element(),
-        }
-    }
-
-    fn more_options_row(&mut self, theme: &Theme, cx: &mut Context<Setup>) -> AnyElement {
-        let paper_ok = matches!(self.version, Version::Found { paper: true, .. })
-            || matches!(self.version, Version::Looking);
-        let kind = match self.kind {
-            ServerKind::Paper => "Paper (faster, plugins)",
-            ServerKind::Vanilla => "Vanilla",
-        };
-        let summary = div()
-            .id("more-options")
-            .text_sm()
-            .text_color(theme.text_muted)
-            .cursor_pointer()
-            .hover(|style| style.text_color(theme.text))
-            .child(format!(
-                "{} More options: {kind} · {} of memory",
-                if self.more_options { "▾" } else { "▸" },
-                status::memory(self.memory_mb)
-            ))
-            .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
-                setup.more_options = !setup.more_options;
-                cx.notify();
-            }));
-        if !self.more_options {
-            return summary.into_any_element();
-        }
-        let this = cx.entity().downgrade();
-        let kinds = Segmented::new(
-            "kind",
-            ["Paper", "Vanilla"],
-            Some(match self.kind {
-                ServerKind::Paper => 0,
-                ServerKind::Vanilla => 1,
-            }),
-        )
-        .on_select({
-            let this = this.clone();
-            move |index, _, _, cx| {
-                let _ = this.update(cx, |setup, cx| {
-                    if index == 0 && !paper_ok {
-                        return;
-                    }
-                    setup.kind = if index == 0 {
-                        ServerKind::Paper
-                    } else {
-                        ServerKind::Vanilla
-                    };
-                    cx.notify();
-                });
-            }
-        });
+    /// Memory: a slider in half-gigabyte steps, from the least that works to half the PC.
+    fn memory_section(&self, theme: &Theme, cx: &mut Context<Setup>) -> AnyElement {
         let memory = self.memory_mb;
-        let max = max_server_memory_mb();
-        let stepper = Stepper::new("memory", status::memory(memory))
-            .limits(
-                memory > MIN_MEMORY_MB,
-                max.is_none_or(|max| memory + MEMORY_STEP_MB <= max),
-            )
-            .on_step(move |step, _, _, cx| {
-                let _ = this.update(cx, |setup, cx| {
-                    setup.memory_mb = if step > 0 {
-                        memory + MEMORY_STEP_MB
-                    } else {
-                        memory.saturating_sub(MEMORY_STEP_MB).max(MIN_MEMORY_MB)
-                    };
-                    cx.notify();
-                });
-            });
-        let row = |label: &'static str, note: Option<String>, control: AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_sm().child(label))
-                        .children(note.map(|note| {
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme.text_muted)
-                                .child(note)
-                        })),
-                )
-                .child(control)
-        };
-        let paper_note = match &self.version {
-            Version::Found {
-                version,
-                paper: false,
-                ..
-            } => Some(format!(
-                "Paper doesn't have {version} yet, so it's Vanilla."
-            )),
-            _ => Some(
-                "Paper is faster and can use plugins; Vanilla is Minecraft as it comes.".into(),
-            ),
-        };
+        let max = max_server_memory_mb()
+            .unwrap_or(DEFAULT_MAX_MEMORY_MB)
+            .max(memory);
+        let steps = ((max - MIN_MEMORY_MB) / MEMORY_STEP_MB + 1) as usize;
+        let at = (memory.saturating_sub(MIN_MEMORY_MB) / MEMORY_STEP_MB) as usize;
+        let this = cx.entity().downgrade();
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(summary)
+            .gap(px(10.))
             .child(
-                Card::new()
-                    .gap_4()
-                    .child(row(
-                        "Server type",
-                        paper_note,
-                        // No choice to offer when Paper doesn't have the version.
-                        if paper_ok {
-                            kinds.into_any_element()
-                        } else {
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Vanilla")
-                                .into_any_element()
-                        },
-                    ))
-                    .child(row(
-                        "Memory",
-                        Some("More helps with many friends; the PC itself needs room too.".into()),
-                        stepper.into_any_element(),
-                    )),
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Memory")
+                    .child(status::memory(memory)),
             )
+            .child(
+                Slider::new("memory", at, steps).on_change(move |step, _, cx| {
+                    let _ = this.update(cx, |setup, cx| {
+                        setup.memory_mb = MIN_MEMORY_MB + step as u32 * MEMORY_STEP_MB;
+                        cx.notify();
+                    });
+                }),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(theme.text_muted)
+                    .child("More helps with many friends; the PC itself needs room too."),
+            )
+            .into_any_element()
+    }
+
+    /// The Minecraft version: every release as a pill, one row per family (26, 1.21, 1.20 …),
+    /// newest first. The newest few families show; the rest are one click away.
+    fn version_section(&self, theme: &Theme, cx: &mut Context<Setup>) -> AnyElement {
+        let picked = match &self.version {
+            Version::Found { version, .. } => Some(version.clone()),
+            _ => self.wanted_version.clone(),
+        };
+        let on_pc = self.version_on_pc();
+        let hint = match &self.version {
+            Version::Looking => match &self.wanted_version {
+                Some(version) => format!("Checking {version}…"),
+                None => "Finding the version you play…".to_string(),
+            },
+            Version::Found { version, from, .. } => match from {
+                VersionFrom::Launcher => {
+                    format!("{version} is on this PC. Friends need the same version.")
+                }
+                VersionFrom::Newest => {
+                    format!("{version} is the newest. Friends need the same version.")
+                }
+                VersionFrom::Picked => format!("Friends need {version} too."),
+                VersionFrom::PaperNewest => {
+                    format!("{version} is the newest Paper has. Friends need it too.")
+                }
+            },
+            Version::Failed(why) => why.clone(),
+        };
+        let failed = matches!(self.version, Version::Failed(_));
+
+        let families = version_families(&self.versions);
+        let shown = if self.all_versions {
+            families.len()
+        } else {
+            // The newest three, and further if that's where the picked one is.
+            let with_picked = families
+                .iter()
+                .position(|(_, versions)| {
+                    versions
+                        .iter()
+                        .any(|v| Some(v.as_str()) == picked.as_deref())
+                })
+                .map_or(0, |index| index + 1);
+            families.len().min(SHOWN_FAMILIES.max(with_picked))
+        };
+        let hidden = families.len() - shown;
+
+        let rows: Vec<AnyElement> = families
+            .into_iter()
+            .take(shown)
+            .map(|(family, versions)| {
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .w(px(40.))
+                            .flex_none()
+                            .pt(px(7.))
+                            .text_size(px(13.))
+                            .text_color(theme.text_muted)
+                            .child(family),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(versions.into_iter().map(|version| {
+                                let on = picked.as_deref() == Some(version.as_str());
+                                let here = on_pc.as_deref() == Some(version.as_str());
+                                version_pill(&version, on, here, theme).on_click(cx.listener(
+                                    move |setup, _: &ClickEvent, _, cx| {
+                                        if !on {
+                                            setup.pick_version(version.clone(), cx);
+                                        }
+                                    },
+                                ))
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let body = if rows.is_empty() {
+            div()
+                .text_sm()
+                .text_color(theme.text_muted)
+                .child("Getting the list of versions…")
+                .into_any_element()
+        } else {
+            let accent = theme.accent_hover;
+            let bright = theme.busy;
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .children(rows)
+                .when(hidden > 0 || self.all_versions, |list| {
+                    list.child(
+                        div()
+                            .id("all-versions")
+                            .pl(px(52.))
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(accent)
+                            .cursor_pointer()
+                            .hover(move |style| style.text_color(bright))
+                            .child(if self.all_versions {
+                                "Show fewer".to_string()
+                            } else {
+                                "Show older versions".to_string()
+                            })
+                            .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
+                                setup.all_versions = !setup.all_versions;
+                                cx.notify();
+                            })),
+                    )
+                })
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Minecraft version"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(13.))
+                            .text_color(if failed {
+                                theme.danger
+                            } else {
+                                theme.text_muted
+                            })
+                            .child(hint)
+                            .when(failed, |line| {
+                                line.child(
+                                    Button::new("retry-version", "Try again").small().on_click(
+                                        cx.listener(|setup, _: &ClickEvent, _, cx| {
+                                            setup.look_up_version(None, cx);
+                                            if setup.versions.is_empty() {
+                                                setup.fetch_versions(cx);
+                                            }
+                                        }),
+                                    ),
+                                )
+                            }),
+                    ),
+            )
+            .child(body)
             .into_any_element()
     }
 
@@ -1200,34 +1267,18 @@ impl Setup {
 
     fn ready(&mut self, theme: &Theme, cx: &mut Context<Setup>) -> impl IntoElement + use<> {
         let name = self.server.clone().unwrap_or_default();
-        // The friend box empties itself once that friend is on the list. (Done before reading
-        // the list for drawing: the box can't change while the list is being read.)
-        let typed = self.friend.read(cx).text().trim().to_string();
-        let added = !typed.is_empty()
-            && self.servers.read(cx).entry(&name).is_some_and(|entry| {
-                entry
-                    .friends
-                    .iter()
-                    .any(|f| f.name.eq_ignore_ascii_case(&typed))
-            });
-        if added {
-            self.friend
-                .update(cx, |input, cx| input.set_text(String::new(), cx));
-        }
         let servers = self.servers.read(cx);
-        let oreyard = servers.oreyard();
+        let entry = servers.entry(&name);
         let here = with_port(
             "localhost",
-            oreyard.map_or(DEFAULT_PORT, |oreyard| oreyard.server_port(&name)),
+            entry.map_or(DEFAULT_PORT, |entry| entry.port()),
         );
-        let address = oreyard
-            .and_then(|oreyard| oreyard.lan_address(&name))
+        let address = entry
+            .and_then(|entry| servers.lan_address(entry))
             .unwrap_or_else(|| here.clone());
-        let owner = oreyard.and_then(Oreyard::player_name).unwrap_or_default();
-        let mut friends = servers
-            .entry(&name)
-            .map(|entry| entry.friends.clone())
-            .unwrap_or_default();
+        let owner = servers.owner().unwrap_or_default().to_string();
+        let mut friends = entry.map(|entry| entry.friends.clone()).unwrap_or_default();
+        let adding = entry.map(|entry| entry.adding.clone()).unwrap_or_default();
         // You first, then friends in the order of the list.
         friends.sort_by_key(|friend| !friend.name.eq_ignore_ascii_case(&owner));
         let message = servers
@@ -1236,6 +1287,17 @@ impl Setup {
             .filter(|message| !message.good);
 
         let to_copy = address.clone();
+        // A message to paste in a group chat, with everything a friend needs.
+        let version = match &self.version {
+            Version::Found { version, .. } => version.clone(),
+            _ => String::new(),
+        };
+        let invitation = format!(
+            "Come play in my Minecraft world, {}! Be on my Wi-Fi and use Minecraft {version}, then go to Multiplayer → Add Server and paste: {address}",
+            self.title
+        );
+        let address_copied = self.copied == Some(Copied::Address);
+        let message_copied = self.copied == Some(Copied::Message);
         let invite = Card::new()
             .highlighted()
             .gap_3()
@@ -1255,15 +1317,15 @@ impl Setup {
                             .child(address),
                     )
                     .child(
-                        Button::new("copy", if self.copied { "Copied" } else { "Copy address" })
+                        Button::new("copy", if address_copied { "Copied" } else { "Copy address" })
                             .primary()
-                            .icon(if self.copied {
+                            .icon(if address_copied {
                                 IconName::Check
                             } else {
                                 IconName::Copy
                             })
                             .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
-                                setup.copy(to_copy.clone(), cx)
+                                setup.copy(to_copy.clone(), Copied::Address, cx)
                             })),
                     ),
             )
@@ -1272,6 +1334,30 @@ impl Setup {
                     .text_size(px(13.))
                     .text_color(theme.text_muted)
                     .child(format!("For friends on your Wi-Fi: in Minecraft, Multiplayer → Add Server → paste. On this PC itself, use {here}.")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .text_size(px(13.))
+                    .text_color(theme.text_muted)
+                    .child(
+                        Button::new(
+                            "copy-message",
+                            if message_copied {
+                                "Copied"
+                            } else {
+                                "Copy a message for WhatsApp or Discord"
+                            },
+                        )
+                        .small()
+                        .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
+                            setup.copy(invitation.clone(), Copied::Message, cx)
+                        })),
+                    )
+                    .child("Ready-made, with the version."),
             );
 
         let chips: Vec<AnyElement> = friends
@@ -1313,36 +1399,61 @@ impl Setup {
                                             &server,
                                             FriendChange::Remove(player.clone()),
                                             cx,
-                                        )
+                                        );
                                     })
                                 }),
                         )
                     })
                     .into_any_element()
             })
-            .collect();
-
-        let who = Card::new()
-            .gap_3()
-            .child(section_label("2 · Who can join?", cx))
-            .child(div().flex().flex_wrap().gap_2().children(chips))
-            .child(
+            .chain(adding.iter().map(|player| {
+                // On its way onto the list: there at once, faded, until the server confirms.
                 div()
                     .flex()
-                    .gap(px(10.))
-                    .child(div().flex_1().child(self.friend.clone()))
-                    .child(Button::new("add", "Add").icon(IconName::Plus).on_click(
-                        cx.listener(|setup, _: &ClickEvent, _, cx| setup.add_friend(cx)),
-                    )),
-            )
-            .child(match message {
-                Some(message) => error_text(message.text, theme).into_any_element(),
-                None => div()
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .child("Only people on this list can join. You can change it any time.")
-                    .into_any_element(),
-            });
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .pl_1()
+                    .pr(px(10.))
+                    .rounded(theme.radius_small)
+                    .bg(theme.surface_raised)
+                    .opacity(0.6)
+                    .text_sm()
+                    .child(avatar(player, 28., theme))
+                    .child(format!("{player} · adding…"))
+                    .into_any_element()
+            }))
+            .collect();
+
+        let who =
+            Card::new()
+                .gap_3()
+                .child(section_label("2 · Who can join?", cx))
+                .child(div().flex().flex_wrap().gap_2().children(chips))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(10.))
+                        .child(div().flex_1().child(self.friend.clone()))
+                        .child(Button::new("add", "Add").icon(IconName::Plus).on_click(
+                            cx.listener(|setup, _: &ClickEvent, _, cx| {
+                                let friend = setup.friend.update(cx, |input, cx| input.take(cx));
+                                if !setup.add_friend(&friend, cx) {
+                                    setup
+                                        .friend
+                                        .update(cx, |input, cx| input.set_text(friend, cx));
+                                }
+                            }),
+                        )),
+                )
+                .child(match message {
+                    Some(message) => error_text(message.text, theme).into_any_element(),
+                    None => div()
+                        .text_size(px(13.))
+                        .text_color(theme.text_muted)
+                        .child("Only people on this list can join. You can change it any time.")
+                        .into_any_element(),
+                });
 
         div()
             .w(px(600.))
@@ -1413,6 +1524,139 @@ impl StepState {
 
 /// One line of the "Building" checklist: a mark, what it's doing (or did), and while it
 /// works maybe a progress bar with what it's doing in detail.
+/// The newest families of versions shown before "Show older versions".
+const SHOWN_FAMILIES: usize = 3;
+
+/// Groups versions (newest first) by family, keeping the order: "26.4" and "26.1.2" are in
+/// "26", "1.21.10" and "1.21" in "1.21".
+fn version_families(versions: &[String]) -> Vec<(String, Vec<String>)> {
+    let mut families: Vec<(String, Vec<String>)> = Vec::new();
+    for version in versions {
+        let mut parts = version.split('.');
+        let first = parts.next().unwrap_or_default();
+        let family = match (first, parts.next()) {
+            ("1", Some(second)) => format!("1.{second}"),
+            _ => first.to_string(),
+        };
+        match families.last_mut() {
+            Some((last, list)) if *last == family => list.push(version.clone()),
+            _ => families.push((family, vec![version.clone()])),
+        }
+    }
+    families
+}
+
+/// A section of the form: its title, maybe a note under it, and what's in it.
+fn section(
+    title: &'static str,
+    note: Option<String>,
+    body: impl IntoElement,
+    theme: &Theme,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .children(note.map(|note| {
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme.text_muted)
+                        .child(note)
+                })),
+        )
+        .child(body)
+        .into_any_element()
+}
+
+/// A card to pick, with a round mark, a title and a line under it.
+fn choice_card(
+    id: &'static str,
+    on: bool,
+    title: &'static str,
+    text: &'static str,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .gap_3()
+        .p(px(14.))
+        .rounded(theme.radius)
+        .border_2()
+        .border_color(if on { theme.accent } else { theme.border })
+        .bg(theme.surface)
+        .cursor_pointer()
+        .child(radio(on, theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme.text_muted)
+                        .child(text),
+                ),
+        )
+}
+
+/// One version to click. `here`: the launcher on this PC plays it (a green dot says so).
+fn version_pill(version: &str, on: bool, here: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let hover = theme.surface_raised;
+    div()
+        .id(SharedString::from(format!("version-{version}")))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px_3()
+        .py(px(6.))
+        .rounded_full()
+        .border_1()
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .when(on, |pill| {
+            pill.bg(theme.accent)
+                .border_color(theme.accent)
+                .text_color(theme.accent_text)
+        })
+        .when(!on, |pill| {
+            pill.bg(theme.surface)
+                .border_color(theme.border)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+        })
+        .when(here, |pill| {
+            pill.child(div().size(px(6.)).rounded_full().bg(if on {
+                theme.accent_text
+            } else {
+                theme.success
+            }))
+        })
+        .child(version.to_string())
+}
+
 fn step_row(
     state: StepState,
     doing: &str,
@@ -1557,4 +1801,22 @@ fn error_text(text: String, theme: &Theme) -> impl IntoElement + use<> {
         .text_size(px(13.))
         .text_color(theme.danger)
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_families;
+
+    #[test]
+    fn versions_are_grouped_by_family_in_order() {
+        let versions: Vec<String> = ["26.4", "26.1.2", "26.1", "1.21.10", "1.21", "1.20.6", "1.8"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let families = version_families(&versions);
+        let names: Vec<&str> = families.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["26", "1.21", "1.20", "1.8"]);
+        assert_eq!(families[0].1, ["26.4", "26.1.2", "26.1"]);
+        assert_eq!(families[1].1, ["1.21.10", "1.21"]);
+    }
 }

@@ -1,5 +1,6 @@
 //! Oreyard Desktop: run Minecraft servers on your own PC.
 
+mod commands;
 mod console_lines;
 mod servers;
 mod tray;

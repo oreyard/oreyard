@@ -3,7 +3,7 @@
 
 use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_core::{MIN_MEMORY_MB, max_server_memory_mb, total_memory_mb};
-use oreyard_ui::{Button, Card, Segmented, Stepper, Switch, Theme, section_label};
+use oreyard_ui::{Button, Card, Segmented, Slider, Stepper, Switch, Theme, section_label};
 
 use crate::views::shell::{Confirm, Page, Shell};
 use crate::views::status;
@@ -22,6 +22,8 @@ const GAME_MODES: [(&str, &str); 3] = [
     ("Adventure", "adventure"),
 ];
 const MEMORY_STEP_MB: u32 = 512;
+/// The slider's top when the PC's memory can't be found out.
+const DEFAULT_MAX_MEMORY_MB: u32 = 8192;
 const MAX_PLAYERS: u32 = 100;
 
 /// `narrow`: the window is small, so the cards stack in one column instead of two.
@@ -38,7 +40,7 @@ pub fn render(
     let (Some(entry), Some(oreyard)) = (servers.entry(&name), servers.oreyard()) else {
         return div();
     };
-    let property = |key: &str| oreyard.server_property(&name, key);
+    let property = |key: &str| entry.property(key).map(str::to_string);
     let motd = property("motd").unwrap_or_else(|| DEFAULT_MOTD.to_string());
     let difficulty = property("difficulty").unwrap_or_else(|| "easy".into());
     let gamemode = property("gamemode").unwrap_or_else(|| "survival".into());
@@ -58,6 +60,7 @@ pub fn render(
     };
     let properties_file = oreyard.server_dir(&name).join("server.properties");
     let online = entry.activity.online().len();
+    let icon = crate::views::people::server_icon(entry, 48., px(4.), &theme);
 
     // The message box starts with this server's message (once per server shown).
     shell.load_motd(&name, &motd, cx);
@@ -68,74 +71,71 @@ pub fn render(
     // How it looks in Minecraft's server list.
     let preview = div()
         .flex()
+        .items_center()
         .gap_3()
-        .p_3()
-        .rounded(theme.radius_small)
-        .bg(gpui::rgb(0x0f0f12))
+        .p_2()
+        .rounded(px(6.))
+        .bg(gpui::rgb(0x0f1115))
         .font_family(theme.mono_font.clone())
-        .child(
-            div()
-                .size(px(48.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .bg(theme.surface_raised)
-                .text_xl()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.accent)
-                .child(
-                    title
-                        .chars()
-                        .next()
-                        .map(|c| c.to_uppercase().to_string())
-                        .unwrap_or_default(),
-                ),
-        )
+        .text_size(px(13.))
+        .line_height(px(18.))
+        .child(icon)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap_1()
                 .child(
                     div()
                         .flex()
                         .justify_between()
-                        .child(div().text_color(theme.text).truncate().child(title.clone()))
+                        .child(
+                            div()
+                                .text_color(gpui::white())
+                                .truncate()
+                                .child(title.clone()),
+                        )
                         .child(
                             div()
                                 .text_color(theme.text_muted)
                                 .child(format!("{online}/{max_players}")),
                         ),
                 )
-                .child(div().text_color(theme.text_muted).truncate().child(motd)),
+                .child(
+                    div()
+                        .text_color(theme.text_muted)
+                        .truncate()
+                        .child(motd.clone()),
+                ),
         );
     let motd_input = shell.motd.clone();
     let motd_from = shell.motd.clone();
+    // Enter saves the message; a Save button shows too while it differs from the saved one.
+    let edited = shell.motd.read(cx).text() != motd;
     let looks = Card::new()
         .gap_3()
         .child(section_label("How friends see it in Minecraft", cx))
         .child(preview)
         .child(
             div()
-                .text_size(px(13.))
-                .text_color(theme.text_muted)
-                .child("Message under the name"),
-        )
-        .child(
-            div()
                 .flex()
-                .gap_2()
-                .child(div().flex_1().child(motd_input))
-                .child(Button::new("save-motd", "Save").on_click(cx.listener(
-                    move |shell, _event, _window, cx| {
-                        let text = motd_from.read(cx).text().to_string();
-                        shell.set_property("motd", &text, cx);
-                    },
-                ))),
+                .gap(px(10.))
+                .child(div().flex_1().min_w_0().child(motd_input))
+                .when(edited, |row| {
+                    row.child(
+                        Button::new("save-motd", "Save")
+                            .primary()
+                            .on_click(cx.listener(move |shell, _event, _window, cx| {
+                                let text = motd_from.read(cx).text().to_string();
+                                shell.set_property("motd", &text, cx);
+                            })),
+                    )
+                })
+                .child(
+                    Button::new("change-icon", "Change icon")
+                        .on_click(cx.listener(|shell, _event, _window, cx| shell.pick_icon(cx))),
+                ),
         );
 
     // The rules of the game.
@@ -206,48 +206,44 @@ pub fn render(
                 .into_any_element(),
         ));
 
-    // Memory.
-    let max_memory = max_server_memory_mb();
+    // Memory: a slider in half-gigabyte steps, from the least that works to half the PC.
+    let max_memory = max_server_memory_mb()
+        .unwrap_or(DEFAULT_MAX_MEMORY_MB)
+        .max(memory);
+    let steps = ((max_memory - MIN_MEMORY_MB) / MEMORY_STEP_MB + 1) as usize;
+    let at = (memory.saturating_sub(MIN_MEMORY_MB) / MEMORY_STEP_MB) as usize;
     let pc = total_memory_mb()
-        .map(|total| format!("of this PC's {}", status::memory(round_to_gb(total))))
+        .map(|total| format!("This PC has {}. ", status::memory(round_to_gb(total))))
         .unwrap_or_default();
     let memory_card = Card::new()
-        .gap_3()
-        .child(section_label("Memory for the server", cx))
+        .gap_2()
+        .child(section_label("Memory", cx))
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-            Stepper::new("memory", status::memory(memory))
-                .limits(
-                    memory > MIN_MEMORY_MB,
-                    max_memory.is_none_or(|max| memory + MEMORY_STEP_MB <= max),
-                )
-                .on_step({
-                    let this = this.clone();
-                    move |step, _event, _window, cx| {
-                        let value = if step > 0 {
-                            memory + MEMORY_STEP_MB
-                        } else {
-                            memory.saturating_sub(MEMORY_STEP_MB).max(MIN_MEMORY_MB)
-                        };
-                        let _ = this.update(cx, |shell, cx| shell.set_memory(value, cx));
-                    }
-                })
-                )
-                .child(div().text_sm().text_color(theme.text_muted).child(pc)),
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(status::memory(memory)),
         )
+        .child(Slider::new("memory", at, steps).on_change({
+            let this = this.clone();
+            move |step, _window, cx| {
+                let value = MIN_MEMORY_MB + step as u32 * MEMORY_STEP_MB;
+                let _ = this.update(cx, |shell, cx| shell.set_memory(value, cx));
+            }
+        }))
         .child(
             div()
-                .text_size(px(13.))
+                .text_xs()
+                .line_height(px(17.))
                 .text_color(theme.text_muted)
-                .child(if running {
-                    "Used from the next start. More helps with many friends; the PC itself needs room too."
-                } else {
-                    "More helps with many friends; the PC itself needs room too."
-                }),
+                .child(format!(
+                    "{pc}More helps with many friends.{}",
+                    if running {
+                        " Used from the next start."
+                    } else {
+                        ""
+                    }
+                )),
         );
 
     // Everything else, and deleting.
@@ -337,7 +333,7 @@ pub fn render(
         _ => div().child(
             Button::new("delete", "Delete this server…")
                 .danger()
-                .small()
+                .full_width()
                 .disabled(busy || running)
                 .on_click(cx.listener(|shell, _event, _window, cx| {
                     shell.confirm = Some(Confirm::Delete);
@@ -345,19 +341,29 @@ pub fn render(
                 })),
         ),
     };
+    let accent = theme.accent_hover;
+    let bright = theme.busy;
     let rest = Card::new()
-        .gap_3()
+        .gap(px(10.))
         .child(section_label("Everything else", cx))
         .child(
-            div().child(
-                Button::new("open-properties", "Open server.properties")
-                    .small()
-                    .on_click(move |_event, _window, cx| cx.open_with_system(&properties_file)),
-            ),
-        )
+            div()
+                .id("open-properties")
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(accent)
+                .cursor_pointer()
+                .hover(move |style| style.text_color(bright))
+                .child("Open server.properties")
+                .on_click(move |_event, _window, cx| cx.open_with_system(&properties_file)),
+        );
+    let delete = div()
+        .flex()
+        .flex_col()
+        .gap_2()
         .child(delete_area)
-        .when(running, |card| {
-            card.child(
+        .when(running, |area| {
+            area.child(
                 div()
                     .text_size(px(13.))
                     .text_color(theme.text_muted)
@@ -393,13 +399,14 @@ pub fn render(
                     .child(
                         div()
                             .when(narrow, |column| column.w_full())
-                            .when(!narrow, |column| column.w(px(320.)))
+                            .when(!narrow, |column| column.w(px(260.)))
                             .flex_none()
                             .flex()
                             .flex_col()
                             .gap_4()
                             .child(memory_card)
-                            .child(rest),
+                            .child(rest)
+                            .child(delete),
                     ),
             ),
     )

@@ -3,14 +3,19 @@
 //! This lives outside the window on purpose: closing the window doesn't touch a running
 //! server, and a window opened again shows everything as it is.
 
+use std::collections::BTreeMap;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::Sender;
 use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, Catalog, Console as ServerConsole, Friend, FriendChange, Java, Oreyard,
-    PlayerEvent, Server, ServerEvent, ServerState, java_to_install, player_event,
+    PlayerEvent, Server, ServerEvent, ServerState, java_to_install, local_address, player_event,
+    with_port,
 };
 use oreyard_ui::{Console, Tone};
 
@@ -23,6 +28,11 @@ const MAX_LINES: usize = 5_000;
 const MESSAGE_SECS: u64 = 8;
 /// How long a running server gets to write its world to disk before a backup gives up.
 const SAVE_TIMEOUT_SECS: u64 = 120;
+/// How often a running server's friends list is looked at after a change, until it shows.
+const CHANGE_CHECK_EVERY: Duration = Duration::from_millis(100);
+/// How long a running server gets to make a change to the friends list. In online mode it
+/// asks Mojang about the name first, which usually takes well under a second.
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where a server is at, as the app sees it.
 pub enum Status {
@@ -80,9 +90,31 @@ pub struct ServerEntry {
     /// While it starts: what it's doing and how far it got (0 to 100), for "Building your
     /// world". `None` when it isn't starting.
     pub startup: Option<(&'static str, u8)>,
+    /// The last time the server said it couldn't keep up (it was lagging), this run.
+    pub last_lag: Option<i64>,
+    /// Its icon (`server-icon.png`), if it has one, ready to draw.
+    pub icon: Option<Arc<gpui::Image>>,
+    /// Its `server.properties`, kept at hand: the screens are drawn many times a second.
+    pub properties: BTreeMap<String, String>,
+    /// Friends being added right now: on the list at once, marked "Adding…".
+    pub adding: Vec<String>,
+    /// The server said no to the change being made (e.g. "That player does not exist").
+    change_refused: bool,
 }
 
 impl ServerEntry {
+    /// One setting from `server.properties`, if the file has it.
+    pub fn property(&self, key: &str) -> Option<&str> {
+        self.properties.get(key).map(String::as_str)
+    }
+
+    /// The port it listens on.
+    pub fn port(&self) -> u16 {
+        self.property("server-port")
+            .and_then(|port| port.trim().parse().ok())
+            .unwrap_or(oreyard_core::DEFAULT_PORT)
+    }
+
     /// Is the app running (or about to run) this server?
     pub fn is_ours(&self) -> bool {
         self.console.is_some() || matches!(self.status, Status::Preparing(_))
@@ -119,6 +151,10 @@ pub struct Servers {
     /// Quit was asked for; the app ends once every server has stopped.
     pub quitting: bool,
     next_message: u64,
+    /// The owner's Minecraft name (from `profile.toml`), kept at hand.
+    owner: Option<String>,
+    /// This PC's address on the local network, kept at hand.
+    lan_ip: Option<IpAddr>,
 }
 
 /// What a server's background thread tells the app.
@@ -148,6 +184,8 @@ impl Servers {
             error,
             quitting: false,
             next_message: 0,
+            owner: None,
+            lan_ip: None,
         };
         servers.refresh(cx);
         servers
@@ -155,6 +193,24 @@ impl Servers {
 
     pub fn oreyard(&self) -> Option<&Oreyard> {
         self.oreyard.as_ref()
+    }
+
+    /// The owner's Minecraft name.
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    /// Reads the owner's name again, after it changed.
+    pub fn reload_owner(&mut self, cx: &mut Context<Servers>) {
+        self.owner = self.oreyard.as_ref().and_then(Oreyard::player_name);
+        cx.notify();
+    }
+
+    /// The address friends on the same network type into Minecraft (`192.168.1.7`, with
+    /// `:port` unless it's the usual one). `None` without a network.
+    pub fn lan_address(&self, entry: &ServerEntry) -> Option<String> {
+        self.lan_ip
+            .map(|ip| with_port(&ip.to_string(), entry.port()))
     }
 
     /// Reads the list of servers again: some may have been made, deleted, started or stopped
@@ -172,6 +228,9 @@ impl Servers {
             }
         };
         self.error = None;
+        // Cheap, and either may have changed while the window was in the back.
+        self.owner = oreyard.player_name();
+        self.lan_ip = local_address();
 
         let mut old = std::mem::take(&mut self.entries);
         for server in list {
@@ -198,6 +257,11 @@ impl Servers {
                     restore_after_stop: None,
                     waiting_for_save: false,
                     startup: None,
+                    last_lag: None,
+                    icon: None,
+                    properties: BTreeMap::new(),
+                    adding: Vec::new(),
+                    change_refused: false,
                 },
             };
             if !entry.is_ours() {
@@ -411,36 +475,48 @@ impl Servers {
 
     /// Adds, removes or changes a friend. On a server the app runs, through console commands
     /// (the server updates its own files); on a stopped server, by editing the files.
-    pub fn change_friends(&mut self, name: &str, change: FriendChange, cx: &mut Context<Servers>) {
+    /// Makes a change to the friends list. Gives back whether it was taken on: `false` when
+    /// the name can't be right or the server is busy (a message says why).
+    ///
+    /// A friend being added shows on the list at once, as "Adding…": nobody waits to see
+    /// that Enter worked.
+    pub fn change_friends(
+        &mut self,
+        name: &str,
+        change: FriendChange,
+        cx: &mut Context<Servers>,
+    ) -> bool {
         if let Err(error) = change.check() {
-            return self.say(name, sentence(&error.to_string()), false, cx);
+            self.say(name, sentence(&error.to_string()), false, cx);
+            return false;
         }
         if let Some(reason) = self.busy_reason(name) {
-            return self.say(name, reason, false, cx);
+            self.say(name, reason, false, cx);
+            return false;
         }
-        let Some(entry) = self.entry(name) else {
-            return;
+        let Some(entry) = self.entry_mut(name) else {
+            return false;
         };
+        if let FriendChange::Add(player) = &change {
+            let known = |list: &[String]| list.iter().any(|p| p.eq_ignore_ascii_case(player));
+            if !known(&entry.adding)
+                && !entry
+                    .friends
+                    .iter()
+                    .any(|f| f.name.eq_ignore_ascii_case(player))
+            {
+                entry.adding.push(player.clone());
+            }
+        }
+        entry.change_refused = false;
+        cx.notify();
         if entry.takes_commands() {
             let Ok(commands) = change.commands() else {
-                return;
+                return false;
             };
             self.send_all(name, &commands, cx);
-            // The server writes its files within a moment (in online mode after asking Mojang);
-            // then read them back and say how it went.
-            let name = name.to_string();
-            cx.spawn(async move |servers, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(1500))
-                    .await;
-                let _ = servers.update(cx, |servers, cx| {
-                    servers.reread(&name);
-                    servers.report_change(&name, &change, cx);
-                    cx.notify();
-                });
-            })
-            .detach();
-            return;
+            self.watch_change(name.to_string(), change, cx);
+            return true;
         }
         let owned_name = name.to_string();
         let work_change = change.clone();
@@ -448,12 +524,68 @@ impl Servers {
             name,
             Task::Saving,
             move |oreyard| oreyard.change_friends(&owned_name, &work_change),
-            move |servers, name, result, cx| match result {
-                Ok(()) => servers.report_change(name, &change, cx),
-                Err(error) => servers.say(name, sentence(&error.to_string()), false, cx),
+            move |servers, name, result, cx| {
+                if let Some(entry) = servers.entry_mut(name) {
+                    done_adding(entry, &change);
+                }
+                match result {
+                    Ok(()) => servers.report_change(name, &change, cx),
+                    Err(error) => servers.say(name, sentence(&error.to_string()), false, cx),
+                }
             },
             cx,
         );
+        true
+    }
+
+    /// A running server makes the change itself and writes its files: at once, or in online
+    /// mode after asking Mojang about the name. This looks every tenth of a second, so the
+    /// list shows the change as soon as it's there.
+    fn watch_change(&mut self, name: String, change: FriendChange, cx: &mut Context<Servers>) {
+        let started = Instant::now();
+        cx.spawn(async move |servers, cx| {
+            loop {
+                cx.background_executor().timer(CHANGE_CHECK_EVERY).await;
+                let out_of_time = started.elapsed() >= CHANGE_TIMEOUT;
+                let finished = servers.update(cx, |servers, cx| {
+                    servers.check_change(&name, &change, out_of_time, cx)
+                });
+                if finished.unwrap_or(true) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Once the change shows (the server confirms it in its console, see
+    /// `apply_list_change`), or the server said no, or time ran out: reads the list's files
+    /// for certain unless it showed, and says how it went. Gives back whether it's over.
+    fn check_change(
+        &mut self,
+        name: &str,
+        change: &FriendChange,
+        out_of_time: bool,
+        cx: &mut Context<Servers>,
+    ) -> bool {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return true;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return true;
+        };
+        if !is_done(entry, change) {
+            if !(entry.change_refused || out_of_time) {
+                return false;
+            }
+            entry.friends = oreyard.friends(name).unwrap_or_default();
+            entry.whitelist_on = oreyard.whitelist_on(name);
+        }
+        entry.change_refused = false;
+        done_adding(entry, change);
+        self.report_change(name, change, cx);
+        cx.notify();
+        true
     }
 
     /// After a change to the friends list: say whether it worked, in words.
@@ -611,9 +743,10 @@ impl Servers {
         if let Err(error) = oreyard.set_server_property(name, key, value) {
             return self.say(name, sentence(&error.to_string()), false, cx);
         }
-        let Some(entry) = self.entry(name) else {
+        let Some(entry) = self.entry_mut(name) else {
             return;
         };
+        entry.properties.insert(key.to_string(), value.to_string());
         if entry.takes_commands() {
             match key {
                 "difficulty" => self.send(name, &format!("difficulty {value}"), cx),
@@ -634,6 +767,42 @@ impl Servers {
             );
         }
         cx.notify();
+    }
+
+    /// Makes a picture the server's icon, on a background thread (big photos take a moment
+    /// to shrink).
+    pub fn set_icon(&mut self, name: &str, picture: PathBuf, cx: &mut Context<Servers>) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let name = name.to_string();
+        cx.spawn(async move |servers, cx| {
+            let task_oreyard = oreyard.clone();
+            let task_name = name.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { task_oreyard.set_server_icon(&task_name, &picture) })
+                .await;
+            let _ = servers.update(cx, |servers, cx| {
+                match result {
+                    Err(error) => servers.say(&name, sentence(&error.to_string()), false, cx),
+                    Ok(()) => {
+                        let running = servers.entry(&name).is_some_and(|e| e.is_running());
+                        if let Some(entry) = servers.entry_mut(&name) {
+                            read_files(&oreyard, entry);
+                        }
+                        let text = if running {
+                            "New icon saved. Minecraft shows it from the next start."
+                        } else {
+                            "New icon saved."
+                        };
+                        servers.say(&name, text, true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Changes how much memory a server may use, from its next start.
@@ -714,6 +883,7 @@ impl Servers {
 
     fn apply(&mut self, name: &str, updates: Vec<Update>, cx: &mut Context<Servers>) {
         let quitting = self.quitting;
+        let oreyard = self.oreyard.clone();
         let now = time::now();
         let Some(entry) = self.entry_mut(name) else {
             return;
@@ -731,11 +901,21 @@ impl Servers {
                     }
                     entry.console = Some(console);
                     entry.startup = Some(("Starting Minecraft", 10));
+                    entry.last_lag = None;
                 }
                 Update::Event(ServerEvent::Line(line)) => {
                     if let Some(event) = player_event(&line) {
                         entry.activity.record(&event, now);
                         save_activity |= !matches!(event, PlayerEvent::Id { .. });
+                    }
+                    if console_lines::is_lag_line(&line) {
+                        entry.last_lag = Some(now);
+                    }
+                    if console_lines::is_refused_line(&line) {
+                        entry.change_refused = true;
+                    }
+                    if let Some(change) = console_lines::list_change(&line) {
+                        apply_list_change(entry, change);
                     }
                     if let (Some(current), Some(step)) = (entry.startup, console_lines::startup_step(&line))
                         // Never backwards: the nether and the end have "Preparing level" too.
@@ -756,6 +936,10 @@ impl Servers {
                     }
                     if state == ServerState::Running {
                         dev_lines(&mut entry.activity, &mut lines, now);
+                        // A first start writes `server.properties`; a start may change it.
+                        if let Some(oreyard) = &oreyard {
+                            entry.properties = oreyard.server_properties(&entry.server.name);
+                        }
                     }
                     if !state.is_over() {
                         continue;
@@ -893,11 +1077,71 @@ fn is_saved_line(line: &str) -> bool {
 }
 
 /// Reads a server's friends list, whitelist setting and backups from its files.
+/// Does the friends list show the change yet?
+fn is_done(entry: &ServerEntry, change: &FriendChange) -> bool {
+    let find = |player: &str| {
+        entry
+            .friends
+            .iter()
+            .find(|f| f.name.eq_ignore_ascii_case(player))
+    };
+    match change {
+        FriendChange::Add(player) => find(player).is_some(),
+        FriendChange::Remove(player) => find(player).is_none(),
+        FriendChange::SetAdmin(player, admin) => find(player).is_some_and(|f| f.admin == *admin),
+        FriendChange::WhitelistOn => entry.whitelist_on,
+    }
+}
+
+/// The server confirmed a change in its console: the list shows it at once, without waiting
+/// for the server to write its files.
+fn apply_list_change(entry: &mut ServerEntry, change: console_lines::ListChange) {
+    use console_lines::ListChange;
+    let find = |friends: &[Friend], player: &str| {
+        friends
+            .iter()
+            .position(|f| f.name.eq_ignore_ascii_case(player))
+    };
+    match change {
+        ListChange::Added(player) => {
+            if find(&entry.friends, &player).is_none() {
+                entry.friends.push(Friend {
+                    name: player,
+                    admin: false,
+                });
+            }
+        }
+        ListChange::Removed(player) => {
+            entry
+                .friends
+                .retain(|f| !f.name.eq_ignore_ascii_case(&player));
+        }
+        ListChange::Admin(player, admin) => {
+            if let Some(index) = find(&entry.friends, &player) {
+                entry.friends[index].admin = admin;
+            }
+        }
+        ListChange::WhitelistOn => entry.whitelist_on = true,
+    }
+}
+
+/// The friend isn't being added anymore (it worked, or it didn't).
+fn done_adding(entry: &mut ServerEntry, change: &FriendChange) {
+    if let FriendChange::Add(player) = change {
+        entry.adding.retain(|p| !p.eq_ignore_ascii_case(player));
+    }
+}
+
 fn read_files(oreyard: &Oreyard, entry: &mut ServerEntry) {
     let name = entry.server.name.clone();
+    entry.properties = oreyard.server_properties(&name);
     entry.friends = oreyard.friends(&name).unwrap_or_default();
     entry.whitelist_on = oreyard.whitelist_on(&name);
     entry.backups = oreyard.backups(&name).unwrap_or_default();
+    entry.icon = oreyard
+        .server_icon(&name)
+        .and_then(|path| std::fs::read(path).ok())
+        .map(|bytes| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)));
 }
 
 /// An error message from the core as a sentence: capital letter, full stop.

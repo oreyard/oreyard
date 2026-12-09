@@ -15,31 +15,16 @@ pub fn render(
 ) -> impl IntoElement + use<> {
     let theme = Theme::of(cx).clone();
     let Some(name) = shell.selected_name(cx) else {
-        return div();
+        return div().into_any_element();
     };
-    // The typed name stays in the box until that friend is on the list, so a typo can be
-    // fixed instead of typed again. (Done first: the box can't change while the list below is
-    // being read.)
-    let typed = shell.friend_name.read(cx).text().trim().to_string();
-    let added = !typed.is_empty()
-        && shell.servers.read(cx).entry(&name).is_some_and(|entry| {
-            entry
-                .friends
-                .iter()
-                .any(|friend| friend.name.eq_ignore_ascii_case(&typed))
-        });
-    if added {
-        shell
-            .friend_name
-            .update(cx, |input, cx| input.set_text(String::new(), cx));
-    }
-
     let servers = shell.servers.read(cx);
     let Some(entry) = servers.entry(&name) else {
-        return div();
+        return div().into_any_element();
     };
     let now = time::now();
     let busy = entry.task.is_some();
+    let owner = servers.owner();
+    let is_owner = |player: &str| owner.is_some_and(|owner| owner.eq_ignore_ascii_case(player));
 
     // Not on yet: anyone who has the address can walk in. Say so, with the fix right there.
     let warning = (!entry.whitelist_on).then(|| {
@@ -74,7 +59,7 @@ pub fn render(
                     .disabled(busy)
                     .on_click(move |_event, _window, cx| {
                         servers.update(cx, |servers, cx| {
-                            servers.change_friends(&name, FriendChange::WhitelistOn, cx)
+                            servers.change_friends(&name, FriendChange::WhitelistOn, cx);
                         })
                     }),
             )
@@ -85,7 +70,8 @@ pub fn render(
     let add_from = shell.friend_name.clone();
     let add_row = div()
         .flex()
-        .gap_2()
+        .gap(px(10.))
+        .p_4()
         .child(div().flex_1().child(add_input))
         .child(
             Button::new("add-friend", "Add friend")
@@ -93,15 +79,21 @@ pub fn render(
                 .icon(IconName::Plus)
                 .disabled(busy)
                 .on_click(cx.listener(move |shell, _event, _window, cx| {
-                    let player = add_from.read(cx).text().to_string();
-                    shell.add_friend(&player, cx);
+                    // Empties the box at once; the name only comes back if it was refused.
+                    let player = add_from.update(cx, |input, cx| input.take(cx));
+                    if !shell.add_friend(&player, cx) {
+                        add_from.update(cx, |input, cx| input.set_text(player, cx));
+                    }
                 })),
         );
 
-    let rows: Vec<AnyElement> = entry
-        .friends
-        .iter()
+    // You first, then everyone else in the list's order.
+    let mut friends: Vec<_> = entry.friends.iter().collect();
+    friends.sort_by_key(|friend| !is_owner(&friend.name));
+    let rows: Vec<AnyElement> = friends
+        .into_iter()
         .map(|friend| {
+            let you = is_owner(&friend.name);
             let player = friend.name.clone();
             let (line, playing) = if let Some(since) = entry
                 .activity
@@ -114,6 +106,8 @@ pub fn render(
                     format!("Playing now · {}", time::playing_for(now - since)),
                     true,
                 )
+            } else if you {
+                ("You · owner".to_string(), false)
             } else if let Some(record) = entry.activity.player(&player) {
                 (time::last_played(record.last_seen, now), false)
             } else {
@@ -125,14 +119,15 @@ pub fn render(
             let server_remove = name.clone();
             let admin_player = player.clone();
             let remove_player = player.clone();
-            div()
+            let row = div()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap(px(14.))
+                .px_4()
                 .py(px(10.))
                 .border_t_1()
                 .border_color(theme.surface_raised)
-                .child(avatar(&player, 34., &theme))
+                .child(avatar(&player, 36., &theme))
                 .child(
                     div()
                         .flex_1()
@@ -141,6 +136,7 @@ pub fn render(
                         .flex_col()
                         .child(
                             div()
+                                .text_size(px(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(player.clone()),
@@ -155,125 +151,147 @@ pub fn render(
                                 })
                                 .child(line),
                         ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_size(px(13.))
-                        .text_color(theme.text_muted)
-                        .child("Admin")
-                        .child(
-                            Switch::new(
-                                SharedString::from(format!("admin-{player}")),
-                                friend.admin,
-                            )
+                );
+            // You're always on the list and always an admin: nothing to switch or remove.
+            if you {
+                return row
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme.text_muted)
+                            .child("Always admin"),
+                    )
+                    .child(div().w(px(84.)).flex_none())
+                    .into_any_element();
+            }
+            row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(13.))
+                    .text_color(theme.text_muted)
+                    .child("Admin")
+                    .child(
+                        Switch::new(SharedString::from(format!("admin-{player}")), friend.admin)
                             .disabled(busy)
-                            .on_toggle(
-                                move |admin, _event, _window, cx| {
-                                    let change =
-                                        FriendChange::SetAdmin(admin_player.clone(), admin);
-                                    servers.update(cx, |servers, cx| {
-                                        servers.change_friends(&server, change, cx)
-                                    })
-                                },
-                            ),
-                        ),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("remove-{player}")), "Remove")
-                        .small()
-                        .disabled(busy)
-                        .on_click(move |_event, _window, cx| {
-                            let change = FriendChange::Remove(remove_player.clone());
-                            servers_remove.update(cx, |servers, cx| {
-                                servers.change_friends(&server_remove, change, cx)
-                            })
-                        }),
-                )
-                .into_any_element()
+                            .on_toggle(move |admin, _event, _window, cx| {
+                                let change = FriendChange::SetAdmin(admin_player.clone(), admin);
+                                servers.update(cx, |servers, cx| {
+                                    servers.change_friends(&server, change, cx);
+                                })
+                            }),
+                    ),
+            )
+            .child(
+                Button::new(SharedString::from(format!("remove-{player}")), "Remove")
+                    .small()
+                    .disabled(busy)
+                    .on_click(move |_event, _window, cx| {
+                        let change = FriendChange::Remove(remove_player.clone());
+                        servers_remove.update(cx, |servers, cx| {
+                            servers.change_friends(&server_remove, change, cx);
+                        })
+                    }),
+            )
+            .into_any_element()
         })
+        .chain(entry.adding.iter().map(|player| adding_row(player, &theme)))
         .collect();
 
-    let count = entry.friends.len();
+    // One card: the box to add someone on top, everyone on the list under it.
     let list = Card::new()
-        .flex_1()
-        .min_h_0()
-        .child(
-            div()
-                .pb_3()
-                .child(section_label(format!("On the list · {count}"), cx)),
-        )
+        .p_0()
+        .overflow_hidden()
+        .child(add_row)
         .child(if rows.is_empty() {
             div()
+                .px_4()
                 .py_3()
+                .border_t_1()
+                .border_color(theme.surface_raised)
                 .text_sm()
                 .text_color(theme.text_muted)
                 .child("Nobody yet. Add each friend's exact Minecraft name above.")
                 .into_any_element()
         } else {
-            div()
-                .id("friend-rows")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(rows)
-                .into_any_element()
+            div().children(rows).into_any_element()
         });
 
     let explain = |title: &'static str, text: &'static str| {
         Card::new()
-            .gap_1()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .child(text),
-            )
+            .gap(px(10.))
+            .child(section_label(title, cx))
+            .child(div().text_sm().line_height(px(21.)).child(text))
     };
 
+    let side = div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(explain(
+            "Only friends on this list",
+            "Anyone else who tries to join is turned away. Strangers can't get in, even with your address.",
+        ))
+        .child(explain(
+            "Admins",
+            "Can use commands in the game, like changing game mode or teleporting. Only pick friends you trust.",
+        ));
+
+    // Cards are as tall as what's in them; the page scrolls when they don't fit.
     div()
+        .id("friends")
         .flex_1()
         .min_h_0()
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .gap_4()
         .children(warning)
+        .child(if narrow {
+            div().flex().flex_col().gap_4().child(list).child(side)
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .gap_4()
+                .child(div().flex_1().min_w_0().child(list))
+                .child(side.w(px(260.)).flex_none())
+        })
+        .into_any_element()
+}
+
+/// A friend on their way onto the list: there at once, faded, until the server confirms.
+fn adding_row(player: &str, theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .px_4()
+        .py(px(10.))
+        .border_t_1()
+        .border_color(theme.surface_raised)
+        .opacity(0.6)
+        .child(avatar(player, 36., theme))
         .child(
             div()
                 .flex_1()
-                .min_h_0()
+                .min_w_0()
                 .flex()
-                .gap_4()
+                .flex_col()
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .child(add_row)
-                        .child(list),
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(player.to_string()),
                 )
-                .when(!narrow, |row| {
-                    row.child(
-                        div()
-                            .w(px(280.))
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(explain(
-                                "Only friends on this list",
-                                "Anyone else who tries to join is turned away. Strangers can't get in, even with your address.",
-                            ))
-                            .child(explain(
-                                "Admins",
-                                "Can use commands in the game, like changing game mode or teleporting. Only pick friends you trust.",
-                            )),
-                    )
-                }),
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme.text_muted)
+                        .child("Adding…"),
+                ),
         )
+        .into_any_element()
 }

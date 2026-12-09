@@ -57,7 +57,6 @@ fn line(time: Option<&str>, text: &str, tone: Tone) -> ConsoleLine {
     }
 }
 
-/// A command typed in Oreyard, shown in the console like `> time set day`.
 /// How far a starting server has got, from one of its lines: what it's doing in plain
 /// words, and roughly how much of the start is done (0 to 100). `None` for other lines.
 pub fn startup_step(raw: &str) -> Option<(&'static str, u8)> {
@@ -81,6 +80,71 @@ pub fn startup_step(raw: &str) -> Option<(&'static str, u8)> {
     }
 }
 
+/// Is this the server saying it's too slow? ("Can't keep up! Is the server overloaded?")
+pub fn is_lag_line(raw: &str) -> bool {
+    raw.split_once("]: ")
+        .is_some_and(|(_, message)| message.trim_start().starts_with("Can't keep up!"))
+}
+
+/// The server confirming a change to its friends list.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListChange {
+    Added(String),
+    Removed(String),
+    Admin(String, bool),
+    WhitelistOn,
+}
+
+/// Is this the server confirming a change to its friends list? It says so at once, but
+/// Minecraft 26 writes the list's file about a second later.
+pub fn list_change(raw: &str) -> Option<ListChange> {
+    let (_, message) = raw.split_once("]: ")?;
+    // Minecraft 26 puts "System chat: " before what the console said.
+    let message = message.trim();
+    let message = message.strip_prefix("System chat: ").unwrap_or(message);
+    let name = |text: &str| {
+        let ok = !text.is_empty()
+            && text.len() <= 16
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        ok.then(|| text.to_string())
+    };
+    if let Some(player) = message
+        .strip_prefix("Added ")
+        .and_then(|rest| rest.strip_suffix(" to the whitelist"))
+    {
+        return name(player).map(ListChange::Added);
+    }
+    if let Some(player) = message
+        .strip_prefix("Removed ")
+        .and_then(|rest| rest.strip_suffix(" from the whitelist"))
+    {
+        return name(player).map(ListChange::Removed);
+    }
+    if let Some(rest) = message.strip_prefix("Made ") {
+        if let Some(player) = rest.strip_suffix(" no longer a server operator") {
+            return name(player).map(|player| ListChange::Admin(player, false));
+        }
+        if let Some(player) = rest.strip_suffix(" a server operator") {
+            return name(player).map(|player| ListChange::Admin(player, true));
+        }
+    }
+    matches!(
+        message,
+        "Whitelist is now turned on" | "Whitelist is already turned on"
+    )
+    .then_some(ListChange::WhitelistOn)
+}
+
+/// Is this the server saying no to a friends-list command, because the name isn't a real
+/// Minecraft player? ("That player does not exist")
+pub fn is_refused_line(raw: &str) -> bool {
+    raw.split_once("]: ").is_some_and(|(_, message)| {
+        let message = message.trim();
+        message == "That player does not exist" || message.starts_with("Unknown player")
+    })
+}
+
+/// A command typed in Oreyard, shown in the console like `> time set day`.
 pub fn command(text: &str) -> ConsoleLine {
     line(None, &format!("> {text}"), Tone::Command)
 }
@@ -88,6 +152,59 @@ pub fn command(text: &str) -> ConsoleLine {
 #[cfg(test)]
 mod startup_tests {
     use super::startup_step;
+
+    #[test]
+    fn lag_lines() {
+        use super::is_lag_line;
+        assert!(is_lag_line(
+            "[18:35:17] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 2034ms or 40 ticks behind"
+        ));
+        assert!(!is_lag_line(
+            "[18:35:17] [Server thread/INFO]: <Riya> Can't keep up!"
+        ));
+    }
+
+    #[test]
+    fn list_change_lines() {
+        use super::{ListChange, list_change};
+        assert_eq!(
+            list_change(
+                "[12:37:28] [Server thread/INFO]: System chat: Added Meera to the whitelist"
+            ),
+            Some(ListChange::Added("Meera".into()))
+        );
+        assert_eq!(
+            list_change("[12:37:28] [Server thread/INFO]: Removed Meera from the whitelist"),
+            Some(ListChange::Removed("Meera".into()))
+        );
+        assert_eq!(
+            list_change("[12:37:28] [Server thread/INFO]: Made Meera a server operator"),
+            Some(ListChange::Admin("Meera".into(), true))
+        );
+        assert_eq!(
+            list_change("[12:37:28] [Server thread/INFO]: Made Meera no longer a server operator"),
+            Some(ListChange::Admin("Meera".into(), false))
+        );
+        assert_eq!(
+            list_change("[12:37:28] [Server thread/INFO]: <Riya> Added Meera to the whitelist"),
+            None,
+            "chat isn't the server"
+        );
+    }
+
+    #[test]
+    fn refused_lines() {
+        use super::is_refused_line;
+        assert!(is_refused_line(
+            "[18:35:17] [Server thread/INFO]: That player does not exist"
+        ));
+        assert!(!is_refused_line(
+            "[18:35:17] [Server thread/INFO]: Added Riya to the whitelist"
+        ));
+        assert!(!is_refused_line(
+            "[18:35:17] [Server thread/INFO]: <Riya> That player does not exist"
+        ));
+    }
 
     #[test]
     fn startup_lines() {

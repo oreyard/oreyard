@@ -71,7 +71,9 @@ impl Gate {
 
         // When Enter is pressed in the field, show the command in the console.
         let input_events = cx.subscribe(&input, |gate, _input, event: &InputEvent, cx| {
-            let InputEvent::Submit(command) = event;
+            let InputEvent::Submit(command) = event else {
+                return;
+            };
             if command.trim().is_empty() {
                 return;
             }

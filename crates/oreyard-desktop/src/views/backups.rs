@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_core::{BackupKind, STOP_BACKUPS_KEPT};
-use oreyard_ui::{Button, Card, Theme, section_label};
+use oreyard_ui::{Button, Card, Icon, IconName, Theme, section_label};
 
 use crate::servers::Task;
 use crate::views::shell::{Confirm, Shell};
@@ -16,11 +16,11 @@ pub fn render(
 ) -> impl IntoElement + use<> {
     let theme = Theme::of(cx).clone();
     let Some(name) = shell.selected_name(cx) else {
-        return div();
+        return div().into_any_element();
     };
     let servers = shell.servers.read(cx);
     let Some(entry) = servers.entry(&name) else {
-        return div();
+        return div().into_any_element();
     };
     let busy = entry.task.is_some();
     let running = entry.is_running();
@@ -28,11 +28,10 @@ pub fn render(
 
     // The top card: is the world safe, and the button to make it safer now.
     let (title, text) = match entry.backups.first() {
-        Some(last) => (
+        Some(_) => (
             "Your world is safe".to_string(),
             format!(
-                "Last backup {}. One is made every time the server stops; the newest {STOP_BACKUPS_KEPT} of those are kept.",
-                time::ago(time::timestamp_of(last.created), time::now())
+                "Backed up every time the server stops. The newest {STOP_BACKUPS_KEPT} are kept."
             ),
         ),
         None => (
@@ -43,11 +42,11 @@ pub fn render(
     let backing_up = entry.task == Some(Task::BackingUp);
     let servers_handle = shell.servers.clone();
     let server = name.clone();
-    let top = Card::new()
-        .highlighted()
-        .flex_row()
+    let top = div()
+        .flex()
         .items_center()
         .gap_4()
+        .p_4()
         .child(
             // `min_w_0` lets the sentence wrap instead of pushing the button out of the card.
             div()
@@ -58,11 +57,16 @@ pub fn render(
                 .gap_1()
                 .child(
                     div()
-                        .text_lg()
+                        .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(div().text_sm().text_color(theme.text_muted).child(text)),
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme.text_muted)
+                        .child(text),
+                ),
         )
         .child(
             Button::new(
@@ -94,7 +98,8 @@ pub fn render(
             let file = backup.file_name.clone();
             let confirming = shell.confirm == Some(Confirm::Restore(file.clone()));
             let row = div()
-                .py(px(10.))
+                .px_4()
+                .py_3()
                 .border_t_1()
                 .border_color(theme.surface_raised)
                 .flex()
@@ -103,13 +108,24 @@ pub fn render(
             let line = div()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap(px(14.))
+                .child(
+                    Icon::new(IconName::Archive)
+                        .size(px(20.))
+                        .color(theme.text_muted),
+                )
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(when.clone()))
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(when.clone()),
+                        )
                         .child(
                             div()
                                 .text_size(px(13.))
@@ -177,68 +193,65 @@ pub fn render(
         })
         .collect();
 
-    let count = rows.len();
+    // One card: is the world safe (and a backup now) on top, every backup under it.
     let list = Card::new()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .child(
-            div()
-                .pb_2()
-                .child(section_label(format!("Backups · {count}"), cx)),
-        )
-        .child(if rows.is_empty() {
-            div()
-                .text_sm()
-                .text_color(theme.text_muted)
-                .child("Backups show up here.")
-                .into_any_element()
-        } else {
-            div()
-                .id("backup-rows")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(rows)
-                .into_any_element()
-        });
+        .p_0()
+        .overflow_hidden()
+        .child(top)
+        .children(rows);
 
-    let side = Card::new()
-        .gap_2()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child("Restoring"))
-        .child(
-            div()
-                .text_size(px(13.))
-                .text_color(theme.text_muted)
-                .child("Puts the world back to that moment. Your world as it is now is backed up first, so nothing is ever lost."),
-        )
-        .children(folder.map(|folder| {
-            div().pt_2().child(
-                Button::new("open-backups", "Open the backups folder")
-                    .small()
-                    .on_click(move |_event, _window, cx| {
-                        let _ = std::fs::create_dir_all(&folder);
-                        cx.open_with_system(&folder)
-                    }),
-            )
-        }));
-
-    div()
-        .flex_1()
-        .min_h_0()
+    let side = div()
         .flex()
         .flex_col()
         .gap_4()
-        .child(top)
         .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .gap_4()
-                .child(list)
-                .when(!narrow, |row| {
-                    row.child(div().w(px(280.)).flex_none().child(side))
-                }),
+            Card::new()
+                .gap(px(10.))
+                .child(section_label("Restoring", cx))
+                .child(div().text_sm().line_height(px(21.)).child(
+                    "Puts the world back to that moment. Your world as it is now is backed up first, so nothing is ever lost.",
+                ))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(theme.text_muted)
+                        .child("The server stops while it restores, then starts again."),
+                ),
         )
+        .children(folder.map(|folder| {
+            let accent = theme.accent_hover;
+            let bright = theme.busy;
+            div()
+                .id("open-backups")
+                .px_1()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(accent)
+                .cursor_pointer()
+                .hover(move |style| style.text_color(bright))
+                .child("Open the backups folder")
+                .on_click(move |_event, _window, cx| {
+                    let _ = std::fs::create_dir_all(&folder);
+                    cx.open_with_system(&folder)
+                })
+        }));
+
+    // Cards are as tall as what's in them; the page scrolls when they don't fit.
+    div()
+        .id("backups")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(if narrow {
+            div().flex().flex_col().gap_4().child(list).child(side)
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .gap_4()
+                .child(div().flex_1().min_w_0().child(list))
+                .child(side.w(px(260.)).flex_none())
+        })
+        .into_any_element()
 }

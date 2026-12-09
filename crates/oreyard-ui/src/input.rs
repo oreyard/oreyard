@@ -34,6 +34,10 @@ actions!(
         Cut,
         Copy,
         Submit,
+        Complete,
+        Up,
+        Down,
+        Escape,
     ]
 );
 
@@ -56,6 +60,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-v", Paste, Some(CONTEXT)),
         KeyBinding::new("secondary-c", Copy, Some(CONTEXT)),
         KeyBinding::new("secondary-x", Cut, Some(CONTEXT)),
+        KeyBinding::new("tab", Complete, Some(CONTEXT)),
+        KeyBinding::new("up", Up, Some(CONTEXT)),
+        KeyBinding::new("down", Down, Some(CONTEXT)),
+        KeyBinding::new("escape", Escape, Some(CONTEXT)),
     ]);
 }
 
@@ -63,6 +71,18 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub enum InputEvent {
     /// Enter was pressed; carries the text, and the field is now empty.
     Submit(String),
+    /// A key the field itself has no use for, for the view to give a meaning (e.g. Tab
+    /// completes a command).
+    Key(InputKey),
+}
+
+/// The keys a text field passes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputKey {
+    Tab,
+    Up,
+    Down,
+    Escape,
 }
 
 /// A one-line text field. Positions in the text are byte offsets into `content`.
@@ -78,6 +98,8 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Faint text shown right after what's typed, e.g. the rest of a suggested command.
+    ghost: Option<SharedString>,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -94,6 +116,16 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            ghost: None,
+        }
+    }
+
+    /// Faint text right after what's typed, while the cursor is at the end. Redraws only when
+    /// it changes, so a view may set it every time it draws.
+    pub fn set_ghost(&mut self, ghost: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.ghost != ghost {
+            self.ghost = ghost;
+            cx.notify();
         }
     }
 
@@ -125,6 +157,22 @@ impl TextInput {
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         let text = self.take(cx);
         cx.emit(InputEvent::Submit(text));
+    }
+
+    fn complete(&mut self, _: &Complete, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(InputEvent::Key(InputKey::Tab));
+    }
+
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(InputEvent::Key(InputKey::Up));
+    }
+
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(InputEvent::Key(InputKey::Down));
+    }
+
+    fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(InputEvent::Key(InputKey::Escape));
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
@@ -254,7 +302,10 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
+        // The drawn line may end with ghost text, which isn't part of the text: a click there
+        // puts the cursor at the end.
         line.closest_index_for_x(position.x - bounds.left())
+            .min(self.content.len())
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -442,7 +493,7 @@ impl EntityInputHandler for TextInput {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
         let utf8_index = last_layout.index_for_x(point.x - line_point.x)?;
-        Some(self.offset_to_utf16(utf8_index))
+        Some(self.offset_to_utf16(utf8_index.min(self.content.len())))
     }
 }
 
@@ -512,6 +563,14 @@ impl Element for TextElement {
         } else {
             (content, style.color)
         };
+        // The ghost: only after real text, with the cursor at the end and nothing being
+        // composed. It's drawn, but never part of the text.
+        let ghost = input
+            .ghost
+            .clone()
+            .filter(|_| !display_text.is_empty() && text_color == style.color)
+            .filter(|_| selected_range.is_empty() && cursor == display_text.len())
+            .filter(|_| input.marked_range.is_none());
 
         let run = TextRun {
             len: display_text.len(),
@@ -545,8 +604,21 @@ impl Element for TextElement {
             .into_iter()
             .filter(|run| run.len > 0)
             .collect()
+        } else if let Some(ghost) = &ghost {
+            vec![
+                run.clone(),
+                TextRun {
+                    len: ghost.len(),
+                    color: theme.text_faint,
+                    ..run
+                },
+            ]
         } else {
             vec![run]
+        };
+        let display_text = match &ghost {
+            Some(ghost) => SharedString::from(format!("{display_text}{ghost}")),
+            None => display_text,
         };
 
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -651,6 +723,10 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::complete))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::escape))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
