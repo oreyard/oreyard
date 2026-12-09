@@ -1,0 +1,152 @@
+//! Times in the words people use: "48 min", "yesterday", "Today, 16:12".
+
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
+use oreyard_core::Timestamp;
+
+pub fn now() -> Timestamp {
+    Local::now().timestamp()
+}
+
+/// The start of today (midnight, local time), for "what happened today".
+pub fn start_of_today() -> Timestamp {
+    let midnight = Local::now().date_naive().and_hms_opt(0, 0, 0);
+    midnight
+        .and_then(|midnight| Local.from_local_datetime(&midnight).earliest())
+        .map_or(0, |midnight| midnight.timestamp())
+}
+
+fn local(time: Timestamp) -> Option<DateTime<Local>> {
+    Local.timestamp_opt(time, 0).single()
+}
+
+/// How long someone has been on: "just joined", "48 min", "2 h 5 min".
+pub fn playing_for(secs: i64) -> String {
+    let minutes = secs.max(0) / 60;
+    match minutes {
+        0..=1 => "just joined".into(),
+        2..=59 => format!("{minutes} min"),
+        _ if minutes % 60 == 0 => format!("{} h", minutes / 60),
+        _ => format!("{} h {} min", minutes / 60, minutes % 60),
+    }
+}
+
+/// "just now", "5 minutes ago", "2 hours ago", "yesterday", "3 days ago".
+pub fn ago(then: Timestamp, now: Timestamp) -> String {
+    let secs = (now - then).max(0);
+    let (minutes, hours) = (secs / 60, secs / 3600);
+    let days = day_of(now)
+        .zip(day_of(then))
+        .map_or(0, |(today, day)| (today - day).num_days());
+    match () {
+        _ if minutes < 1 => "just now".into(),
+        _ if minutes == 1 => "a minute ago".into(),
+        _ if minutes < 60 => format!("{minutes} minutes ago"),
+        _ if days == 0 && hours == 1 => "an hour ago".into(),
+        _ if days == 0 => format!("{hours} hours ago"),
+        _ if days == 1 => "yesterday".into(),
+        _ => format!("{days} days ago"),
+    }
+}
+
+fn day_of(time: Timestamp) -> Option<NaiveDate> {
+    local(time).map(|time| time.date_naive())
+}
+
+/// "Last played today", "Last played yesterday", "Last played 4 days ago".
+pub fn last_played(then: Timestamp, now: Timestamp) -> String {
+    let days = day_of(now)
+        .zip(day_of(then))
+        .map_or(0, |(today, day)| (today - day).num_days());
+    match days {
+        0 => "Last played today".into(),
+        1 => "Last played yesterday".into(),
+        _ => format!("Last played {days} days ago"),
+    }
+}
+
+/// "Today, 16:12", "Yesterday, 21:40", "6 Dec, 20:31".
+pub fn day_and_time(time: NaiveDateTime, today: NaiveDate) -> String {
+    let day = match (today - time.date()).num_days() {
+        0 => "Today".to_string(),
+        1 => "Yesterday".to_string(),
+        _ => time.format("%-d %b").to_string(),
+    };
+    format!("{day}, {}", time.format("%H:%M"))
+}
+
+/// The clock time of a moment: "18:42".
+pub fn clock(time: Timestamp) -> String {
+    local(time).map_or_else(String::new, |time| time.format("%H:%M").to_string())
+}
+
+/// The time of a backup, from its local date and time.
+pub fn backup_time(time: NaiveDateTime) -> String {
+    day_and_time(time, Local::now().date_naive())
+}
+
+/// The same, inside a sentence: "back to today, 14:20".
+pub fn backup_time_in_sentence(time: NaiveDateTime) -> String {
+    let text = backup_time(time);
+    match text.strip_prefix("Today") {
+        Some(rest) => format!("today{rest}"),
+        None => match text.strip_prefix("Yesterday") {
+            Some(rest) => format!("yesterday{rest}"),
+            None => text,
+        },
+    }
+}
+
+/// A local date and time as a timestamp (for "backed up 2 hours ago").
+pub fn timestamp_of(time: NaiveDateTime) -> Timestamp {
+    Local
+        .from_local_datetime(&time)
+        .earliest()
+        .map_or(0, |time| time.timestamp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(day: u32, hour: u32, minute: u32) -> Timestamp {
+        let time = NaiveDate::from_ymd_opt(2026, 12, day)
+            .unwrap()
+            .and_hms_opt(hour, minute, 0)
+            .unwrap();
+        timestamp_of(time)
+    }
+
+    #[test]
+    fn playing_time() {
+        assert_eq!(playing_for(30), "just joined");
+        assert_eq!(playing_for(48 * 60), "48 min");
+        assert_eq!(playing_for(120 * 60), "2 h");
+        assert_eq!(playing_for(125 * 60), "2 h 5 min");
+    }
+
+    #[test]
+    fn how_long_ago() {
+        let now = at(9, 18, 0);
+        assert_eq!(ago(now - 20, now), "just now");
+        assert_eq!(ago(at(9, 17, 55), now), "5 minutes ago");
+        assert_eq!(ago(at(9, 16, 0), now), "2 hours ago");
+        assert_eq!(ago(at(8, 23, 0), now), "yesterday");
+        assert_eq!(ago(at(5, 12, 0), now), "4 days ago");
+        assert_eq!(last_played(at(9, 9, 0), now), "Last played today");
+        assert_eq!(last_played(at(8, 21, 0), now), "Last played yesterday");
+    }
+
+    #[test]
+    fn days_by_name() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let time = |day, hour, minute| {
+            NaiveDate::from_ymd_opt(2026, 12, day)
+                .unwrap()
+                .and_hms_opt(hour, minute, 0)
+                .unwrap()
+        };
+        assert_eq!(day_and_time(time(9, 16, 12), today), "Today, 16:12");
+        assert_eq!(day_and_time(time(8, 21, 40), today), "Yesterday, 21:40");
+        assert_eq!(day_and_time(time(6, 20, 31), today), "6 Dec, 20:31");
+    }
+}

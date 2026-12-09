@@ -7,16 +7,51 @@ use gpui::{
     AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
+use oreyard_core::FriendChange;
 use oreyard_ui::{Button, Icon, IconName, InputEvent, Tab, TextInput, Theme, status_dot};
 
 use crate::servers::{ServerEntry, Servers};
-use crate::views::{console_page, home, status};
+use crate::views::{backups, console_page, friends, home, settings, status};
 
-/// The tabs of a server. More come in the next steps (Friends, Backups, Settings).
+/// The tabs of a server.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Overview,
     Console,
+    Friends,
+    Backups,
+    Settings,
+}
+
+impl Page {
+    const ALL: [Page; 5] = [
+        Page::Overview,
+        Page::Console,
+        Page::Friends,
+        Page::Backups,
+        Page::Settings,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Page::Overview => "Overview",
+            Page::Console => "Console",
+            Page::Friends => "Friends",
+            Page::Backups => "Backups",
+            Page::Settings => "Settings",
+        }
+    }
+}
+
+/// A question waiting for an answer, asked right where the action was.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Confirm {
+    /// Put this backup back?
+    Restore(String),
+    /// Delete the server (keeping its backups)?
+    Delete,
+    /// Delete its backups too? The second question.
+    DeleteEverything,
 }
 
 pub struct Shell {
@@ -26,8 +61,15 @@ pub struct Shell {
     pub(crate) page: Page,
     /// The Console tab's command box. One for the window; it types into the chosen server.
     pub(crate) command: Entity<TextInput>,
+    /// The Friends tab's name box.
+    pub(crate) friend_name: Entity<TextInput>,
+    /// The Settings tab's box for the message under the server's name.
+    pub(crate) motd: Entity<TextInput>,
+    /// Which server's message is in the box, so switching servers loads the right one.
+    motd_for: Option<String>,
     /// "Copied" shows on the invite button for a moment after copying.
     pub(crate) copied: bool,
+    pub(crate) confirm: Option<Confirm>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -35,6 +77,8 @@ impl Shell {
     pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let command =
             cx.new(|cx| TextInput::new("Type a command, like say hello or time set day", cx));
+        let friend_name = cx.new(|cx| TextInput::new("Friend's exact Minecraft name", cx));
+        let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let subscriptions = vec![
             // Redraw whenever the servers change.
             cx.observe(&servers, |_shell, _servers, cx| cx.notify()),
@@ -50,22 +94,61 @@ impl Shell {
                 let InputEvent::Submit(text) = event;
                 shell.send(text, cx);
             }),
+            cx.subscribe(&friend_name, |shell, input, event: &InputEvent, cx| {
+                let InputEvent::Submit(text) = event;
+                // Enter empties the box; the name goes back until the friend is on the list.
+                input.update(cx, |input, cx| input.set_text(text.clone(), cx));
+                shell.add_friend(text, cx);
+            }),
+            cx.subscribe(&motd, |shell, _input, event: &InputEvent, cx| {
+                let InputEvent::Submit(text) = event;
+                shell.set_property("motd", text, cx);
+                // Enter empties the box (right for commands); put the saved message back.
+                shell.motd_for = None;
+            }),
         ];
+        // "Playing now · 48 min" has to tick on: once a minute, redraw if anyone is on.
+        cx.spawn(async move |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                let alive = shell.update(cx, |shell, cx| {
+                    let someone_on = shell
+                        .servers
+                        .read(cx)
+                        .entries
+                        .iter()
+                        .any(|entry| !entry.activity.online().is_empty());
+                    if someone_on {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         let mut shell = Shell {
             servers,
             selected: None,
             page: Page::Overview,
             command,
+            friend_name,
+            motd,
+            motd_for: None,
             copied: false,
+            confirm: None,
             _subscriptions: subscriptions,
         };
         shell.dev_start(cx);
         shell
     }
 
-    /// For developing only (debug builds): `OREYARD_DEV_START=<server>` starts that server and
-    /// `OREYARD_DEV_PAGE=console` opens the Console tab, so screens can be checked without
-    /// clicking. Release builds leave this out entirely.
+    /// For developing only (debug builds): `OREYARD_DEV_START=<server>` starts that server,
+    /// `OREYARD_DEV_SELECT=<server>` picks one, and `OREYARD_DEV_PAGE=<tab>` opens a tab, so
+    /// screens can be checked without clicking. Release builds leave this out entirely.
     #[cfg(debug_assertions)]
     fn dev_start(&mut self, cx: &mut Context<Shell>) {
         if let Ok(name) = std::env::var("OREYARD_DEV_START") {
@@ -73,8 +156,15 @@ impl Shell {
             self.servers
                 .update(cx, |servers, cx| servers.start(&name, cx));
         }
-        if std::env::var("OREYARD_DEV_PAGE").as_deref() == Ok("console") {
-            self.page = Page::Console;
+        if let Ok(page) = std::env::var("OREYARD_DEV_PAGE")
+            && let Some(page) = Page::ALL
+                .into_iter()
+                .find(|p| p.label().eq_ignore_ascii_case(&page))
+        {
+            self.page = page;
+        }
+        if let Ok(name) = std::env::var("OREYARD_DEV_SELECT") {
+            self.selected = Some(name);
         }
     }
 
@@ -100,7 +190,46 @@ impl Shell {
 
     pub(crate) fn show(&mut self, page: Page, cx: &mut Context<Shell>) {
         self.page = page;
+        self.confirm = None;
         cx.notify();
+    }
+
+    pub(crate) fn add_friend(&mut self, player: &str, cx: &mut Context<Shell>) {
+        let player = player.trim().to_string();
+        let Some(name) = self.selected_name(cx) else {
+            return;
+        };
+        if player.is_empty() {
+            return;
+        }
+        self.servers.update(cx, |servers, cx| {
+            servers.change_friends(&name, FriendChange::Add(player), cx)
+        });
+    }
+
+    pub(crate) fn set_property(&mut self, key: &str, value: &str, cx: &mut Context<Shell>) {
+        if let Some(name) = self.selected_name(cx) {
+            self.servers.update(cx, |servers, cx| {
+                servers.set_property(&name, key, value, cx)
+            });
+        }
+    }
+
+    pub(crate) fn set_memory(&mut self, memory_mb: u32, cx: &mut Context<Shell>) {
+        if let Some(name) = self.selected_name(cx) {
+            self.servers
+                .update(cx, |servers, cx| servers.set_memory(&name, memory_mb, cx));
+        }
+    }
+
+    /// Puts a server's message into the message box, once each time another server is shown,
+    /// so what someone is typing isn't overwritten on every redraw.
+    pub(crate) fn load_motd(&mut self, name: &str, motd: &str, cx: &mut Context<Shell>) {
+        if self.motd_for.as_deref() != Some(name) {
+            self.motd_for = Some(name.to_string());
+            self.motd
+                .update(cx, |input, cx| input.set_text(motd.to_string(), cx));
+        }
     }
 
     /// Copies text and shows "Copied" on the button for two seconds.
@@ -127,8 +256,15 @@ impl Shell {
             .map(|entry| {
                 let name = entry.server.name.clone();
                 let is_selected = selected == Some(name.as_str());
-                let (word, color) = status::label(&entry.status, &theme);
+                let (word, color) = status::entry_label(entry, &theme);
                 let running = color == theme.success || color == theme.busy;
+                // While friends are on, the sidebar says how many: worth a look.
+                let on = entry.activity.online().len();
+                let word = if on > 0 {
+                    format!("{on} on")
+                } else {
+                    word.to_string()
+                };
                 div()
                     .id(ElementId::Name(SharedString::from(format!("side-{name}"))))
                     .flex()
@@ -152,6 +288,7 @@ impl Shell {
                     })
                     .on_click(cx.listener(move |shell, _event, _window, cx| {
                         shell.selected = Some(name.clone());
+                        shell.confirm = None;
                         cx.notify();
                     }))
                     .into_any_element()
@@ -201,8 +338,14 @@ impl Shell {
         let theme = Theme::of(cx).clone();
         let config = &entry.server.config;
         let name = entry.server.name.clone();
-        let (word, color) = status::label(&entry.status, &theme);
+        let (word, color) = status::entry_label(entry, &theme);
         let servers = self.servers.clone();
+        let on = entry.activity.online().len();
+        let playing = match on {
+            0 => String::new(),
+            1 => "  ·  1 friend playing".to_string(),
+            n => format!("  ·  {n} friends playing"),
+        };
 
         let button = if entry.can_stop() {
             Button::new("stop", "Stop")
@@ -272,16 +415,19 @@ impl Shell {
                             .child(status_dot(color))
                             .child(
                                 div()
+                                    .flex_none()
                                     .text_color(color)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(word),
                             )
-                            .child(format!(
-                                "·  {} {}  ·  {} of memory",
+                            // The rest ends in "…" when the window is too narrow, instead of
+                            // running under the Start/Stop button.
+                            .child(div().min_w_0().truncate().child(format!(
+                                "·  {} {}  ·  {} of memory{playing}",
                                 config.kind,
                                 config.version,
                                 status::memory(config.memory_mb)
-                            )),
+                            ))),
                     ),
             )
             .child(button)
@@ -336,9 +482,58 @@ impl Render for Shell {
                         .text_sm()
                         .child(text)
                 });
+                // Messages ("Riya can join now.") float over the bottom of the page instead
+                // of pushing it down: nothing moves under the pointer when they come and go.
+                let message = entry.message.clone().map(|message| {
+                    let color = if message.good {
+                        theme.success
+                    } else {
+                        theme.danger
+                    };
+                    div()
+                        .absolute()
+                        .bottom_4()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .max_w(px(560.))
+                                .px_4()
+                                .py_3()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .rounded(theme.radius)
+                                .border_1()
+                                .border_color(color)
+                                .bg(theme.surface_raised)
+                                .shadow_lg()
+                                .text_sm()
+                                .child(status_dot(color))
+                                .child(message.text),
+                        )
+                });
+                let page = self.page;
+                let tabs: Vec<AnyElement> = Page::ALL
+                    .into_iter()
+                    .map(|tab| {
+                        Tab::new(
+                            SharedString::from(format!("tab-{}", tab.label())),
+                            tab.label(),
+                            tab == page,
+                        )
+                        .on_click(cx.listener(move |shell, _e, _w, cx| shell.show(tab, cx)))
+                        .into_any_element()
+                    })
+                    .collect();
                 let content = match self.page {
                     Page::Overview => home::render(self, narrow, cx).into_any_element(),
                     Page::Console => console_page::render(self, cx).into_any_element(),
+                    Page::Friends => friends::render(self, narrow, cx).into_any_element(),
+                    Page::Backups => backups::render(self, narrow, cx).into_any_element(),
+                    Page::Settings => settings::render(self, narrow, cx).into_any_element(),
                 };
                 div()
                     .flex_1()
@@ -356,21 +551,19 @@ impl Render for Shell {
                             .gap_6()
                             .border_b_1()
                             .border_color(theme.surface)
-                            .child(
-                                Tab::new("tab-overview", "Overview", self.page == Page::Overview)
-                                    .on_click(cx.listener(|shell, _e, _w, cx| {
-                                        shell.show(Page::Overview, cx)
-                                    })),
-                            )
-                            .child(
-                                Tab::new("tab-console", "Console", self.page == Page::Console)
-                                    .on_click(cx.listener(|shell, _e, _w, cx| {
-                                        shell.show(Page::Console, cx)
-                                    })),
-                            ),
+                            .children(tabs),
                     )
                     .children(detail)
-                    .child(div().flex_1().min_h_0().flex().flex_col().child(content))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(content)
+                            .children(message),
+                    )
                     .into_any_element()
             }
             None => empty_state(error, &theme).into_any_element(),

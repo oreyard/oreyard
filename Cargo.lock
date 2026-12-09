@@ -3274,6 +3274,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "md-5"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "media"
 version = "0.1.0"
 source = "git+https://github.com/sonorahq/gpui?rev=439295d5c1e21682a704b93a6ade6a7d5a585ccd#439295d5c1e21682a704b93a6ade6a7d5a585ccd"
@@ -3902,7 +3912,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hkdf",
  "hmac",
- "md-5",
+ "md-5 0.10.6",
  "num",
  "num-bigint-dig",
  "pbkdf2",
@@ -3958,6 +3968,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "flate2",
+ "md-5 0.11.0",
  "serde",
  "serde_json",
  "sha1",
@@ -3974,6 +3985,7 @@ name = "oreyard-desktop"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "chrono",
  "ctrlc",
  "gpui",
  "gpui_platform",

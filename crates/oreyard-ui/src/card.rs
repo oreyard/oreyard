@@ -14,8 +14,10 @@ pub struct Card {
 
 impl Card {
     pub fn new() -> Card {
+        // Layout defaults go here, before the caller's own: a `.flex_row()` added afterwards
+        // must win over the column.
         Card {
-            body: div(),
+            body: div().p_4().flex().flex_col(),
             highlighted: false,
         }
     }
@@ -56,9 +58,6 @@ impl RenderOnce for Card {
             theme.border
         };
         self.body
-            .p_4()
-            .flex()
-            .flex_col()
             .rounded(theme.radius)
             .border_1()
             .border_color(border)

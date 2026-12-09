@@ -17,6 +17,7 @@ pub struct Button {
     label: SharedString,
     icon: Option<IconName>,
     primary: bool,
+    danger: bool,
     small: bool,
     disabled: bool,
     on_click: Option<OnClick>,
@@ -31,6 +32,7 @@ impl Button {
             label: label.into(),
             icon: None,
             primary: false,
+            danger: false,
             small: false,
             disabled: false,
             on_click: None,
@@ -39,6 +41,12 @@ impl Button {
 
     pub fn primary(mut self) -> Button {
         self.primary = true;
+        self
+    }
+
+    /// Red, for actions that can't be undone, like deleting.
+    pub fn danger(mut self) -> Button {
+        self.danger = true;
         self
     }
 
@@ -78,6 +86,13 @@ impl RenderOnce for Button {
                 theme.accent,
                 theme.accent_hover,
                 theme.accent_text,
+            )
+        } else if self.danger {
+            (
+                theme.surface_raised,
+                theme.danger,
+                theme.border,
+                theme.danger,
             )
         } else {
             (theme.surface_raised, theme.border, theme.border, theme.text)

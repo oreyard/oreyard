@@ -12,6 +12,9 @@ mod icon;
 mod input;
 mod label;
 mod progress;
+mod segmented;
+mod stepper;
+mod switch;
 mod tab;
 mod theme;
 
@@ -24,6 +27,9 @@ pub use icon::{Icon, IconName};
 pub use input::{InputEvent, TextInput};
 pub use label::{section_label, status_dot};
 pub use progress::ProgressBar;
+pub use segmented::Segmented;
+pub use stepper::Stepper;
+pub use switch::Switch;
 pub use tab::Tab;
 pub use theme::Theme;
 

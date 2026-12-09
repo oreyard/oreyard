@@ -101,6 +101,16 @@ impl TextInput {
         &self.content
     }
 
+    /// Replaces what's in the field, with the cursor at the end.
+    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.content = text.into();
+        let end = self.content.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
+    }
+
     /// Empties the field and gives back what was in it (e.g. for a Send button).
     pub fn take(&mut self, cx: &mut Context<Self>) -> String {
         let text = self.content.to_string();
