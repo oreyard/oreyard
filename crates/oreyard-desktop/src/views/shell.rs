@@ -11,6 +11,7 @@ use oreyard_core::FriendChange;
 use oreyard_ui::{Button, Icon, IconName, InputEvent, Tab, TextInput, Theme, status_dot};
 
 use crate::servers::{ServerEntry, Servers};
+use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{backups, console_page, friends, home, settings, status};
 
 /// The tabs of a server.
@@ -70,6 +71,8 @@ pub struct Shell {
     /// "Copied" shows on the invite button for a moment after copying.
     pub(crate) copied: bool,
     pub(crate) confirm: Option<Confirm>,
+    /// The first-run screens (or making another server), covering the window while open.
+    setup: Option<(Entity<Setup>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -140,10 +143,42 @@ impl Shell {
             motd_for: None,
             copied: false,
             confirm: None,
+            setup: None,
             _subscriptions: subscriptions,
         };
+        // The first run: Oreyard doesn't know who you are yet.
+        let first_run = shell
+            .servers
+            .read(cx)
+            .oreyard()
+            .is_some_and(|oreyard| oreyard.player_name().is_none());
+        if first_run {
+            shell.open_setup(true, window, cx);
+        }
         shell.dev_start(cx);
         shell
+    }
+
+    /// Opens the setup: at Welcome (`welcome`), or at "Make your world" for another server.
+    pub(crate) fn open_setup(
+        &mut self,
+        welcome: bool,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) {
+        let servers = self.servers.clone();
+        let setup = cx.new(|cx| Setup::new(servers, welcome, window, cx));
+        let subscription = cx.subscribe(&setup, |shell, _setup, event: &SetupEvent, cx| {
+            let SetupEvent::Done(server) = event;
+            if let Some(name) = server {
+                shell.selected = Some(name.clone());
+                shell.page = Page::Overview;
+            }
+            shell.setup = None;
+            cx.notify();
+        });
+        self.setup = Some((setup, subscription));
+        cx.notify();
     }
 
     /// For developing only (debug builds): `OREYARD_DEV_START=<server>` starts that server,
@@ -282,7 +317,13 @@ impl Shell {
                         item.hover(|style| style.bg(theme.background))
                     })
                     .child(status_dot(if running { color } else { theme.text_faint }))
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(entry.server.title().to_string()),
+                    )
                     .when(running, |item| {
                         item.child(div().text_xs().text_color(theme.text_muted).child(word))
                     })
@@ -332,6 +373,17 @@ impl Shell {
                     .child("YOUR SERVERS"),
             )
             .children(items)
+            .child(div().flex_1())
+            .child(
+                Button::new("new-server", "New server")
+                    .icon(IconName::Plus)
+                    .full_width()
+                    .on_click(
+                        cx.listener(|shell, _event, window, cx| {
+                            shell.open_setup(false, window, cx)
+                        }),
+                    ),
+            )
     }
 
     fn header(&self, entry: &ServerEntry, cx: &Context<Shell>) -> impl IntoElement + use<> {
@@ -365,7 +417,7 @@ impl Shell {
 
         let initial = entry
             .server
-            .name
+            .title()
             .chars()
             .next()
             .map(|c| c.to_uppercase().to_string())
@@ -403,7 +455,7 @@ impl Shell {
                             .text_2xl()
                             .font_weight(FontWeight::BOLD)
                             .truncate()
-                            .child(entry.server.name.clone()),
+                            .child(entry.server.title().to_string()),
                     )
                     .child(
                         div()
@@ -457,6 +509,9 @@ pub fn logo(theme: &Theme) -> impl IntoElement + use<> {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
+        if let Some((setup, _)) = &self.setup {
+            return div().size_full().child(setup.clone());
+        }
         let narrow = window.viewport_size().width < px(1000.);
         let selected = self.selected_name(cx);
         let sidebar = self.sidebar(selected.as_deref(), cx);
@@ -566,7 +621,7 @@ impl Render for Shell {
                     )
                     .into_any_element()
             }
-            None => empty_state(error, &theme).into_any_element(),
+            None => empty_state(error, &theme, cx).into_any_element(),
         };
 
         div()
@@ -600,12 +655,17 @@ impl Render for Shell {
     }
 }
 
-fn empty_state(error: Option<String>, theme: &Theme) -> impl IntoElement + use<> {
+fn empty_state(
+    error: Option<String>,
+    theme: &Theme,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let can_make = error.is_none();
     let (title, text) = match error {
         Some(error) => ("Couldn't read your servers".to_string(), error),
         None => (
             "You don't have a server yet".to_string(),
-            "For now, make one in a terminal with `oreyard new <name>`. The friendly setup comes in a later step.".to_string(),
+            "Make a world, and play in it with your friends.".to_string(),
         ),
     };
     div().flex_1().flex().items_center().justify_center().child(
@@ -625,6 +685,18 @@ fn empty_state(error: Option<String>, theme: &Theme) -> impl IntoElement + use<>
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(div().text_sm().text_color(theme.text_muted).child(text)),
+            .child(div().text_sm().text_color(theme.text_muted).child(text))
+            .when(can_make, |card| {
+                card.child(
+                    div().pt_3().child(
+                        Button::new("make-world", "Make my world")
+                            .primary()
+                            .icon(IconName::Plus)
+                            .on_click(cx.listener(|shell, _event, window, cx| {
+                                shell.open_setup(false, window, cx)
+                            })),
+                    ),
+                )
+            }),
     )
 }

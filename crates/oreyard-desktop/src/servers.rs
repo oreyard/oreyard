@@ -77,6 +77,9 @@ pub struct ServerEntry {
     restore_after_stop: Option<String>,
     /// "Back up now" on a running server: waiting for it to finish writing the world.
     waiting_for_save: bool,
+    /// While it starts: what it's doing and how far it got (0 to 100), for "Building your
+    /// world". `None` when it isn't starting.
+    pub startup: Option<(&'static str, u8)>,
 }
 
 impl ServerEntry {
@@ -194,6 +197,7 @@ impl Servers {
                     message: None,
                     restore_after_stop: None,
                     waiting_for_save: false,
+                    startup: None,
                 },
             };
             if !entry.is_ours() {
@@ -726,11 +730,18 @@ impl Servers {
                         let _ = console.stop();
                     }
                     entry.console = Some(console);
+                    entry.startup = Some(("Starting Minecraft", 10));
                 }
                 Update::Event(ServerEvent::Line(line)) => {
                     if let Some(event) = player_event(&line) {
                         entry.activity.record(&event, now);
                         save_activity |= !matches!(event, PlayerEvent::Id { .. });
+                    }
+                    if let (Some(current), Some(step)) = (entry.startup, console_lines::startup_step(&line))
+                        // Never backwards: the nether and the end have "Preparing level" too.
+                        && step.1 > current.1
+                    {
+                        entry.startup = Some(step);
                     }
                     if entry.waiting_for_save && is_saved_line(&line) {
                         entry.waiting_for_save = false;
@@ -740,6 +751,9 @@ impl Servers {
                 }
                 Update::Event(ServerEvent::State(state)) => {
                     entry.status = Status::Live(state);
+                    if state != ServerState::Starting {
+                        entry.startup = None;
+                    }
                     if state == ServerState::Running {
                         dev_lines(&mut entry.activity, &mut lines, now);
                     }
@@ -887,7 +901,7 @@ fn read_files(oreyard: &Oreyard, entry: &mut ServerEntry) {
 }
 
 /// An error message from the core as a sentence: capital letter, full stop.
-fn sentence(text: &str) -> String {
+pub(crate) fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     let mut out: String = chars
         .next()

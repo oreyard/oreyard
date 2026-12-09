@@ -19,6 +19,8 @@ pub struct Button {
     primary: bool,
     danger: bool,
     small: bool,
+    large: bool,
+    full_width: bool,
     disabled: bool,
     on_click: Option<OnClick>,
 }
@@ -34,6 +36,8 @@ impl Button {
             primary: false,
             danger: false,
             small: false,
+            large: false,
+            full_width: false,
             disabled: false,
             on_click: None,
         }
@@ -58,6 +62,19 @@ impl Button {
     /// A shorter button, for rows of quick actions.
     pub fn small(mut self) -> Button {
         self.small = true;
+        self
+    }
+
+    /// A taller button with bigger text, for the one step forward on a whole screen
+    /// ("Create my world").
+    pub fn large(mut self) -> Button {
+        self.large = true;
+        self
+    }
+
+    /// As wide as the space it's in.
+    pub fn full_width(mut self) -> Button {
+        self.full_width = true;
         self
     }
 
@@ -106,14 +123,27 @@ impl RenderOnce for Button {
             .justify_center()
             .gap_2()
             // 44 px tall: easy to hit, even on a touch screen.
-            .h(px(if self.small { 36. } else { 44. }))
+            .h(px(if self.small {
+                36.
+            } else if self.large {
+                48.
+            } else {
+                44.
+            }))
             .px(px(if self.small { 12. } else { 16. }))
+            .when(self.full_width, |button| button.w_full())
             .rounded(theme.radius_small)
             .border_1()
             .border_color(border)
             .bg(background)
             .text_color(text)
-            .text_size(px(if self.small { 13. } else { 14. }))
+            .text_size(px(if self.small {
+                13.
+            } else if self.large {
+                16.
+            } else {
+                14.
+            }))
             .font_weight(if self.small {
                 FontWeight::MEDIUM
             } else {

@@ -6,6 +6,7 @@ mod friends;
 mod home;
 mod people;
 mod settings;
+mod setup;
 mod shell;
 mod status;
 pub mod time;

@@ -47,6 +47,8 @@ pub fn render(
         .and_then(|value| value.parse().ok())
         .unwrap_or(20);
     let memory = entry.server.config.memory_mb;
+    // The name people see (its title), next to `name`, the folder name the code works with.
+    let title = entry.server.title().to_string();
     let busy = entry.task.is_some();
     let running = entry.is_running();
     let backup_count = entry.backups.len();
@@ -84,7 +86,8 @@ pub fn render(
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.accent)
                 .child(
-                    name.chars()
+                    title
+                        .chars()
                         .next()
                         .map(|c| c.to_uppercase().to_string())
                         .unwrap_or_default(),
@@ -101,7 +104,7 @@ pub fn render(
                     div()
                         .flex()
                         .justify_between()
-                        .child(div().text_color(theme.text).child(name.clone()))
+                        .child(div().text_color(theme.text).truncate().child(title.clone()))
                         .child(
                             div()
                                 .text_color(theme.text_muted)
@@ -262,9 +265,9 @@ pub fn render(
                 .border_1()
                 .border_color(theme.danger)
                 .child(div().text_sm().child(if backup_count > 0 {
-                    format!("Delete {name}? This deletes its world. You can keep {its_backups}, so you could bring it back.")
+                    format!("Delete {title}? This deletes its world. You can keep {its_backups}, so you could bring it back.")
                 } else {
-                    format!("Delete {name}? This deletes its world, and it has no backups.")
+                    format!("Delete {title}? This deletes its world, and it has no backups.")
                 }))
                 .child(
                     div()
@@ -310,7 +313,7 @@ pub fn render(
                 .border_1()
                 .border_color(theme.danger)
                 .child(div().text_sm().child(format!(
-                    "Also delete {its_backups}? Then {name} can never be brought back."
+                    "Also delete {its_backups}? Then {title} can never be brought back."
                 )))
                 .child(
                     div()

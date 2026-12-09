@@ -2,7 +2,7 @@
 //! world is safe.
 
 use gpui::{Context, FontWeight, HighlightStyle, IntoElement, StyledText, div, prelude::*, px};
-use oreyard_core::{FeedKind, ServerState};
+use oreyard_core::{DEFAULT_PORT, FeedKind, ServerState, with_port};
 use oreyard_ui::{Button, Card, IconName, Theme, section_label, status_dot};
 
 use crate::servers::{Status, Task};
@@ -30,9 +30,14 @@ pub fn render(
         Status::Live(ServerState::Running) | Status::RunningElsewhere { .. }
     );
     let oreyard = servers.oreyard();
+    // On this PC itself the server is at `localhost` (with its port, if not the usual one).
+    let here = with_port(
+        "localhost",
+        oreyard.map_or(DEFAULT_PORT, |oreyard| oreyard.server_port(&name)),
+    );
     let address = oreyard
         .and_then(|oreyard| oreyard.lan_address(&name))
-        .unwrap_or_else(|| "localhost".into());
+        .unwrap_or_else(|| here.clone());
     let offline = oreyard.is_some_and(|oreyard| oreyard.is_offline(&name));
     let folder = oreyard.map(|oreyard| oreyard.server_dir(&name));
     let elsewhere = matches!(entry.status, Status::RunningElsewhere { .. });
@@ -80,9 +85,9 @@ pub fn render(
                 ),
         )
         .child(div().text_size(px(13.)).text_color(theme.text_muted).child(if running {
-            "In Minecraft: Multiplayer → Add Server → paste. On this PC itself, use localhost."
+            format!("In Minecraft: Multiplayer → Add Server → paste. On this PC itself, use {here}.")
         } else {
-            "Start the server, then friends on the same Wi-Fi can join with this address."
+            "Start the server, then friends on the same Wi-Fi can join with this address.".to_string()
         }));
 
     // Who's on right now: the first thing a kid checks ("is anyone playing?").

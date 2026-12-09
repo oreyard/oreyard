@@ -25,7 +25,8 @@ impl RenderOnce for ProgressBar {
             .w_full()
             .h(px(8.))
             .rounded_full()
-            .bg(theme.surface)
+            // The page's colour: the bar usually sits on a card, so it shows as a groove.
+            .bg(theme.background)
             .overflow_hidden()
             .child(
                 div()

@@ -58,8 +58,56 @@ fn line(time: Option<&str>, text: &str, tone: Tone) -> ConsoleLine {
 }
 
 /// A command typed in Oreyard, shown in the console like `> time set day`.
+/// How far a starting server has got, from one of its lines: what it's doing in plain
+/// words, and roughly how much of the start is done (0 to 100). `None` for other lines.
+pub fn startup_step(raw: &str) -> Option<(&'static str, u8)> {
+    let message = raw
+        .split_once("]: ")
+        .map_or(raw, |(_, message)| message)
+        .trim();
+    if message.starts_with("Preparing level") {
+        Some(("Creating the world", 30))
+    } else if message.starts_with("Selecting spawn point") {
+        Some(("Choosing where everyone starts", 45))
+    } else if let Some(rest) = message.strip_prefix("Preparing spawn area: ") {
+        let percent: u8 = rest.trim_end_matches('%').trim().parse().ok()?;
+        Some(("Preparing the land around spawn", 50 + percent.min(100) / 2))
+    } else if message.starts_with("Prepared spawn area")
+        || message.starts_with("Done preparing level")
+    {
+        Some(("Almost ready", 98))
+    } else {
+        None
+    }
+}
+
 pub fn command(text: &str) -> ConsoleLine {
     line(None, &format!("> {text}"), Tone::Command)
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::startup_step;
+
+    #[test]
+    fn startup_lines() {
+        assert_eq!(
+            startup_step("[11:02:03] [Server thread/INFO]: Preparing level \"world\""),
+            Some(("Creating the world", 30))
+        );
+        assert_eq!(
+            startup_step("[11:02:04 INFO]: Preparing spawn area: 62%"),
+            Some(("Preparing the land around spawn", 81))
+        );
+        assert_eq!(
+            startup_step("[11:02:04 INFO]: <Riya> Preparing level"),
+            None
+        );
+        assert_eq!(
+            startup_step("[11:02:05 INFO]: Done (5.2s)! For help, type \"help\""),
+            None
+        );
+    }
 }
 
 #[cfg(test)]
