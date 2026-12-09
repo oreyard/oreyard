@@ -48,6 +48,22 @@ pub fn ago(then: Timestamp, now: Timestamp) -> String {
     }
 }
 
+/// The same, shorter, for big numbers: "just now", "12 min ago", "2 h ago", "yesterday".
+pub fn ago_short(then: Timestamp, now: Timestamp) -> String {
+    let secs = (now - then).max(0);
+    let (minutes, hours) = (secs / 60, secs / 3600);
+    let days = day_of(now)
+        .zip(day_of(then))
+        .map_or(0, |(today, day)| (today - day).num_days());
+    match () {
+        _ if minutes < 1 => "just now".into(),
+        _ if minutes < 60 => format!("{minutes} min ago"),
+        _ if days == 0 => format!("{hours} h ago"),
+        _ if days == 1 => "yesterday".into(),
+        _ => format!("{days} days ago"),
+    }
+}
+
 fn day_of(time: Timestamp) -> Option<NaiveDate> {
     local(time).map(|time| time.date_naive())
 }
@@ -72,6 +88,18 @@ pub fn day_and_time(time: NaiveDateTime, today: NaiveDate) -> String {
         _ => time.format("%-d %b").to_string(),
     };
     format!("{day}, {}", time.format("%H:%M"))
+}
+
+/// How long something took or has gone on: "1 min", "48 min", "2 h 14 min", "3 days".
+pub fn duration(secs: i64) -> String {
+    let minutes = (secs.max(0) / 60).max(1);
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    match () {
+        _ if hours == 0 => format!("{minutes} min"),
+        _ if hours >= 48 => format!("{} days", hours / 24),
+        _ if minutes == 0 => format!("{hours} h"),
+        _ => format!("{hours} h {minutes} min"),
+    }
 }
 
 /// The day of a moment: "Today", "Yesterday", "7 Dec".
@@ -119,6 +147,22 @@ pub fn timestamp_of(time: NaiveDateTime) -> Timestamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_read_naturally() {
+        assert_eq!(duration(5), "1 min");
+        assert_eq!(duration(48 * 60 + 30), "48 min");
+        assert_eq!(duration(2 * 3600), "2 h");
+        assert_eq!(duration(2 * 3600 + 14 * 60), "2 h 14 min");
+        assert_eq!(duration(3 * 86_400 + 60), "3 days");
+    }
+
+    #[test]
+    fn short_ago_for_big_numbers() {
+        let now = 1_800_000_000;
+        assert_eq!(ago_short(now - 20, now), "just now");
+        assert_eq!(ago_short(now - 12 * 60, now), "12 min ago");
+    }
 
     fn at(day: u32, hour: u32, minute: u32) -> Timestamp {
         let time = NaiveDate::from_ymd_opt(2026, 12, day)

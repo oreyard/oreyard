@@ -3,7 +3,7 @@
 //! This lives outside the window on purpose: closing the window doesn't touch a running
 //! server, and a window opened again shows everything as it is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use async_channel::Sender;
 use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
-    Activity, Backup, Catalog, Console as ServerConsole, Friend, FriendChange, Java, Oreyard,
-    PlayerEvent, Server, ServerEvent, ServerState, java_to_install, local_address, player_event,
-    with_port,
+    Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
+    FriendChange, Java, Monitor, Oreyard, PcUsage, PlayerEvent, ProcessUsage, Server, ServerEvent,
+    ServerState, java_to_install, local_address, player_event, with_port,
 };
 use oreyard_ui::{Console, Tone};
 
@@ -100,6 +100,8 @@ pub struct ServerEntry {
     pub adding: Vec<String>,
     /// The server said no to the change being made (e.g. "That player does not exist").
     change_refused: bool,
+    /// Its readings, one per PC reading (`None` while it wasn't running), oldest first.
+    pub usage: VecDeque<Option<ProcessUsage>>,
 }
 
 impl ServerEntry {
@@ -113,6 +115,15 @@ impl ServerEntry {
         self.property("server-port")
             .and_then(|port| port.trim().parse().ok())
             .unwrap_or(oreyard_core::DEFAULT_PORT)
+    }
+
+    /// The running server's process, for how much memory it uses.
+    pub fn pid(&self) -> Option<u32> {
+        match (&self.console, &self.status) {
+            (Some(console), _) => Some(console.pid()),
+            (None, Status::RunningElsewhere { pid }) => Some(*pid),
+            _ => None,
+        }
     }
 
     /// Is the app running (or about to run) this server?
@@ -155,6 +166,23 @@ pub struct Servers {
     owner: Option<String>,
     /// This PC's address on the local network, kept at hand.
     lan_ip: Option<IpAddr>,
+    /// Measures the PC and the servers. `None` if this system can't be measured.
+    monitor: Option<Monitor>,
+    /// The PC's readings, oldest first, one every [`SAMPLE_EVERY`].
+    pub pc_usage: VecDeque<PcUsage>,
+}
+
+/// How often the PC and the servers are measured, for the System card.
+pub const SAMPLE_EVERY: Duration = Duration::from_secs(2);
+/// How many readings are kept: five minutes' worth.
+pub const SAMPLES_KEPT: usize = 150;
+
+/// Adds a reading, dropping the oldest past [`SAMPLES_KEPT`].
+fn keep_sample<T>(samples: &mut VecDeque<T>, sample: T) {
+    samples.push_back(sample);
+    while samples.len() > SAMPLES_KEPT {
+        samples.pop_front();
+    }
 }
 
 /// What a server's background thread tells the app.
@@ -167,7 +195,8 @@ enum Update {
 
 /// Work to do once a batch of updates has been taken in.
 enum Then {
-    BackUpAfterStop,
+    /// With whether anyone played during the run that ended.
+    BackUpAfterStop(bool),
     Restore(String),
     BackUpRunning,
 }
@@ -186,6 +215,8 @@ impl Servers {
             next_message: 0,
             owner: None,
             lan_ip: None,
+            monitor: Monitor::new(),
+            pc_usage: VecDeque::new(),
         };
         servers.refresh(cx);
         servers
@@ -262,6 +293,7 @@ impl Servers {
                     properties: BTreeMap::new(),
                     adding: Vec::new(),
                     change_refused: false,
+                    usage: VecDeque::new(),
                 },
             };
             if !entry.is_ours() {
@@ -933,13 +965,13 @@ impl Servers {
                         let _ = console.stop();
                     }
                     entry.console = Some(console);
+                    entry.activity.server_started(now);
                     entry.startup = Some(("Starting Minecraft", 10));
                     entry.last_lag = None;
                 }
                 Update::Event(ServerEvent::Line(line)) => {
                     if let Some(event) = player_event(&line) {
-                        entry.activity.record(&event, now);
-                        save_activity |= !matches!(event, PlayerEvent::Id { .. });
+                        save_activity |= entry.activity.record(&event, now);
                     }
                     if console_lines::is_lag_line(&line) {
                         entry.last_lag = Some(now);
@@ -991,7 +1023,17 @@ impl Servers {
                             lines.push(oreyard_line("Stopped. Your world is saved.", Tone::Good));
                             then = Some(match entry.restore_after_stop.take() {
                                 Some(file_name) => Then::Restore(file_name),
-                                None => Then::BackUpAfterStop,
+                                None => {
+                                    let played = entry.activity.last_run().is_some_and(|run| {
+                                        entry.activity.feed_since(run.start).any(|item| {
+                                            matches!(
+                                                item.kind,
+                                                FeedKind::Joined | FeedKind::FirstJoin
+                                            )
+                                        })
+                                    });
+                                    Then::BackUpAfterStop(played)
+                                }
                             });
                         }
                         ServerState::Crashed { .. } => {
@@ -1022,7 +1064,7 @@ impl Servers {
                 .update(cx, |output, cx| output.push_lines(lines, cx));
         }
         match then {
-            Some(Then::BackUpAfterStop) => self.backup_after_stop(name, cx),
+            Some(Then::BackUpAfterStop(played)) => self.backup_after_stop(name, played, cx),
             Some(Then::Restore(file_name)) => self.restore_now(name, file_name, true, cx),
             Some(Then::BackUpRunning) => self.backup_running(name, cx),
             None => {}
@@ -1031,16 +1073,20 @@ impl Servers {
         cx.notify();
     }
 
-    /// The automatic backup each time the server stops.
-    fn backup_after_stop(&mut self, name: &str, cx: &mut Context<Servers>) {
+    /// The automatic backup when the server stops, if its rules want one.
+    fn backup_after_stop(&mut self, name: &str, played: bool, cx: &mut Context<Servers>) {
         let owned_name = name.to_string();
         self.run_task(
             name,
             Task::BackingUp,
-            move |oreyard| oreyard.backup_after_stop(&owned_name),
-            |servers, name, result, cx| {
+            move |oreyard| oreyard.backup_after_stop(&owned_name, played),
+            move |servers, name, result, cx| {
                 let line = match result {
-                    Ok(_) => oreyard_line("Backed up.", Tone::Good),
+                    Ok(Some(_)) => oreyard_line("Backed up.", Tone::Good),
+                    Ok(None) if !played => {
+                        oreyard_line("Not backed up: nobody played.", Tone::Muted)
+                    }
+                    Ok(None) => return,
                     Err(error) => notice(&format!("Couldn't back up after stopping: {error}")),
                 };
                 if let Some(entry) = servers.entry(name) {
@@ -1051,6 +1097,37 @@ impl Servers {
             },
             cx,
         );
+    }
+
+    /// Takes a reading of the PC and of every running server, for the System card.
+    pub fn sample(&mut self, cx: &mut Context<Servers>) {
+        let Some(monitor) = self.monitor.as_mut() else {
+            return;
+        };
+        let pids: Vec<u32> = self.entries.iter().filter_map(ServerEntry::pid).collect();
+        let (pc, programs) = monitor.read(&pids);
+        keep_sample(&mut self.pc_usage, pc);
+        // `programs` is in the same order as the running servers.
+        let mut programs = programs.into_iter();
+        for entry in &mut self.entries {
+            let usage = entry.pid().and_then(|_| programs.next().flatten());
+            keep_sample(&mut entry.usage, usage);
+        }
+        cx.notify();
+    }
+
+    /// Changes when a server is backed up by itself, and for how long.
+    pub fn set_backup_rules(&mut self, name: &str, rules: BackupRules, cx: &mut Context<Servers>) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        if let Err(error) = oreyard.set_backup_rules(name, rules) {
+            return self.say(name, sentence(&error.to_string()), false, cx);
+        }
+        if let Some(entry) = self.entry_mut(name) {
+            entry.server.config.backups = rules;
+        }
+        cx.notify();
     }
 
     /// "Back up now" on a running server, once it has written its world and paused saving.

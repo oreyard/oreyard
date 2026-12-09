@@ -1225,10 +1225,7 @@ impl Setup {
             Version::Found { version, .. } => version.clone(),
             _ => String::new(),
         };
-        let invitation = format!(
-            "Come play in my Minecraft world, {}! Be on my Wi-Fi and use Minecraft {version}, then go to Multiplayer → Add Server and paste: {address}",
-            self.title
-        );
+        let invitation = super::invitation(&self.title, &version, &address);
         let address_copied = self.copied == Some(Copied::Address);
         let message_copied = self.copied == Some(Copied::Message);
         let invite = Card::new()

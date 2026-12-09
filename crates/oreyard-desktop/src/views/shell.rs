@@ -148,22 +148,16 @@ impl Shell {
                 shell.motd_for = None;
             }),
         ];
-        // "Playing now · 48 min" has to tick on: once a minute, redraw if anyone is on.
+        // Measure the PC and the servers every few seconds, for the System card. Redrawing
+        // with each reading also keeps "On for 2 h 14 min" and "Playing now · 48 min" ticking.
         cx.spawn(async move |shell, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_secs(30))
+                    .timer(crate::servers::SAMPLE_EVERY)
                     .await;
                 let alive = shell.update(cx, |shell, cx| {
-                    let someone_on = shell
-                        .servers
-                        .read(cx)
-                        .entries
-                        .iter()
-                        .any(|entry| !entry.activity.online().is_empty());
-                    if someone_on {
-                        cx.notify();
-                    }
+                    shell.servers.update(cx, |servers, cx| servers.sample(cx));
+                    cx.notify();
                 });
                 if alive.is_err() {
                     return;
@@ -482,6 +476,17 @@ impl Shell {
         .detach();
     }
 
+    pub(crate) fn set_backup_rules(
+        &mut self,
+        rules: oreyard_core::BackupRules,
+        cx: &mut Context<Shell>,
+    ) {
+        if let Some(name) = self.selected_name(cx) {
+            self.servers
+                .update(cx, |servers, cx| servers.set_backup_rules(&name, rules, cx));
+        }
+    }
+
     pub(crate) fn set_memory(&mut self, memory_mb: u32, cx: &mut Context<Shell>) {
         if let Some(name) = self.selected_name(cx) {
             self.servers
@@ -526,6 +531,22 @@ impl Shell {
                 let is_selected = selected == Some(name.as_str());
                 let (word, color) = status::entry_label(entry, &theme);
                 let running = color == theme.success || color == theme.busy;
+                // The status sits on the icon's corner: green, yellow or red; none when off.
+                let badge = (running || color == theme.danger).then(|| {
+                    div()
+                        .absolute()
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .size(px(12.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if is_selected {
+                            theme.surface
+                        } else {
+                            theme.sidebar
+                        })
+                        .bg(color)
+                });
                 // While friends are on, the sidebar says how many: worth a look.
                 let on = entry.activity.online().len();
                 let word = if on > 0 {
@@ -538,8 +559,8 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .px_3()
-                    .py(px(10.))
+                    .px_2()
+                    .py(px(7.))
                     .rounded(theme.radius_small)
                     .text_sm()
                     .cursor_pointer()
@@ -549,7 +570,13 @@ impl Shell {
                     .when(!is_selected, |item| {
                         item.hover(|style| style.bg(theme.background))
                     })
-                    .child(status_dot(if running { color } else { theme.text_faint }))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .child(server_icon(entry, 28., px(6.), &theme))
+                            .children(badge),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -647,16 +674,57 @@ impl Shell {
         let name = entry.server.name.clone();
         let (word, color) = status::entry_label(entry, &theme);
         let servers = self.servers.clone();
-        let on = entry.activity.online().len();
-        // While it runs: how many are on, out of how many can be ("3 of 10 friends playing").
-        let max = entry.property("max-players").map(str::to_string);
-        let playing = match (entry.can_stop(), on, max) {
-            (false, ..) | (true, 0, _) => String::new(),
-            (true, on, Some(max)) => format!("  ·  {on} of {max} playing"),
-            (true, 1, None) => "  ·  1 friend playing".to_string(),
-            (true, on, None) => format!("  ·  {on} friends playing"),
-        };
 
+        // While it runs: where friends join, and the invite to send them. When it's off: one
+        // big Start, the only thing to do.
+        let invite = entry.is_running().then(|| {
+            // Without a network, the server is still at `localhost` on this PC.
+            let address = self
+                .servers
+                .read(cx)
+                .lan_address(entry)
+                .unwrap_or_else(|| oreyard_core::with_port("localhost", entry.port()));
+            let message = super::invitation(entry.server.title(), &config.version, &address);
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl(px(14.))
+                .p_1()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.text_muted)
+                        .child("Join at"),
+                )
+                .child(
+                    div()
+                        .font_family(theme.mono_font.clone())
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(address),
+                )
+                .child(
+                    Button::new(
+                        "copy-invite",
+                        if self.copied { "Copied" } else { "Copy invite" },
+                    )
+                    .primary()
+                    .small()
+                    .icon(if self.copied {
+                        IconName::Check
+                    } else {
+                        IconName::Copy
+                    })
+                    .on_click(cx.listener(
+                        move |shell, _event, _window, cx| shell.copy(message.clone(), cx),
+                    )),
+                )
+        });
         let button = if entry.can_stop() {
             Button::new("stop", "Stop")
                 .icon(IconName::Stop)
@@ -665,6 +733,7 @@ impl Shell {
         } else if entry.can_start() {
             Button::new("start", "Start")
                 .primary()
+                .large()
                 .icon(IconName::Play)
                 .on_click(move |_event, _window, cx| servers.update(cx, |s, cx| s.start(&name, cx)))
                 .into_any_element()
@@ -675,6 +744,7 @@ impl Shell {
 
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_4()
             .child(
@@ -689,7 +759,9 @@ impl Shell {
             )
             .child(
                 div()
-                    .flex_1()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .flex_basis(px(240.))
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -716,17 +788,23 @@ impl Shell {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(word),
                             )
-                            // The rest ends in "…" when the window is too narrow, instead of
-                            // running under the Start/Stop button.
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .child(format!("·  Minecraft {}{playing}", config.version,)),
+                                    .child(format!("·  Minecraft {}", config.version)),
                             ),
                     ),
             )
-            .child(button)
+            // The address and the button wrap under the name together, never apart.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .children(invite)
+                    .child(button),
+            )
     }
 }
 
@@ -813,7 +891,11 @@ impl Render for Shell {
                     })
                     .collect();
                 let content = match self.page {
-                    Page::Overview => home::render(self, narrow, cx).into_any_element(),
+                    Page::Overview => {
+                        // The page's width: the window less the sidebar and the page's margins.
+                        let width = f32::from(window.viewport_size().width) - 232. - 56.;
+                        home::render(self, width, cx).into_any_element()
+                    }
                     Page::Chat => chat_page::render(self, cx).into_any_element(),
                     Page::Console => console_page::render(self, cx).into_any_element(),
                     Page::Friends => friends::render(self, narrow, cx).into_any_element(),

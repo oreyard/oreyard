@@ -1,8 +1,8 @@
-//! The Settings tab: how the server looks in Minecraft's list, the game's rules, memory, and
-//! deleting it. A few settings in plain words; everything else is in `server.properties`.
+//! The Settings tab: how the server looks in Minecraft's list, the game's rules, backups,
+//! memory, and deleting it. A few settings in plain words; everything else is in `server.properties`.
 
 use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
-use oreyard_core::{MIN_MEMORY_MB, max_server_memory_mb};
+use oreyard_core::{AfterStop, BackupRules, KeepFor, MIN_MEMORY_MB, max_server_memory_mb};
 use oreyard_ui::{Button, Card, Link, Segmented, Slider, Stepper, Switch, Theme, section_label};
 
 use crate::views::shell::{Confirm, Page, Shell};
@@ -20,6 +20,16 @@ const GAME_MODES: [(&str, &str); 3] = [
     ("Survival", "survival"),
     ("Creative", "creative"),
     ("Adventure", "adventure"),
+];
+const AFTER_STOP: [(&str, AfterStop); 3] = [
+    ("If someone played", AfterStop::IfPlayed),
+    ("Every time", AfterStop::Always),
+    ("Never", AfterStop::Never),
+];
+const KEEP_FOR: [(&str, KeepFor); 3] = [
+    ("1 week", KeepFor::Week),
+    ("2 weeks", KeepFor::TwoWeeks),
+    ("1 month", KeepFor::Month),
 ];
 const MEMORY_STEP_MB: u32 = 512;
 /// The slider's top when the PC's memory can't be found out.
@@ -49,6 +59,7 @@ pub fn render(
         .and_then(|value| value.parse().ok())
         .unwrap_or(20);
     let memory = entry.server.config.memory_mb;
+    let rules = entry.server.config.backups;
     // The name people see (its title), next to `name`, the folder name the code works with.
     let title = entry.server.title().to_string();
     let busy = entry.task.is_some();
@@ -204,6 +215,50 @@ pub fn render(
                     }
                 })
                 .into_any_element(),
+        ));
+
+    // Backups made by themselves: when, and for how long they're kept.
+    let set_rules = |change: fn(BackupRules, usize) -> Option<BackupRules>| {
+        let this = this.clone();
+        move |index: usize, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            if let Some(rules) = change(rules, index) {
+                let _ = this.update(cx, |shell, cx| shell.set_backup_rules(rules, cx));
+            }
+        }
+    };
+    let backups = Card::new()
+        .child(div().pb_2().child(section_label("Backups", cx)))
+        .child(row(
+            "Back up when it stops",
+            Segmented::new(
+                "after-stop",
+                AFTER_STOP.iter().map(|(label, _)| *label),
+                AFTER_STOP.iter().position(|(_, v)| *v == rules.after_stop),
+            )
+            .on_select(set_rules(|rules, index| {
+                let (_, after_stop) = AFTER_STOP.get(index)?;
+                Some(BackupRules {
+                    after_stop: *after_stop,
+                    ..rules
+                })
+            }))
+            .into_any_element(),
+        ))
+        .child(row(
+            "Keep them for",
+            Segmented::new(
+                "keep-for",
+                KEEP_FOR.iter().map(|(label, _)| *label),
+                KEEP_FOR.iter().position(|(_, v)| *v == rules.keep_for),
+            )
+            .on_select(set_rules(|rules, index| {
+                let (_, keep_for) = KEEP_FOR.get(index)?;
+                Some(BackupRules {
+                    keep_for: *keep_for,
+                    ..rules
+                })
+            }))
+            .into_any_element(),
         ));
 
     // Memory: a slider in half-gigabyte steps, from the least that works to half the PC.
@@ -376,7 +431,8 @@ pub fn render(
                             .flex_col()
                             .gap_4()
                             .child(looks)
-                            .child(game),
+                            .child(game)
+                            .child(backups),
                     )
                     .child(
                         div()
