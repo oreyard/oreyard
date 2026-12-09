@@ -129,6 +129,20 @@ impl TextInput {
         }
     }
 
+    /// The faint text shown while the box is empty. Redraws only when it changes, so a view
+    /// may set it every time it draws.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = placeholder.into();
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
+            cx.notify();
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.content
     }

@@ -8,7 +8,8 @@ use gpui::{
     AnyElement, Context, FontWeight, HighlightStyle, IntoElement, StyledText, div, prelude::*, px,
 };
 use oreyard_core::{
-    FeedKind, Oreyard, ServerState, WorldFacts, free_memory_mb, total_memory_mb, with_port,
+    FeedItem, FeedKind, Oreyard, ServerState, WorldFacts, free_memory_mb, total_memory_mb,
+    with_port,
 };
 use oreyard_ui::{Avatar, Button, Card, Icon, IconName, Link, ProgressBar, Theme, section_label};
 
@@ -239,12 +240,24 @@ fn logs(entry: &ServerEntry, grow: bool, cx: &Context<Shell>) -> AnyElement {
 }
 
 fn today(entry: &ServerEntry, theme: &Theme, cx: &Context<Shell>) -> AnyElement {
-    let items: Vec<_> = entry
+    let since = time::start_of_today();
+    // Who came today: each player once, at their latest join, as "for the first time" if
+    // that happened today. Chat has its own tab.
+    let mut items: Vec<FeedItem> = Vec::new();
+    for item in entry.activity.feed_since(since) {
+        let joined = matches!(item.kind, FeedKind::Joined | FeedKind::FirstJoin);
+        match items.iter_mut().find(|seen| seen.player == item.player) {
+            Some(seen) if item.kind == FeedKind::FirstJoin => seen.kind = FeedKind::FirstJoin,
+            None if joined => items.push(item.clone()),
+            _ => {}
+        }
+    }
+    items.truncate(TODAY_MAX);
+    let messages = entry
         .activity
-        .feed_since(time::start_of_today())
-        .filter(|item| !matches!(item.kind, FeedKind::Left))
-        .take(30)
-        .collect();
+        .feed_since(since)
+        .filter(|item| matches!(item.kind, FeedKind::Chat(_)))
+        .count();
     let body = if items.is_empty() {
         div()
             .text_sm()
@@ -257,21 +270,13 @@ fn today(entry: &ServerEntry, theme: &Theme, cx: &Context<Shell>) -> AnyElement 
             .flex_col()
             .gap(px(10.))
             .children(items.iter().map(|item| {
-                let (what, color) = match &item.kind {
-                    FeedKind::Joined => ("joined".to_string(), theme.text),
-                    FeedKind::FirstJoin => {
-                        ("joined for the first time".to_string(), theme.accent_hover)
-                    }
-                    FeedKind::Chat(text) => (format!("\u{201c}{text}\u{201d}"), theme.text),
-                    FeedKind::Left => (String::new(), theme.text_muted),
-                };
-                // One sentence that wraps as a whole: the name in bold, the rest in its colour
-                // (Riya: "we found diamonds").
-                let player = if matches!(item.kind, FeedKind::Chat(_)) {
-                    format!("{}:", item.player)
+                let (what, color) = if item.kind == FeedKind::FirstJoin {
+                    ("joined for the first time", theme.accent_hover)
                 } else {
-                    item.player.clone()
+                    ("joined", theme.text)
                 };
+                // One sentence that wraps as a whole: the name in bold, the rest in its colour.
+                let player = &item.player;
                 let sentence = format!("{player} {what}");
                 let bold = 0..player.len();
                 let rest = player.len()..sentence.len();
@@ -308,10 +313,34 @@ fn today(entry: &ServerEntry, theme: &Theme, cx: &Context<Shell>) -> AnyElement 
     };
     Card::new()
         .gap_3()
-        .child(section_label("Today", cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_label("Today", cx))
+                .when(messages > 0, |title| {
+                    title.child(
+                        Link::new(
+                            "open-chat",
+                            match messages {
+                                1 => "1 message →".to_string(),
+                                n => format!("{n} messages →"),
+                            },
+                        )
+                        .small()
+                        .on_click(
+                            cx.listener(|shell, _event, _window, cx| shell.show(Page::Chat, cx)),
+                        ),
+                    )
+                }),
+        )
         .child(body)
         .into_any_element()
 }
+
+/// Today's card shows this many people at most.
+const TODAY_MAX: usize = 5;
 
 /// How the server is doing, in one line, and how full the PC's memory is.
 fn health(

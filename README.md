@@ -1,7 +1,94 @@
-# Oreyard Desktop
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/oreyard-logo-dark-bg.svg">
+    <img src="docs/oreyard-logo-light-bg.svg" alt="Oreyard" width="320">
+  </picture>
+</p>
 
-A desktop app for creating and running Minecraft servers on your own computer.
-Part of the [Oreyard](https://github.com/oreyard) ecosystem, built on the
-[Oreyard core](https://github.com/oreyard/oreyard).
+<p align="center">Make a Minecraft world on your own PC and play it with your friends.</p>
 
-**Status: not started.** Work begins after the core's first version.
+Oreyard Desktop sets up a Minecraft server for you and keeps it running: no commands, no config
+files, no Java to install. Type your Minecraft name, pick a version, and a minute later your world
+is ready, with your friends on the list.
+
+It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built on the
+[Oreyard core](https://github.com/oreyard/oreyard), written in Rust with [GPUI](https://www.gpui.rs).
+
+> **Status: in development.** Linux only for now (Windows is planned), Java Edition only (Paper
+> and Vanilla). Friends on your Wi-Fi can join today; an invite address for friends anywhere comes
+> next.
+
+<p align="center"><img src="docs/home.png" alt="Oreyard Desktop: the Home screen of a running server" width="860"></p>
+
+## What it does
+
+- **First run:** finds your Minecraft name and version in your launcher (the official one or
+  TLauncher), so your friends match. Paper or Vanilla, memory, and the right Java, downloaded if
+  you don't have it. Works for friends with bought accounts and for those without.
+- **Home:** the address to join, who's playing now, what happened today, health, world stats and
+  the last backup, with the server's logs below.
+- **Friends:** only people on your list can join. Add someone by their Minecraft name, and make
+  them an admin with one switch.
+- **Console:** every line the server prints, and a command box that suggests commands, player
+  names and items as you type (Tab fills in).
+- **Backups:** automatic every time the server stops, the newest 20 kept. Restoring backs up the
+  current world first.
+- **Settings:** how your server looks in Minecraft's server list (name and icon), difficulty, game
+  mode, PvP, players and memory.
+- **Runs quietly:** closing the window keeps your servers running in the tray. Quitting, logging out
+  or shutting down stops them safely, so worlds are never cut off mid-save.
+
+<p align="center"><img src="docs/friends.png" alt="The Friends tab" width="860"></p>
+
+## Build and run
+
+You need [Rust](https://rustup.rs) (a recent stable version), a C compiler, `pkg-config` and the
+X11 keyboard libraries. On Debian or Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+```
+
+It runs on Wayland and on X11, and needs a graphics driver with Vulkan.
+
+```sh
+git clone https://github.com/oreyard/oreyard-desktop.git
+cd oreyard-desktop
+cargo run --release -p oreyard-desktop
+```
+
+The first build takes a few minutes. On its first start the app adds itself to your desktop's app
+menu (`~/.local/share/applications`), with its icon.
+
+## Where things live
+
+The app and the [`oreyard` command](https://github.com/oreyard/oreyard) share one folder, so
+servers made with one show up in the other:
+
+```
+~/.local/share/oreyard/
+├── servers/<name>/   the server's files, plus oreyard.toml
+├── backups/<name>/   dated backups
+├── java/<version>/   Java that Oreyard downloaded itself
+└── profile.toml      your Minecraft name
+```
+
+Set `OREYARD_HOME` to use another folder, e.g. to try things out.
+
+## Development
+
+- `crates/oreyard-desktop`: the app (its screens are in `src/views`).
+- `crates/oreyard-ui`: Oreyard's own components (buttons, cards, text boxes, switches, the console),
+  drawn with GPUI and themed in one place.
+- `packaging/`: files for installing the app, like the Linux `.desktop` file.
+
+```sh
+cargo test
+cargo clippy --all-targets
+cargo run -p oreyard-desktop --example gate   # the GPUI prototype checked first
+```
+
+## Not affiliated with Mojang
+
+Oreyard is not an official Minecraft product and is not approved by or associated with Mojang or
+Microsoft.

@@ -74,6 +74,18 @@ pub fn day_and_time(time: NaiveDateTime, today: NaiveDate) -> String {
     format!("{day}, {}", time.format("%H:%M"))
 }
 
+/// The day of a moment: "Today", "Yesterday", "7 Dec".
+pub fn day(time: Timestamp) -> String {
+    let (Some(then), Some(today)) = (local(time), local(now())) else {
+        return String::new();
+    };
+    match (today.date_naive() - then.date_naive()).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ => then.format("%-d %b").to_string(),
+    }
+}
+
 /// The clock time of a moment: "18:42".
 pub fn clock(time: Timestamp) -> String {
     local(time).map_or_else(String::new, |time| time.format("%H:%M").to_string())

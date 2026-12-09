@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, ElementId, Entity, FontWeight, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, Context, ElementId, Entity, FollowMode, FontWeight, ListAlignment, ListState,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use oreyard_core::FriendChange;
 use oreyard_ui::{
@@ -17,12 +17,13 @@ use crate::commands::{self, Suggestion};
 use crate::servers::{ServerEntry, Servers};
 use crate::views::people::server_icon;
 use crate::views::setup::{Setup, SetupEvent};
-use crate::views::{backups, console_page, friends, home, settings, status};
+use crate::views::{backups, chat_page, console_page, friends, home, settings, status};
 
 /// The tabs of a server.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Overview,
+    Chat,
     Console,
     Friends,
     Backups,
@@ -30,8 +31,9 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 5] = [
+    const ALL: [Page; 6] = [
         Page::Overview,
+        Page::Chat,
         Page::Console,
         Page::Friends,
         Page::Backups,
@@ -41,6 +43,7 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Page::Overview => "Overview",
+            Page::Chat => "Chat",
             Page::Console => "Console",
             Page::Friends => "Friends",
             Page::Backups => "Backups",
@@ -67,6 +70,10 @@ pub struct Shell {
     pub(crate) page: Page,
     /// The Console tab's command box. One for the window; it types into the chosen server.
     pub(crate) command: Entity<TextInput>,
+    /// The Chat tab's message box, its list of messages, and what that list is showing.
+    pub(crate) chat: Entity<TextInput>,
+    pub(crate) chat_list: ListState,
+    pub(crate) chat_shown: Option<chat_page::Shown>,
     /// The Friends tab's name box.
     pub(crate) friend_name: Entity<TextInput>,
     /// The Settings tab's box for the message under the server's name.
@@ -96,6 +103,7 @@ pub struct Shell {
 impl Shell {
     pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let command = cx.new(|cx| TextInput::new("Type a command", cx));
+        let chat = cx.new(|cx| TextInput::new("Message everyone", cx));
         let friend_name = cx.new(|cx| TextInput::new("Add a friend by their Minecraft name", cx));
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let subscriptions = vec![
@@ -111,6 +119,15 @@ impl Shell {
             // Enter in the command box sends the command to the chosen server.
             cx.subscribe(&command, |shell, _input, event: &InputEvent, cx| {
                 shell.command_event(event, cx);
+            }),
+            cx.subscribe(&chat, |shell, input, event: &InputEvent, cx| {
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
+                // Enter empties the box; put the message back if it couldn't go.
+                if !shell.send_chat_text(text, cx) {
+                    input.update(cx, |input, cx| input.set_text(text.clone(), cx));
+                }
             }),
             cx.subscribe(&friend_name, |shell, input, event: &InputEvent, cx| {
                 let InputEvent::Submit(text) = event else {
@@ -159,6 +176,15 @@ impl Shell {
             selected: None,
             page: Page::Overview,
             command,
+            chat,
+            chat_list: {
+                // Like a messenger: starts at the newest, and follows new ones while at the
+                // bottom.
+                let list = ListState::new(0, ListAlignment::Bottom, px(400.));
+                list.set_follow_mode(FollowMode::Tail);
+                list
+            },
+            chat_shown: None,
             friend_name,
             motd,
             motd_for: None,
@@ -389,6 +415,22 @@ impl Shell {
         self.page = page;
         self.confirm = None;
         cx.notify();
+    }
+
+    /// The Send button: sends what's in the chat box, or leaves it there if it can't go.
+    pub(crate) fn send_chat(&mut self, cx: &mut Context<Shell>) {
+        let text = self.chat.update(cx, |input, cx| input.take(cx));
+        if !self.send_chat_text(&text, cx) {
+            self.chat.update(cx, |input, cx| input.set_text(text, cx));
+        }
+    }
+
+    fn send_chat_text(&mut self, text: &str, cx: &mut Context<Shell>) -> bool {
+        let Some(name) = self.selected_name(cx) else {
+            return false;
+        };
+        self.servers
+            .update(cx, |servers, cx| servers.send_chat(&name, text, cx))
     }
 
     /// Gives back whether the friend is being added (`false`: refused, with a message why).
@@ -772,6 +814,7 @@ impl Render for Shell {
                     .collect();
                 let content = match self.page {
                     Page::Overview => home::render(self, narrow, cx).into_any_element(),
+                    Page::Chat => chat_page::render(self, cx).into_any_element(),
                     Page::Console => console_page::render(self, cx).into_any_element(),
                     Page::Friends => friends::render(self, narrow, cx).into_any_element(),
                     Page::Backups => backups::render(self, narrow, cx).into_any_element(),

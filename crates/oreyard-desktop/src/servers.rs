@@ -336,6 +336,39 @@ impl Servers {
 
     /// Types a command into a running server and shows it in its console. A typed `stop`
     /// goes through the safe stop.
+    /// Sends a chat message from the owner to everyone in the game, and keeps it with the
+    /// rest of the chat. Returns whether it went: it needs someone on to hear it.
+    pub fn send_chat(&mut self, name: &str, text: &str, cx: &mut Context<Servers>) -> bool {
+        let text = chat_text(text);
+        let owner = self.owner.clone().unwrap_or_else(|| "Server".to_string());
+        let Some(entry) = self.entry_mut(name) else {
+            return false;
+        };
+        let Some(console) = &entry.console else {
+            return false;
+        };
+        if text.is_empty()
+            || entry.activity.online().is_empty()
+            || console.send(&tellraw(&owner, &text)).is_err()
+        {
+            return false;
+        }
+        // The server says nothing back for it, so it's written down here.
+        let event = PlayerEvent::Chat {
+            player: owner,
+            text,
+        };
+        entry.activity.record(&event, time::now());
+        if let Err(error) = entry.activity.save() {
+            let line = notice(&format!("Couldn't save who played: {error}"));
+            entry
+                .output
+                .update(cx, |output, cx| output.push_lines([line], cx));
+        }
+        cx.notify();
+        true
+    }
+
     pub fn send(&mut self, name: &str, command: &str, cx: &mut Context<Servers>) {
         let command = command.trim();
         let Some(entry) = self.entry(name) else {
@@ -1209,6 +1242,27 @@ fn find_or_install_java(
 }
 
 /// A message from Oreyard itself in the console, in the warning colour.
+/// Minecraft's longest chat message.
+const CHAT_MAX_CHARS: usize = 256;
+
+/// A message as it can go into the game: one line, no control characters, not too long.
+fn chat_text(text: &str) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    text.trim().chars().take(CHAT_MAX_CHARS).collect()
+}
+
+/// The command that shows `<owner> text` to everyone, like a message typed in the game.
+/// `tellraw` takes JSON: quotes and backslashes in the text are escaped, so nothing typed can
+/// end the text early and slip in anything else.
+fn tellraw(owner: &str, text: &str) -> String {
+    let escape = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        r#"tellraw @a {{"text":"<{}> {}"}}"#,
+        escape(owner),
+        escape(text)
+    )
+}
+
 fn notice(text: &str) -> oreyard_ui::ConsoleLine {
     oreyard_line(text, Tone::Warn)
 }
@@ -1225,6 +1279,16 @@ fn oreyard_line(text: &str, tone: Tone) -> oreyard_ui::ConsoleLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_goes_out_as_one_safe_command() {
+        assert_eq!(
+            tellraw("Alex", r#"hi "there" \ back"#),
+            r#"tellraw @a {"text":"<Alex> hi \"there\" \\ back"}"#
+        );
+        assert_eq!(chat_text("  two\nlines\u{1b}[0m "), "twolines[0m");
+        assert_eq!(chat_text(&"a".repeat(300)).len(), CHAT_MAX_CHARS);
+    }
 
     #[test]
     fn only_the_server_can_say_it_saved() {
