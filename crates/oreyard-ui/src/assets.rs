@@ -61,6 +61,7 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/server.svg"),
     ),
     ("icons/star.svg", include_bytes!("../assets/icons/star.svg")),
+    ("icons/bolt.svg", include_bytes!("../assets/icons/bolt.svg")),
 ];
 
 /// Hands GPUI the packed files when it asks for one by path. Give it to the app with

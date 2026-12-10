@@ -16,7 +16,7 @@ style.
   list is grouped by day. The page also shows how much space backups use, and the
   settings for automatic backups moved there.
 - Settings: split into Look, Game, From anywhere and Server. Memory is a part of
-  the whole PC's, next to what your other apps use.
+  the whole PC's, next to what your other apps use, and a Restart button puts a change to use.
 - Copying an invite copies only the server's address, not a whole message.
 - Oreyard Desktop is now just Oreyard, at https://github.com/oreyard/oreyard.
 

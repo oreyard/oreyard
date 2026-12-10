@@ -1,11 +1,12 @@
 //! The Settings tab: how the server looks in Minecraft's list, the game's rules, memory, and
 //! deleting it. A few settings in plain words; everything else is in `server.properties`.
 
-use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{Context, Entity, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_ui::{
-    Button, Card, IconName, Link, MenuItem, Segmented, Stepper, Switch, Theme, status_dot,
+    Button, Card, Icon, IconName, Link, MenuItem, Segmented, Stepper, Switch, Theme, status_dot,
 };
 
+use crate::servers::Servers;
 use crate::views::memory_card;
 use crate::views::shell::{Confirm, Page, Shell};
 
@@ -86,7 +87,12 @@ pub fn render(
         .and_then(|value| value.parse().ok())
         .unwrap_or(20);
     let memory = memory_card::render(
-        card("Memory"),
+        card_with(
+            "Memory",
+            entry
+                .needs_restart()
+                .then(|| restart(&shell.servers, &name, &theme)),
+        ),
         entry,
         servers.pc_usage.back().copied(),
         &theme,
@@ -417,13 +423,55 @@ pub fn render(
 
 /// A card with a heading.
 fn card(title: &'static str) -> Card {
+    card_with(title, None::<gpui::Div>)
+}
+
+/// A card with a heading, and something else at the end of that line.
+fn card_with(title: &'static str, end: Option<impl IntoElement>) -> Card {
     Card::new().p_6().gap_4().child(
         div()
-            .pb_1()
-            .text_size(px(18.))
-            .font_weight(FontWeight::BOLD)
-            .child(title),
+            // As tall as a small button, so one coming and going moves nothing.
+            .min_h(px(36.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(title),
+            )
+            .children(end),
     )
+}
+
+/// "Restart to use it", for a change that counts from the next start.
+fn restart(servers: &Entity<Servers>, name: &str, theme: &Theme) -> impl IntoElement + use<> {
+    let servers = servers.clone();
+    let name = name.to_string();
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_size(px(13.))
+        .text_color(theme.busy)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(Icon::new(IconName::Bolt).size(px(15.)).color(theme.busy))
+                .child("Restart to use it"),
+        )
+        .child(
+            Button::new("restart", "Restart")
+                .small()
+                .on_click(move |_event, _window, cx| {
+                    servers.update(cx, |servers, cx| servers.restart(&name, cx))
+                }),
+        )
 }
 
 /// Saves the picked choice of a [`Segmented`] as a setting.

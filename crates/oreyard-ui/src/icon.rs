@@ -7,6 +7,7 @@ use gpui::{App, Hsla, Pixels, Window, prelude::*, px, svg};
 pub enum IconName {
     /// A box: a backup.
     Archive,
+    Bolt,
     Check,
     /// Made by itself, at some moment.
     Clock,
@@ -35,6 +36,7 @@ impl IconName {
     fn path(self) -> &'static str {
         match self {
             IconName::Archive => "icons/archive.svg",
+            IconName::Bolt => "icons/bolt.svg",
             IconName::Check => "icons/check.svg",
             IconName::Clock => "icons/clock.svg",
             IconName::Copy => "icons/copy.svg",
