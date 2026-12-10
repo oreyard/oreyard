@@ -4356,13 +4356,14 @@ dependencies = [
 [[package]]
 name = "oreyard-core"
 version = "0.1.2"
-source = "git+https://github.com/oreyard/oreyard-core#a1aa82df5a4a63348d5a5f313f2df331fcf7f68c"
+source = "git+https://github.com/oreyard/oreyard-core#eb29ec98fb20fd6b417caea8a244d18e12fad369"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "dirs 7.0.0",
  "flate2",
  "hex",
+ "iana-time-zone",
  "image",
  "md-5 0.11.0",
  "playit-agent-core",
@@ -4373,6 +4374,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.11.3",
+ "sys-locale",
  "sysinfo 0.40.5",
  "tar",
  "thiserror 2.0.21",
