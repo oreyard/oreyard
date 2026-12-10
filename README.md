@@ -14,8 +14,8 @@ is ready, with your friends on the list.
 It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built on the
 [Oreyard core](https://github.com/oreyard/oreyard), written in Rust with [GPUI](https://www.gpui.rs).
 
-> **Status: in development.** Linux only for now (Windows is planned), Java Edition only (Paper
-> and Vanilla).
+> **Status: first version.** Linux only for now (Windows is next), Java Edition only (Paper and
+> Vanilla).
 
 <p align="center"><img src="docs/home.png" alt="Oreyard Desktop: the Home screen of a running server" width="860"></p>
 
@@ -56,16 +56,23 @@ It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built o
 
 <p align="center"><img src="docs/friends.png" alt="The Friends tab" width="860"></p>
 
-## Build and run
+## Install
+
+Download the newest `.AppImage` from [Releases](https://github.com/oreyard/oreyard-desktop/releases), allow
+it to run (right-click → Properties → Executable), and double-click it. It's one file for 64-bit
+Linux, and needs a graphics driver with Vulkan. On its first start it adds itself to your app menu.
+
+## Build it yourself
 
 You need [Rust](https://rustup.rs) (a recent stable version), a C compiler, `pkg-config` and the
 X11 keyboard libraries. On Debian or Ubuntu:
 
 ```sh
-sudo apt install build-essential pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+sudo apt install build-essential pkg-config cmake libfontconfig1-dev libfreetype-dev \
+    libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
 ```
 
-It runs on Wayland and on X11, and needs a graphics driver with Vulkan.
+It runs on Wayland and on X11.
 
 ```sh
 git clone https://github.com/oreyard/oreyard-desktop.git
@@ -73,8 +80,7 @@ cd oreyard-desktop
 cargo run --release -p oreyard-desktop
 ```
 
-The first build takes a few minutes. On its first start the app adds itself to your desktop's app
-menu (`~/.local/share/applications`), with its icon.
+The first build takes a few minutes.
 
 ## Where things live
 
