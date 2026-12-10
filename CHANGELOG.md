@@ -5,6 +5,14 @@ style.
 
 ## [Unreleased]
 
+### Added
+
+- Oreyard shares anonymous numbers, to count how many people use it and see what breaks: no names,
+  no chat, no addresses. In Europe it starts turned off. The README says
+  [what's sent](https://github.com/oreyard/oreyard#anonymous-numbers).
+- Click your name at the bottom of the sidebar to turn that or notifications off, or to change your
+  name.
+
 ## [0.1.2] - 2026-12-11
 
 ### Fixed

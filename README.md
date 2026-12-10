@@ -50,7 +50,8 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
   keep it running in the tray. Quitting, logging out or shutting down stops servers safely, so
   worlds are never cut off mid-save.
 - **Updates:** when a newer Oreyard is out, a link to it appears in the sidebar. Oreyard asks GitHub
-  when it opens and every 12 hours, and sends nothing about you or your servers.
+  when it opens and every 12 hours.
+- **Your name, notifications and sharing:** click your name at the bottom of the sidebar.
 
 <p align="center"><img src="docs/friends.png" alt="The Friends tab: who's playing, and one friend's profile" width="860"></p>
 
@@ -68,7 +69,30 @@ Players' faces are cut out of their Minecraft skins, which Oreyard looks up:
 - **If any account can,** at TLauncher and then at Mojang, by the player's name. If someone else has
   an account with that name, you see that person's face.
 
-Nothing else is sent. Whoever has no skin there gets a face that Oreyard draws itself.
+Whoever has no skin there gets a face that Oreyard draws itself.
+
+### Anonymous numbers
+
+Oreyard counts how many people use it, and what breaks. Every few minutes while it's open, it sends
+a few numbers to `oreyard.suraniharsh.com`. **To turn this off,** click your name at the bottom of
+the sidebar. In Europe it starts turned off.
+
+| Sent | For example |
+|---|---|
+| What's going on now | 1 server on, 3 playing |
+| What happened, and how often | a server started, a world was made, a backup was made, a friend joined, a start failed for lack of memory |
+| Which parts of Oreyard were used that day | Chat, Friends |
+| What kind of servers you have | Paper 26.3, 2–4 GB of memory, easy, 3–5 friends, a 100–500 MB world |
+| What kind of PC it is | Windows 11, about 16 GB of memory, 5–8 processor cores, English, Oreyard 0.1.3 |
+| How often you open Oreyard | last opened 2 days ago |
+
+Your country, state and internet company are worked out from the internet address the numbers come
+from. The address itself is never saved.
+
+**Never sent:** names (yours, your friends', your servers' or worlds'), chat, the console, addresses,
+files, or whether anyone's Minecraft account is bought. Nothing sent says which PC it's from: your PC
+remembers for itself what it has sent, so everyone is counted once without a code that could follow
+you. It's all in [one file](https://github.com/oreyard/oreyard-core/blob/main/crates/oreyard-core/src/stats.rs).
 
 ## Install
 
@@ -114,10 +138,12 @@ servers made with one show up in the other:
 ├── java/<version>/   Java that Oreyard downloaded itself
 ├── faces/            your friends' faces
 ├── playit/           the playit.gg key (readable only by you) and each server's address
-└── profile.toml      your Minecraft name, and whether you want notifications
+├── profile.toml      your Minecraft name, and whether you want notifications and share numbers
+└── stats.json        the numbers it has sent
 ```
 
-On Windows, the folder is `%LOCALAPPDATA%\oreyard`.
+On Windows, the folder is `%LOCALAPPDATA%\oreyard`. A copy of `stats.json` is in `~/.config/oreyard`
+(`%APPDATA%\oreyard` on Windows), so that nobody is counted twice.
 
 Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 
