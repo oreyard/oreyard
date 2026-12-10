@@ -1,0 +1,97 @@
+name: ci
+
+# Checks every change, and builds the app the way people will download it. release.yml runs
+# this same file, so what gets released is built exactly like what was tested.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: fmt, clippy and tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: libraries to build with
+        run: sudo packaging/linux/build-deps.sh
+
+      # Keep in step with rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-11-04
+        with:
+          toolchain: 1.98.1
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: tests
+        run: cargo test --workspace --locked
+
+  # Built on Ubuntu 22.04: a program runs on the Linux it was built on and anything newer, so
+  # the older the better. A pull request skips this; it's the slow part.
+  appimage:
+    name: AppImage
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: libraries to build with
+        run: sudo packaging/linux/build-deps.sh
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-11-04
+        with:
+          toolchain: 1.98.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release
+          cache-on-failure: true
+
+      - name: build
+        run: cargo build --release --locked --package oreyard-desktop
+
+      # Named after the version when it's a release, after the commit otherwise.
+      - name: make the AppImage
+        run: |
+          set -eu
+          case "$GITHUB_REF" in
+            refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;;
+            *) version="${GITHUB_SHA:0:7}" ;;
+          esac
+          packaging/linux/appimage.sh target/release/oreyard-desktop "$version" dist
+
+      - name: open it on Ubuntu, Debian, Fedora and Arch
+        run: packaging/linux/check-appimage.sh dist/*.AppImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
