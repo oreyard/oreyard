@@ -20,6 +20,12 @@ const DAYS_SHOWN: usize = 14;
 /// The column next to the list: how wide it is, and how wide the page must be to have room.
 const SIDE_WIDTH: f32 = 340.;
 const SIDE_BY_SIDE: f32 = 800.;
+/// How tall the window must be for the list to scroll by itself, and for the banner to show
+/// everything even when that takes two lines.
+const LIST_SCROLLS: f32 = 660.;
+const TALL: f32 = 860.;
+/// How wide the page must be for the banner to fit on one line.
+const WIDE_BANNER: f32 = 1060.;
 const AFTER_STOP: [(&str, AfterStop); 3] = [
     ("If someone played", AfterStop::IfPlayed),
     ("Every time", AfterStop::Always),
@@ -34,8 +40,13 @@ const KEEP_FOR: [(&str, KeepFor); 3] = [
 const SAFE: u32 = 0x1e2b26;
 const UNSAFE: u32 = 0x2e281d;
 
-/// `width`: how wide the page is.
-pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// `width`: how wide the page is. `height`: how tall the whole window is.
+pub fn render(
+    shell: &mut Shell,
+    width: f32,
+    height: f32,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let theme = Theme::of(cx).clone();
     let Some(name) = shell.selected_name(cx) else {
         return div().into_any_element();
@@ -67,7 +78,8 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
     .on_click(move |_event, _window, cx| {
         servers_handle.update(cx, |servers, cx| servers.backup_now(&server, cx))
     });
-    let banner = banner(&made, button, &theme);
+    let compact = height < TALL && (SIDE_BY_SIDE..WIDE_BANNER).contains(&width);
+    let banner = banner(&made, button, compact, &theme);
 
     let today = Local::now().date_naive();
     let backups = &entry.backups;
@@ -242,8 +254,14 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
             )
             .child(div().text_sm().text_color(theme.text_muted).child(when))
     });
-    let list = (next.is_some() || !rows.is_empty())
-        .then(|| Card::new().px_2().children(next).children(rows));
+    let list = (next.is_some() || !rows.is_empty()).then(|| {
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .children(next)
+            .children(rows)
+    });
 
     let open_folder = folder.map(|folder| {
         Button::new("open-backups", "Open folder")
@@ -260,14 +278,46 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
         (!entry.backups.is_empty()).then(|| space_card(&entry.backups, open_folder, &theme, cx));
     let side_by_side = width >= SIDE_BY_SIDE;
 
-    // Cards are as tall as what's in them; the page scrolls when they don't fit.
+    // The banner and the cards stay where they are and only the list scrolls, if there's room
+    // for that. In a small window the whole page scrolls instead.
+    let list_scrolls = side_by_side && height >= LIST_SCROLLS;
+    let list = list.map(|rows| {
+        Card::new().p_0().min_h_0().child(
+            div()
+                .id("backup-list")
+                .min_h_0()
+                .px_2()
+                .py_4()
+                .flex()
+                .flex_col()
+                .when(list_scrolls, |list| list.overflow_y_scroll())
+                // One child, so that rows keep their height instead of being squeezed.
+                .child(rows),
+        )
+    });
+    let side = div()
+        .id("backup-side")
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .map(|side| match side_by_side {
+            true => side.w(px(SIDE_WIDTH)),
+            false => side.w_full(),
+        })
+        // Only when its own cards don't fit.
+        .when(list_scrolls, |side| side.max_h_full().overflow_y_scroll())
+        .child(rules.flex_none())
+        .children(space.map(|space| space.flex_none()));
+
     div()
         .id("backups")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .when(!list_scrolls, |page| page.overflow_y_scroll())
         .child(
             div()
+                .when(list_scrolls, |page| page.h_full())
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -277,20 +327,17 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
                     div()
                         .flex()
                         .when(!side_by_side, |columns| columns.flex_col())
+                        .when(list_scrolls, |columns| columns.flex_1().min_h_0())
                         .gap_4()
-                        .items_start()
-                        .children(list.map(|list| list.flex_1().w_full()))
                         .child(
                             div()
-                                .when(side_by_side, |side| side.w(px(SIDE_WIDTH)))
-                                .when(!side_by_side, |side| side.w_full())
-                                .flex_none()
+                                .when(side_by_side, |column| column.flex_1())
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap_4()
-                                .child(rules)
-                                .children(space),
-                        ),
+                                .children(list),
+                        )
+                        .child(side),
                 ),
         )
         .into_any_element()
@@ -313,8 +360,14 @@ fn kind_look(kind: BackupKind, theme: &Theme) -> (IconName, Hsla, &'static str) 
 }
 
 /// The top of the page: is the world safe, which days have a backup, and the button to make
-/// one now. `made`: when each backup was made, newest first.
-fn banner(made: &[NaiveDateTime], button: Button, theme: &Theme) -> impl IntoElement + use<> {
+/// one now. `made`: when each backup was made, newest first. `compact`: without the days, for
+/// a window with little height to spare.
+fn banner(
+    made: &[NaiveDateTime],
+    button: Button,
+    compact: bool,
+    theme: &Theme,
+) -> impl IntoElement + use<> {
     let today = Local::now().date_naive();
     let last = made.first();
     let (color, shade, icon, title) = match last {
@@ -397,8 +450,9 @@ fn banner(made: &[NaiveDateTime], button: Button, theme: &Theme) -> impl IntoEle
             // Dark on the left, where the words are, and clearer towards the right.
             div()
                 .relative()
-                .min_h(px(180.))
-                .p(px(28.))
+                .when(!compact, |banner| banner.min_h(px(180.)))
+                .px(px(28.))
+                .py(px(if compact { 20. } else { 28. }))
                 .rounded(theme.radius)
                 .bg(linear_gradient(
                     100.,
@@ -430,13 +484,13 @@ fn banner(made: &[NaiveDateTime], button: Button, theme: &Theme) -> impl IntoEle
                         )
                         .child(words),
                 )
-                .child(days)
+                .children((!compact).then_some(days))
                 .child(button),
         )
 }
 
 /// When backups are made by themselves, and for how long they're kept.
-fn rules_card(rules: BackupRules, cx: &Context<Shell>) -> impl IntoElement + use<> {
+fn rules_card(rules: BackupRules, cx: &Context<Shell>) -> Card {
     let shell = cx.entity().downgrade();
     // What a click on a choice does: `change` makes the new rules from the old ones.
     let set = |change: fn(BackupRules, usize) -> Option<BackupRules>| {
@@ -502,7 +556,7 @@ fn space_card(
     open_folder: Option<Button>,
     theme: &Theme,
     cx: &Context<Shell>,
-) -> impl IntoElement + use<> {
+) -> Card {
     let total: u64 = backups.iter().map(|backup| backup.size).sum();
     let kinds: Vec<(Hsla, &str, u64)> = KINDS
         .into_iter()
