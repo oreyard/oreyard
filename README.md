@@ -49,6 +49,8 @@ It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built o
   server and copies its invite. Closing the window while a server runs asks whether to stop it or
   keep it running in the tray. Quitting, logging out or shutting down stops servers safely, so
   worlds are never cut off mid-save.
+- **Updates:** when a newer Oreyard is out, a link to it appears in the sidebar. Oreyard asks GitHub
+  when it opens and every 12 hours, and sends nothing about you or your servers.
 
 <p align="center"><img src="docs/chat.png" alt="The Chat tab" width="860"></p>
 

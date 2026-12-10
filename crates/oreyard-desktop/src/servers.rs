@@ -15,9 +15,9 @@ use async_channel::Sender;
 use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
-    FriendChange, Java, Link, Monitor, Oreyard, PcUsage, PlayerEvent, ProcessUsage, Server,
-    ServerEvent, ServerState, TunnelEvent, Tunnels, java_to_install, local_address, player_event,
-    with_port,
+    FriendChange, Java, Link, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent, ProcessUsage,
+    Server, ServerEvent, ServerState, TunnelEvent, Tunnels, java_to_install, local_address,
+    player_event, with_port,
 };
 use oreyard_ui::{Console, Tone};
 
@@ -176,6 +176,8 @@ pub struct Servers {
     pub pc_usage: VecDeque<PcUsage>,
     /// Friends joining from anywhere, through playit.gg.
     pub internet: Internet,
+    /// A newer Oreyard to update to, if there is one.
+    pub newer: Option<NewVersion>,
     /// Desktop notifications are wanted (from `profile.toml`; on unless turned off).
     pub notifications: bool,
     /// When each player was last announced, by server and player, so a friend whose game
@@ -251,6 +253,7 @@ impl Servers {
             monitor: Monitor::new(),
             pc_usage: VecDeque::new(),
             internet: Internet::default(),
+            newer: None,
             notifications: true,
             announced: HashMap::new(),
         };
@@ -262,6 +265,7 @@ impl Servers {
             servers.internet.addresses = playit.addresses();
         }
         servers.start_tunnels(cx);
+        crate::updates::watch(cx);
         servers
     }
 

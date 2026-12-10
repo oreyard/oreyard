@@ -665,6 +665,7 @@ impl Shell {
         let theme = Theme::of(cx).clone();
         let servers = self.servers.read(cx);
         let owner = servers.owner().map(str::to_string);
+        let newer = servers.newer.clone();
         let items: Vec<AnyElement> = servers
             .entries
             .iter()
@@ -795,6 +796,20 @@ impl Shell {
                     ),
             )
             .child(div().flex_1())
+            .children(newer.map(|newer| {
+                fade(
+                    format!("update-{}", newer.version),
+                    div().child(
+                        Link::new("update", format!("Update to {}", newer.version))
+                            .icon(IconName::Download)
+                            .px_3()
+                            .py(px(10.))
+                            .on_click(move |_event, _window, cx| {
+                                cx.open_url(&crate::updates::page(&newer));
+                            }),
+                    ),
+                )
+            }))
             // You, at the bottom: click to change your Minecraft name.
             .children(owner.map(|owner| {
                 div()

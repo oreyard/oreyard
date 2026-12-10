@@ -8,6 +8,7 @@ mod logo;
 mod notify;
 mod servers;
 mod tray;
+mod updates;
 mod views;
 
 use gpui::{

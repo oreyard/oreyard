@@ -10,6 +10,7 @@ pub enum IconName {
     Check,
     Copy,
     Diamond,
+    Download,
     /// The world: reachable from anywhere.
     Globe,
     Info,
@@ -25,6 +26,7 @@ impl IconName {
             IconName::Check => "icons/check.svg",
             IconName::Copy => "icons/copy.svg",
             IconName::Diamond => "icons/diamond.svg",
+            IconName::Download => "icons/download.svg",
             IconName::Globe => "icons/globe.svg",
             IconName::Info => "icons/info.svg",
             IconName::Play => "icons/play.svg",
