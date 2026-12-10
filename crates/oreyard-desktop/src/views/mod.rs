@@ -7,6 +7,7 @@ mod delete_dialog;
 mod friends;
 mod home;
 mod memory_card;
+mod oreyard_dialog;
 mod people;
 mod scenery;
 mod settings;
