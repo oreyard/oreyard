@@ -4,8 +4,7 @@
 use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_core::{MIN_MEMORY_MB, max_server_memory_mb};
 use oreyard_ui::{
-    Button, Card, IconName, Link, Segmented, Slider, Stepper, Switch, Theme, section_label,
-    status_dot,
+    Button, Card, IconName, Link, MenuItem, Segmented, Slider, Stepper, Switch, Theme, status_dot,
 };
 
 use crate::views::shell::{Confirm, Page, Shell};
@@ -29,7 +28,46 @@ const MEMORY_STEP_MB: u32 = 512;
 const DEFAULT_MAX_MEMORY_MB: u32 = 8192;
 const MAX_PLAYERS: u32 = 100;
 
-/// `narrow`: the window is small, so the cards stack in one column instead of two.
+/// How wide the settings get: further apart, a name and its switch no longer look like a pair.
+const MAX_WIDTH: f32 = 960.;
+
+/// The parts of the page, picked in the menu on its left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Look,
+    Game,
+    Anywhere,
+    Server,
+}
+
+impl Section {
+    const ALL: [Section; 4] = [
+        Section::Look,
+        Section::Game,
+        Section::Anywhere,
+        Section::Server,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Section::Look => "Look",
+            Section::Game => "Game",
+            Section::Anywhere => "From anywhere",
+            Section::Server => "Server",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Section::Look => IconName::Eye,
+            Section::Game => IconName::Game,
+            Section::Anywhere => IconName::Globe,
+            Section::Server => IconName::Server,
+        }
+    }
+}
+
+/// `narrow`: the window is small, so the menu is a row on top instead of a column on the left.
 pub fn render(
     shell: &mut Shell,
     narrow: bool,
@@ -70,7 +108,7 @@ pub fn render(
     };
     let properties_file = oreyard.server_dir(&name).join("server.properties");
     let online = entry.activity.online().len();
-    let icon = crate::views::people::server_icon(entry, 48., px(4.), &theme);
+    let icon = crate::views::people::server_icon(entry, 64., px(6.), &theme);
 
     // The message box starts with this server's message (once per server shown).
     shell.load_motd(&name, &motd, cx);
@@ -83,12 +121,12 @@ pub fn render(
         .flex()
         .items_center()
         .gap_3()
-        .p_2()
-        .rounded(px(6.))
+        .p_3()
+        .rounded(theme.radius)
         .bg(gpui::rgb(0x0f1115))
         .font_family(theme.mono_font.clone())
-        .text_size(px(13.))
-        .line_height(px(18.))
+        .text_size(px(14.))
+        .line_height(px(22.))
         .child(icon)
         .child(
             div()
@@ -123,30 +161,26 @@ pub fn render(
     let motd_from = shell.motd.clone();
     // Enter saves the message; a Save button shows too while it differs from the saved one.
     let edited = shell.motd.read(cx).text() != motd;
-    let looks = Card::new()
-        .gap_3()
-        .child(section_label("How friends see it in Minecraft", cx))
-        .child(preview)
-        .child(
-            div()
-                .flex()
-                .gap(px(10.))
-                .child(div().flex_1().min_w_0().child(motd_input))
-                .when(edited, |row| {
-                    row.child(
-                        Button::new("save-motd", "Save")
-                            .primary()
-                            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                let text = motd_from.read(cx).text().to_string();
-                                shell.set_property("motd", &text, cx);
-                            })),
-                    )
-                })
-                .child(
-                    Button::new("change-icon", "Change icon")
-                        .on_click(cx.listener(|shell, _event, _window, cx| shell.pick_icon(cx))),
-                ),
-        );
+    let looks = card("In Minecraft's server list").child(preview).child(
+        div()
+            .flex()
+            .gap(px(10.))
+            .child(div().flex_1().min_w_0().child(motd_input))
+            .when(edited, |row| {
+                row.child(
+                    Button::new("save-motd", "Save")
+                        .primary()
+                        .on_click(cx.listener(move |shell, _event, _window, cx| {
+                            let text = motd_from.read(cx).text().to_string();
+                            shell.set_property("motd", &text, cx);
+                        })),
+                )
+            })
+            .child(
+                Button::new("change-icon", "Change icon")
+                    .on_click(cx.listener(|shell, _event, _window, cx| shell.pick_icon(cx))),
+            ),
+    );
 
     // The rules of the game.
     let row = |label: &'static str, control: gpui::AnyElement| {
@@ -155,17 +189,19 @@ pub fn render(
             .items_center()
             .justify_between()
             .gap_4()
+            .min_h(px(60.))
             .py(px(10.))
             .border_t_1()
             .border_color(theme.surface_raised)
             // The label gives way (it wraps); the control keeps its size.
-            .child(div().flex_1().min_w_0().text_sm().child(label))
+            .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
             .child(div().flex_none().child(control))
     };
     let pick =
         |choices: &[(&str, &str)], value: &str| choices.iter().position(|(_, v)| *v == value);
-    let game = Card::new()
-        .child(div().pb_2().child(section_label("The game", cx)))
+    let rules = div()
+        .flex()
+        .flex_col()
         .child(row(
             "Difficulty",
             Segmented::new(
@@ -215,6 +251,7 @@ pub fn render(
                 })
                 .into_any_element(),
         ));
+    let game = card("Game").pb_2().child(rules);
 
     // Friends on other networks, through playit.gg.
     let anywhere = from_anywhere(shell, &name, internet, &theme, cx);
@@ -225,9 +262,8 @@ pub fn render(
         .max(memory);
     let steps = ((max_memory - MIN_MEMORY_MB) / MEMORY_STEP_MB + 1) as usize;
     let at = (memory.saturating_sub(MIN_MEMORY_MB) / MEMORY_STEP_MB) as usize;
-    let memory_card = Card::new()
+    let memory_card = card("Memory")
         .gap_2()
-        .child(section_label("Memory", cx))
         .child(
             div()
                 .text_size(px(15.))
@@ -345,13 +381,10 @@ pub fn render(
                 })),
         ),
     };
-    let rest = Card::new()
-        .gap(px(10.))
-        .child(section_label("Everything else", cx))
-        .child(
-            Link::new("open-properties", "Open server.properties")
-                .on_click(move |_event, _window, cx| cx.open_with_system(&properties_file)),
-        );
+    let rest = card("Files").child(
+        Link::new("open-properties", "Open server.properties")
+            .on_click(move |_event, _window, cx| cx.open_with_system(&properties_file)),
+    );
     let delete = div()
         .flex()
         .flex_col()
@@ -366,45 +399,58 @@ pub fn render(
             )
         });
 
-    // Scrolls when the window is short. (Wrapped in a plain box so every way out of this
-    // function gives the same kind of element.)
-    div().flex_1().min_h_0().flex().flex_col().child(
+    let section = shell.section;
+    let content = div().flex().flex_col().gap_4().max_w(px(MAX_WIDTH));
+    let content = match section {
+        Section::Look => content.child(looks),
+        Section::Game => content.child(game),
+        Section::Anywhere => content.child(anywhere),
+        Section::Server => content.child(memory_card).child(rest).child(delete),
+    };
+    let menu = Section::ALL.into_iter().map(|part| {
+        MenuItem::new(part.label(), part.icon(), part.label(), part == section).on_click(
+            cx.listener(move |shell, _event, _window, cx| {
+                shell.section = part;
+                shell.confirm = None;
+                cx.notify();
+            }),
+        )
+    });
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .when(narrow, |page| page.flex_col().gap_4())
+        .when(!narrow, |page| page.gap_6())
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .gap_1()
+                .when(narrow, |menu| menu.flex_wrap())
+                .when(!narrow, |menu| menu.flex_col().w(px(212.)))
+                .children(menu),
+        )
+        // The menu stays; what's picked in it scrolls when the window is short.
+        .child(
+            div()
+                .id(section.label())
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content),
+        )
+}
+
+/// A card with a heading.
+fn card(title: &'static str) -> Card {
+    Card::new().p_6().gap_4().child(
         div()
-            .id("settings")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .when(narrow, |columns| columns.flex_col())
-                    .gap_4()
-                    .items_start()
-                    .child(
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(looks)
-                            .child(game)
-                            .child(anywhere),
-                    )
-                    .child(
-                        div()
-                            .when(narrow, |column| column.w_full())
-                            .when(!narrow, |column| column.w(px(260.)))
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(memory_card)
-                            .child(rest)
-                            .child(delete),
-                    ),
-            ),
+            .pb_1()
+            .text_size(px(18.))
+            .font_weight(FontWeight::BOLD)
+            .child(title),
     )
 }
 
@@ -454,13 +500,14 @@ fn from_anywhere(
             .items_center()
             .justify_between()
             .gap_4()
+            .min_h(px(60.))
             .py(px(10.))
             .border_t_1()
             .border_color(theme.surface_raised)
-            .child(div().flex_1().min_w_0().text_sm().child(label))
+            .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
             .child(div().flex_none().min_w_0().child(value))
     };
-    let card = Card::new().child(div().pb_2().child(section_label("From anywhere", cx)));
+    let card = |rows: gpui::Div| card("From anywhere").child(rows.flex().flex_col());
 
     if !linked {
         let action = match linking {
@@ -497,7 +544,7 @@ fn from_anywhere(
                     .into_any_element()
             }
         };
-        return card.child(row("Friends on other networks", action));
+        return card(div().child(row("Friends on other networks", action)));
     }
 
     let (word, color) = if online {
@@ -560,7 +607,10 @@ fn from_anywhere(
             }))
             .into_any_element()
     };
-    card.child(row("playit.gg", status))
-        .child(row("Address", address.into_any_element()))
-        .child(div().pt_2().child(disconnect))
+    card(
+        div()
+            .child(row("playit.gg", status))
+            .child(row("Address", address.into_any_element()))
+            .child(div().pt_2().child(disconnect)),
+    )
 }

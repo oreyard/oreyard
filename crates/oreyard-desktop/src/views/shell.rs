@@ -86,6 +86,8 @@ pub struct Shell {
     /// "Copied" shows on the Copy button for a moment after copying.
     pub(crate) copied: bool,
     pub(crate) confirm: Option<Confirm>,
+    /// The part of the Settings tab that's open.
+    pub(crate) section: settings::Section,
     /// The first-run screens (or making another server), covering the window while open.
     setup: Option<(Entity<Setup>, Subscription)>,
     /// Numbers Home reads from files, kept for a moment (see `home::Facts`).
@@ -197,6 +199,7 @@ impl Shell {
             history: Vec::new(),
             history_at: None,
             confirm: None,
+            section: settings::Section::Look,
             setup: None,
             facts: None,
             closing: false,
