@@ -42,7 +42,7 @@ pub struct TrayServer {
     pub can_start: bool,
     pub can_stop: bool,
     /// It's running and has an address to give friends.
-    pub can_invite: bool,
+    pub has_address: bool,
 }
 
 impl TrayState {
@@ -67,7 +67,7 @@ impl TrayState {
                     ours: entry.is_ours() || entry.task.is_some(),
                     can_start: entry.can_start(),
                     can_stop: entry.can_stop(),
-                    can_invite: entry.is_ours() && servers.invite_address(entry).is_some(),
+                    has_address: entry.is_ours() && servers.invite_address(entry).is_some(),
                 }
             })
             .collect();
@@ -112,8 +112,8 @@ impl TrayState {
                     page: Page::Overview,
                 },
             )];
-            if server.can_invite {
-                items.push(Item::action("Copy invite", AppAction::CopyInvite(name())));
+            if server.has_address {
+                items.push(Item::action("Copy address", AppAction::CopyAddress(name())));
             }
             if server.can_start {
                 items.push(Item::action("Start", AppAction::Start(name())));

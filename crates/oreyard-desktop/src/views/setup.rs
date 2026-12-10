@@ -59,12 +59,6 @@ enum Version {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Copied {
-    Address,
-    Message,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum VersionFrom {
     /// The Minecraft launcher on this PC plays it.
     Launcher,
@@ -134,8 +128,8 @@ pub struct Setup {
     steps: [StepState; 3],
     /// Set by Cancel; the background thread checks it between steps.
     cancel: Arc<AtomicBool>,
-    /// Which Copy button says "Copied" for a moment: the address or the message.
-    copied: Option<Copied>,
+    /// The Copy button says "Copied" for a moment.
+    copied: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -218,7 +212,7 @@ impl Setup {
             server: None,
             steps: [StepState::Waiting; 3],
             cancel: Arc::new(AtomicBool::new(false)),
-            copied: None,
+            copied: false,
             _subscriptions: subscriptions,
         };
         setup.look_up_version(None, cx);
@@ -534,16 +528,14 @@ impl Setup {
         })
     }
 
-    fn copy(&mut self, text: String, what: Copied, cx: &mut Context<Setup>) {
+    fn copy(&mut self, text: String, cx: &mut Context<Setup>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.copied = Some(what);
+        self.copied = true;
         cx.notify();
         cx.spawn(async move |setup, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = setup.update(cx, |setup, cx| {
-                if setup.copied == Some(what) {
-                    setup.copied = None;
-                }
+                setup.copied = false;
                 cx.notify();
             });
         })
@@ -1209,7 +1201,7 @@ impl Setup {
         let address = entry
             .and_then(|entry| servers.invite_address(entry))
             .unwrap_or_else(|| here.clone());
-        // Not yet set up for friends on other networks: offered next to the message.
+        // Not yet set up for friends on other networks: offered under the address.
         let anywhere = (!servers.internet.linked).then(|| {
             let keep = self.servers.clone();
             let server = name.clone();
@@ -1240,14 +1232,7 @@ impl Setup {
             .filter(|message| !message.good);
 
         let to_copy = address.clone();
-        // A message to paste in a group chat, with everything a friend needs.
-        let version = match &self.version {
-            Version::Found { version, .. } => version.clone(),
-            _ => String::new(),
-        };
-        let invitation = super::invitation(&self.title, &version, &address);
-        let address_copied = self.copied == Some(Copied::Address);
-        let message_copied = self.copied == Some(Copied::Message);
+        let copied = self.copied;
         let invite = Card::new()
             .highlighted()
             .gap_3()
@@ -1267,53 +1252,19 @@ impl Setup {
                             .child(address),
                     )
                     .child(
-                        Button::new(
-                            "copy",
-                            if address_copied {
-                                "Copied"
+                        Button::new("copy", if copied { "Copied" } else { "Copy address" })
+                            .primary()
+                            .icon(if copied {
+                                IconName::Check
                             } else {
-                                "Copy address"
-                            },
-                        )
-                        .primary()
-                        .icon(if address_copied {
-                            IconName::Check
-                        } else {
-                            IconName::Copy
-                        })
-                        .on_click(cx.listener(
-                            move |setup, _: &ClickEvent, _, cx| {
-                                setup.copy(to_copy.clone(), Copied::Address, cx)
-                            },
-                        )),
+                                IconName::Copy
+                            })
+                            .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
+                                setup.copy(to_copy.clone(), cx)
+                            })),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .child(
-                        Button::new(
-                            "copy-message",
-                            if message_copied {
-                                "Copied"
-                            } else {
-                                "Copy a message for WhatsApp or Discord"
-                            },
-                        )
-                        .small()
-                        .on_click(cx.listener(
-                            move |setup, _: &ClickEvent, _, cx| {
-                                setup.copy(invitation.clone(), Copied::Message, cx)
-                            },
-                        )),
-                    )
-                    .children(anywhere),
-            );
+            .children(anywhere.map(|button| div().flex().child(button)));
 
         let chips: Vec<AnyElement> = friends
             .iter()

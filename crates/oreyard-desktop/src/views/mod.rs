@@ -15,10 +15,3 @@ mod today;
 mod usage_chart;
 
 pub use shell::{Page, Shell};
-
-/// The message friends get, for WhatsApp or Discord: what to do, and the address.
-pub(crate) fn invitation(title: &str, version: &str, address: &str) -> String {
-    format!(
-        "Come play in my Minecraft world, {title}! Be on my Wi-Fi and use Minecraft {version}, then go to Multiplayer → Add Server and paste: {address}"
-    )
-}

@@ -60,7 +60,7 @@ pub enum AppAction {
     },
     Start(String),
     Stop(String),
-    CopyInvite(String),
+    CopyAddress(String),
     /// Someone who couldn't join, added from their notification.
     AddFriend {
         server: String,
@@ -207,15 +207,13 @@ fn act(action: AppAction, cx: &mut App) {
         AppAction::Open { server, page } => open_server(server, page, cx),
         AppAction::Start(name) => servers.update(cx, |servers, cx| servers.start(&name, cx)),
         AppAction::Stop(name) => servers.update(cx, |servers, cx| servers.stop(&name, cx)),
-        AppAction::CopyInvite(name) => {
+        AppAction::CopyAddress(name) => {
             let servers = servers.read(cx);
             let Some(entry) = servers.entry(&name) else {
                 return;
             };
             if let Some(address) = servers.invite_address(entry) {
-                let text =
-                    views::invitation(entry.server.title(), &entry.server.config.version, &address);
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(address));
             }
         }
         AppAction::AddFriend { server, player } => {

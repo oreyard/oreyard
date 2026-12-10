@@ -22,8 +22,8 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 - **First run:** finds your Minecraft name and version in your launcher (the official one or
   TLauncher), so your friends match. Paper or Vanilla, memory, and the right Java, downloaded if
   you don't have it. Works for friends with bought accounts and for those without.
-- **Invite:** the address to join and a ready-made invite message to send on WhatsApp or Discord.
-  Friends on your Wi-Fi join straight away.
+- **Invite:** copy the server's address with one click and send it to your friends. The ones on your
+  Wi-Fi join straight away.
 - **From anywhere:** one click gives each server an address that works from any network, through
   [playit.gg](https://playit.gg) (a free account; you approve Oreyard in your browser once). No
   router settings, nothing to install: Oreyard runs playit.gg's open-source agent itself.
@@ -44,7 +44,7 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
   tries to join, with a button to add them. Only while Oreyard's window isn't in front, and never
   the same one twice in a short while. Turn them off in the tray.
 - **Tray:** the icon gets a green dot while a server is on; its menu starts, stops and opens each
-  server and copies its invite. Closing the window while a server runs asks whether to stop it or
+  server and copies its address. Closing the window while a server runs asks whether to stop it or
   keep it running in the tray. Quitting, logging out or shutting down stops servers safely, so
   worlds are never cut off mid-save.
 - **Updates:** when a newer Oreyard is out, a link to it appears in the sidebar. Oreyard asks GitHub

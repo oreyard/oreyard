@@ -83,7 +83,7 @@ pub struct Shell {
     pub(crate) motd: Entity<TextInput>,
     /// Which server's message is in the box, so switching servers loads the right one.
     motd_for: Option<String>,
-    /// "Copied" shows on the invite button for a moment after copying.
+    /// "Copied" shows on the Copy button for a moment after copying.
     pub(crate) copied: bool,
     pub(crate) confirm: Option<Confirm>,
     /// The first-run screens (or making another server), covering the window while open.
@@ -839,7 +839,7 @@ impl Shell {
         let (word, color) = status::entry_label(entry, &theme);
         let servers = self.servers.clone();
 
-        // While it runs: where friends join, and the invite to send them. When it's off: one
+        // While it runs: where friends join, with a button to copy it. When it's off: one
         // big Start, the only thing to do.
         let state = self.servers.read(cx);
         let internet = &state.internet;
@@ -849,14 +849,14 @@ impl Shell {
             let address = state
                 .invite_address(entry)
                 .unwrap_or_else(|| oreyard_core::with_port("localhost", entry.port()));
-            let message = super::invitation(entry.server.title(), &config.version, &address);
+            let to_copy = address.clone();
             let anywhere = state.internet_address(entry).is_some();
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .pl(px(14.))
                 .p_1()
+                .pl(px(14.))
                 .rounded(px(10.))
                 .border_1()
                 .border_color(theme.border)
@@ -887,20 +887,17 @@ impl Shell {
                         .child(address.clone()),
                 ))
                 .child(
-                    Button::new(
-                        "copy-invite",
-                        if self.copied { "Copied" } else { "Copy invite" },
-                    )
-                    .primary()
-                    .small()
-                    .icon(if self.copied {
-                        IconName::Check
-                    } else {
-                        IconName::Copy
-                    })
-                    .on_click(cx.listener(
-                        move |shell, _event, _window, cx| shell.copy(message.clone(), cx),
-                    )),
+                    Button::new("copy-address", if self.copied { "Copied" } else { "Copy" })
+                        .primary()
+                        .small()
+                        .icon(if self.copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        })
+                        .on_click(cx.listener(move |shell, _event, _window, cx| {
+                            shell.copy(to_copy.clone(), cx)
+                        })),
                 )
         });
         // Not set up for friends elsewhere yet: one button does it (approved on playit.gg).
