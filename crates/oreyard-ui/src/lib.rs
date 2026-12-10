@@ -14,6 +14,7 @@ mod console;
 mod fade;
 mod field;
 mod icon;
+mod icon_tile;
 mod input;
 mod label;
 mod link;
@@ -24,6 +25,7 @@ mod slider;
 mod stepper;
 mod switch;
 mod tab;
+mod tag;
 mod theme;
 
 pub use assets::Assets;
@@ -37,6 +39,7 @@ pub use console::{Console, ConsoleLine, Tone, console_row};
 pub use fade::fade;
 pub use field::Field;
 pub use icon::{Icon, IconName};
+pub use icon_tile::IconTile;
 pub use input::{InputEvent, InputKey, TextInput};
 pub use label::{section_label, status_dot};
 pub use link::Link;
@@ -47,6 +50,7 @@ pub use slider::Slider;
 pub use stepper::Stepper;
 pub use switch::Switch;
 pub use tab::Tab;
+pub use tag::Tag;
 pub use theme::Theme;
 
 /// Sets up everything the components need: the fonts, the theme and the text field's keys.

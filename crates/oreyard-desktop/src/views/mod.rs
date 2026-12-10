@@ -6,6 +6,7 @@ mod console_page;
 mod friends;
 mod home;
 mod people;
+mod scenery;
 mod settings;
 mod setup;
 mod shell;

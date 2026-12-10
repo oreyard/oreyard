@@ -1121,16 +1121,15 @@ impl Render for Shell {
                         .into_any_element()
                     })
                     .collect();
+                // The page's width: the window less the sidebar and the page's margins.
+                let width = f32::from(window.viewport_size().width) - 232. - 56.;
+                let height = f32::from(window.viewport_size().height);
                 let content = match self.page {
-                    Page::Overview => {
-                        // The page's width: the window less the sidebar and the page's margins.
-                        let width = f32::from(window.viewport_size().width) - 232. - 56.;
-                        home::render(self, width, cx).into_any_element()
-                    }
+                    Page::Overview => home::render(self, width, cx).into_any_element(),
                     Page::Chat => chat_page::render(self, cx).into_any_element(),
                     Page::Console => console_page::render(self, cx).into_any_element(),
                     Page::Friends => friends::render(self, narrow, cx).into_any_element(),
-                    Page::Backups => backups::render(self, narrow, cx).into_any_element(),
+                    Page::Backups => backups::render(self, width, height, cx).into_any_element(),
                     Page::Settings => settings::render(self, narrow, cx).into_any_element(),
                 };
                 div()

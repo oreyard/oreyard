@@ -34,6 +34,9 @@ pub struct Theme {
     pub busy: Hsla,
     /// Bad news: a crash or an error.
     pub danger: Hsla,
+    /// Two more colours, to tell things apart: kinds of backups, lines of a chart.
+    pub blue: Hsla,
+    pub purple: Hsla,
     /// The font for everything except the console (Inter, packed into the app).
     pub font: SharedString,
     /// The console's font, every letter equally wide (JetBrains Mono, packed into the app).
@@ -66,6 +69,8 @@ impl Theme {
             success: rgb(0x5cc46b).into(),
             busy: rgb(0xffc24b).into(),
             danger: rgb(0xe5534b).into(),
+            blue: rgb(0x6db1ec).into(),
+            purple: rgb(0xb98aef).into(),
             font: "Inter".into(),
             mono_font: "JetBrains Mono".into(),
             radius: px(12.),

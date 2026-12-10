@@ -20,6 +20,10 @@ const FILES: &[(&str, &[u8])] = &[
         "icons/archive.svg",
         include_bytes!("../assets/icons/archive.svg"),
     ),
+    (
+        "icons/clock.svg",
+        include_bytes!("../assets/icons/clock.svg"),
+    ),
     ("icons/copy.svg", include_bytes!("../assets/icons/copy.svg")),
     (
         "icons/diamond.svg",
@@ -33,10 +37,23 @@ const FILES: &[(&str, &[u8])] = &[
         "icons/globe.svg",
         include_bytes!("../assets/icons/globe.svg"),
     ),
+    (
+        "icons/folder.svg",
+        include_bytes!("../assets/icons/folder.svg"),
+    ),
     ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
+    (
+        "icons/person.svg",
+        include_bytes!("../assets/icons/person.svg"),
+    ),
     ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    (
+        "icons/shield.svg",
+        include_bytes!("../assets/icons/shield.svg"),
+    ),
     ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
+    ("icons/undo.svg", include_bytes!("../assets/icons/undo.svg")),
 ];
 
 /// Hands GPUI the packed files when it asks for one by path. Give it to the app with

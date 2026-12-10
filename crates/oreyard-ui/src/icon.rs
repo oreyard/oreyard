@@ -8,15 +8,23 @@ pub enum IconName {
     /// A box: a backup.
     Archive,
     Check,
+    /// Made by itself, at some moment.
+    Clock,
     Copy,
     Diamond,
     Download,
+    Folder,
     /// The world: reachable from anywhere.
     Globe,
     Info,
+    Person,
     Play,
     Plus,
+    /// Safe: the world is backed up.
+    Shield,
     Stop,
+    /// Back to how it was.
+    Undo,
 }
 
 impl IconName {
@@ -24,14 +32,19 @@ impl IconName {
         match self {
             IconName::Archive => "icons/archive.svg",
             IconName::Check => "icons/check.svg",
+            IconName::Clock => "icons/clock.svg",
             IconName::Copy => "icons/copy.svg",
             IconName::Diamond => "icons/diamond.svg",
             IconName::Download => "icons/download.svg",
+            IconName::Folder => "icons/folder.svg",
             IconName::Globe => "icons/globe.svg",
             IconName::Info => "icons/info.svg",
+            IconName::Person => "icons/person.svg",
             IconName::Play => "icons/play.svg",
             IconName::Plus => "icons/plus.svg",
+            IconName::Shield => "icons/shield.svg",
             IconName::Stop => "icons/stop.svg",
+            IconName::Undo => "icons/undo.svg",
         }
     }
 }
