@@ -5,6 +5,7 @@ mod chat_page;
 mod console_page;
 mod friends;
 mod home;
+mod memory_card;
 mod people;
 mod scenery;
 mod settings;

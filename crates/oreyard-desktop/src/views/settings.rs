@@ -2,13 +2,12 @@
 //! deleting it. A few settings in plain words; everything else is in `server.properties`.
 
 use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
-use oreyard_core::{MIN_MEMORY_MB, max_server_memory_mb};
 use oreyard_ui::{
-    Button, Card, IconName, Link, MenuItem, Segmented, Slider, Stepper, Switch, Theme, status_dot,
+    Button, Card, IconName, Link, MenuItem, Segmented, Stepper, Switch, Theme, status_dot,
 };
 
+use crate::views::memory_card;
 use crate::views::shell::{Confirm, Page, Shell};
-use crate::views::status;
 
 /// Minecraft's own defaults, for settings missing from `server.properties`.
 const DEFAULT_MOTD: &str = "A Minecraft Server";
@@ -23,9 +22,6 @@ const GAME_MODES: [(&str, &str); 3] = [
     ("Creative", "creative"),
     ("Adventure", "adventure"),
 ];
-const MEMORY_STEP_MB: u32 = 512;
-/// The slider's top when the PC's memory can't be found out.
-const DEFAULT_MAX_MEMORY_MB: u32 = 8192;
 const MAX_PLAYERS: u32 = 100;
 
 /// How wide the settings get: further apart, a name and its switch no longer look like a pair.
@@ -89,7 +85,13 @@ pub fn render(
     let max_players: u32 = property("max-players")
         .and_then(|value| value.parse().ok())
         .unwrap_or(20);
-    let memory = entry.server.config.memory_mb;
+    let memory = memory_card::render(
+        card("Memory"),
+        entry,
+        servers.pc_usage.back().copied(),
+        &theme,
+        cx,
+    );
     let internet = (
         servers.internet.linked,
         servers.internet.linking.clone().map(|(url, _)| url),
@@ -256,36 +258,6 @@ pub fn render(
     // Friends on other networks, through playit.gg.
     let anywhere = from_anywhere(shell, &name, internet, &theme, cx);
 
-    // Memory: a slider in half-gigabyte steps, from the least that works to half the PC.
-    let max_memory = max_server_memory_mb()
-        .unwrap_or(DEFAULT_MAX_MEMORY_MB)
-        .max(memory);
-    let steps = ((max_memory - MIN_MEMORY_MB) / MEMORY_STEP_MB + 1) as usize;
-    let at = (memory.saturating_sub(MIN_MEMORY_MB) / MEMORY_STEP_MB) as usize;
-    let memory_card = card("Memory")
-        .gap_2()
-        .child(
-            div()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(status::memory(memory)),
-        )
-        .child(Slider::new("memory", at, steps).on_change({
-            let this = this.clone();
-            move |step, _window, cx| {
-                let value = MIN_MEMORY_MB + step as u32 * MEMORY_STEP_MB;
-                let _ = this.update(cx, |shell, cx| shell.set_memory(value, cx));
-            }
-        }))
-        .when(running, |card| {
-            card.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child("Used from the next start."),
-            )
-        });
-
     // Everything else, and deleting.
     let confirm = shell.confirm.clone();
     let delete_area = match confirm {
@@ -405,7 +377,7 @@ pub fn render(
         Section::Look => content.child(looks),
         Section::Game => content.child(game),
         Section::Anywhere => content.child(anywhere),
-        Section::Server => content.child(memory_card).child(rest).child(delete),
+        Section::Server => content.child(memory).child(rest).child(delete),
     };
     let menu = Section::ALL.into_iter().map(|part| {
         MenuItem::new(part.label(), part.icon(), part.label(), part == section).on_click(
