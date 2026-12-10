@@ -114,6 +114,16 @@ pub fn day(time: Timestamp) -> String {
     }
 }
 
+/// A day by its name: "Today", "Yesterday", "Tuesday" in the last week, "3 Dec" before that.
+pub fn day_name(day: NaiveDate, today: NaiveDate) -> String {
+    match (today - day).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        2..=6 => day.format("%A").to_string(),
+        _ => day.format("%-d %b").to_string(),
+    }
+}
+
 /// The clock time of a moment: "18:42".
 pub fn clock(time: Timestamp) -> String {
     local(time).map_or_else(String::new, |time| time.format("%H:%M").to_string())
@@ -190,6 +200,17 @@ mod tests {
         assert_eq!(ago(at(5, 12, 0), now), "4 days ago");
         assert_eq!(last_played(at(9, 9, 0), now), "Last played today");
         assert_eq!(last_played(at(8, 21, 0), now), "Last played yesterday");
+    }
+
+    #[test]
+    fn names_of_days() {
+        let day = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+        let name = |of| day_name(day(of), day(10));
+        assert_eq!(name(10), "Today");
+        assert_eq!(name(9), "Yesterday");
+        assert_eq!(name(8), "Tuesday");
+        assert_eq!(name(4), "Friday");
+        assert_eq!(name(3), "3 Dec");
     }
 
     #[test]

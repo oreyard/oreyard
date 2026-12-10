@@ -3,11 +3,11 @@
 
 use chrono::{Days, Local, NaiveDate, NaiveDateTime};
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, SharedString, div, linear_color_stop,
+    AnyElement, Context, FontWeight, Hsla, IntoElement, SharedString, div, linear_color_stop,
     linear_gradient, prelude::*, px, rgb,
 };
 use oreyard_core::BackupKind;
-use oreyard_ui::{Button, Card, Icon, IconName, Link, Theme};
+use oreyard_ui::{Button, Card, Icon, IconName, IconTile, Link, Tag, Theme, section_label};
 
 use crate::servers::Task;
 use crate::views::shell::{Confirm, Shell};
@@ -57,65 +57,84 @@ pub fn render(
     });
     let banner = banner(&made, button, &theme);
 
-    let rows: Vec<AnyElement> = entry
-        .backups
+    let today = Local::now().date_naive();
+    let backups = &entry.backups;
+    let rows: Vec<AnyElement> = backups
         .iter()
-        .map(|backup| {
-            let when = time::backup_time(backup.created);
+        .enumerate()
+        .map(|(index, backup)| {
+            let day = backup.created.date();
+            let starts_day = index == 0 || backups[index - 1].created.date() != day;
+            let ends_day = backups
+                .get(index + 1)
+                .is_none_or(|next| next.created.date() != day);
             let when_in_sentence = time::backup_time_in_sentence(backup.created);
-            let why = match backup.kind {
-                BackupKind::AfterStop => "When the server stopped",
-                BackupKind::Manual => "You made this one",
-                BackupKind::BeforeRestore => "Before restoring an older backup",
-            };
+            let (icon, color, why) = kind_look(backup.kind, &theme);
             let file = backup.file_name.clone();
             let confirming = shell.confirm == Some(Confirm::Restore(file.clone()));
-            let row = div()
-                .px_4()
-                .py_3()
-                .border_t_1()
-                .border_color(theme.surface_raised)
-                .flex()
-                .flex_col()
-                .gap_2();
+            let group = SharedString::from(format!("backup-{file}"));
             let line = div()
+                .group(group.clone())
+                .relative()
                 .flex()
                 .items_center()
-                .gap(px(14.))
-                .child(
-                    Icon::new(IconName::Archive)
-                        .size(px(20.))
-                        .color(theme.text_muted),
-                )
+                .gap_4()
+                .px_3()
+                .py_2()
+                .rounded(theme.radius)
+                .hover(|row| row.bg(theme.surface_raised))
+                .child(IconTile::new(icon, color, 40.))
+                // A line down to the next one of the same day.
+                .when(!ends_day && !confirming, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .left(px(31.))
+                            .top(px(50.))
+                            .w(px(2.))
+                            .h(px(12.))
+                            .bg(theme.border),
+                    )
+                })
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(when.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme.text_muted)
-                                .child(format!("{why} · {}", status::size(backup.size))),
-                        ),
+                        .w(px(52.))
+                        .flex_none()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(backup.created.format("%H:%M").to_string()),
+                )
+                .child(Tag::new(why, color))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .text_color(theme.text_muted)
+                        .child(status::size(backup.size)),
                 )
                 .when(!confirming, |line| {
                     let file = file.clone();
+                    // Quiet until the mouse is on its row: there's one on every row.
                     line.child(
-                        Button::new(SharedString::from(format!("restore-{file}")), "Restore")
-                            .small()
-                            .disabled(busy)
-                            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                shell.confirm = Some(Confirm::Restore(file.clone()));
-                                cx.notify();
-                            })),
+                        div()
+                            .opacity(0.55)
+                            .group_hover(group, |button| button.opacity(1.))
+                            .child(
+                                Button::new(
+                                    SharedString::from(format!("restore-{file}")),
+                                    "Restore",
+                                )
+                                .small()
+                                .icon(IconName::Undo)
+                                .disabled(busy)
+                                .on_click(cx.listener(
+                                    move |shell, _event, _window, cx| {
+                                        shell.confirm = Some(Confirm::Restore(file.clone()));
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
                     )
                 });
             // Asking first, right in the row: what happens, and that nothing gets lost.
@@ -162,17 +181,24 @@ pub fn render(
                             )),
                     )
             });
-            row.child(line).children(ask).into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .when(starts_day, |row| {
+                    row.child(
+                        section_label(time::day_name(day, today), cx)
+                            .px_3()
+                            .when(index > 0, |label| label.pt_3()),
+                    )
+                })
+                .child(line)
+                .children(ask)
+                .into_any_element()
         })
         .collect();
 
-    let list = (!rows.is_empty()).then(|| {
-        Card::new()
-            .p_0()
-            .overflow_hidden()
-            .children(rows)
-            .max_w(px(crate::views::friends::LIST_MAX_WIDTH))
-    });
+    let list = (!rows.is_empty()).then(|| Card::new().px_2().children(rows));
 
     let open_folder = folder.map(|folder| {
         Link::new("open-backups", "Open the backups folder")
@@ -199,6 +225,15 @@ pub fn render(
                 .children(open_folder),
         )
         .into_any_element()
+}
+
+/// How a kind of backup looks: its icon, its colour, and why it was made.
+fn kind_look(kind: BackupKind, theme: &Theme) -> (IconName, Hsla, &'static str) {
+    match kind {
+        BackupKind::AfterStop => (IconName::Clock, theme.blue, "Automatic"),
+        BackupKind::Manual => (IconName::Person, theme.accent_hover, "By you"),
+        BackupKind::BeforeRestore => (IconName::Undo, theme.purple, "Before a restore"),
+    }
 }
 
 /// The top of the page: is the world safe, which days have a backup, and the button to make
