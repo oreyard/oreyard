@@ -5,6 +5,12 @@ style.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-11
+
+### Fixed
+
+- Anonymous numbers: what's new is shared within 20 seconds, not up to 5 minutes later.
+
 ## [0.1.3] - 2026-12-11
 
 ### Added
