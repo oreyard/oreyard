@@ -7,22 +7,31 @@ use gpui::{App, Hsla, Pixels, Window, prelude::*, px, svg};
 pub enum IconName {
     /// A box: a backup.
     Archive,
+    Bolt,
     Check,
     /// Made by itself, at some moment.
     Clock,
     Copy,
     Diamond,
     Download,
+    Eye,
+    File,
     Folder,
+    Game,
     /// The world: reachable from anywhere.
     Globe,
+    Image,
     Info,
+    Out,
     Person,
     Play,
     Plus,
+    Server,
     /// Safe: the world is backed up.
     Shield,
+    Star,
     Stop,
+    Trash,
     /// Back to how it was.
     Undo,
 }
@@ -31,19 +40,28 @@ impl IconName {
     fn path(self) -> &'static str {
         match self {
             IconName::Archive => "icons/archive.svg",
+            IconName::Bolt => "icons/bolt.svg",
             IconName::Check => "icons/check.svg",
             IconName::Clock => "icons/clock.svg",
             IconName::Copy => "icons/copy.svg",
             IconName::Diamond => "icons/diamond.svg",
             IconName::Download => "icons/download.svg",
+            IconName::Eye => "icons/eye.svg",
+            IconName::File => "icons/file.svg",
             IconName::Folder => "icons/folder.svg",
+            IconName::Game => "icons/game.svg",
             IconName::Globe => "icons/globe.svg",
+            IconName::Image => "icons/image.svg",
             IconName::Info => "icons/info.svg",
+            IconName::Out => "icons/out.svg",
             IconName::Person => "icons/person.svg",
             IconName::Play => "icons/play.svg",
             IconName::Plus => "icons/plus.svg",
+            IconName::Server => "icons/server.svg",
             IconName::Shield => "icons/shield.svg",
+            IconName::Star => "icons/star.svg",
             IconName::Stop => "icons/stop.svg",
+            IconName::Trash => "icons/trash.svg",
             IconName::Undo => "icons/undo.svg",
         }
     }

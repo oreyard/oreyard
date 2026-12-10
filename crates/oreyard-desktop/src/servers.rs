@@ -87,8 +87,10 @@ pub struct ServerEntry {
     pub backups: Vec<Backup>,
     pub task: Option<Task>,
     pub message: Option<Message>,
-    /// A backup to put back once the server has stopped; then it starts again.
-    restore_after_stop: Option<String>,
+    /// What to do once the server has stopped.
+    next: Option<Next>,
+    /// The memory it was started with: a new amount only counts from the next start.
+    started_with_mb: Option<u32>,
     /// "Back up now" on a running server: waiting for it to finish writing the world.
     waiting_for_save: bool,
     /// While it starts: what it's doing and how far it got (0 to 100), for "Building your
@@ -150,6 +152,14 @@ impl ServerEntry {
 
     pub fn can_stop(&self) -> bool {
         self.console.is_some() && !matches!(self.status, Status::Live(ServerState::Stopping))
+    }
+
+    /// Is it running with another amount of memory than it's set to now?
+    pub fn needs_restart(&self) -> bool {
+        self.can_stop()
+            && self
+                .started_with_mb
+                .is_some_and(|mb| mb != self.server.config.memory_mb)
     }
 
     pub fn name(&self) -> &str {
@@ -228,11 +238,26 @@ enum Update {
     Failed(String),
 }
 
+/// What to do with a server once it has stopped.
+enum Next {
+    /// Put this backup back, then start it again.
+    Restore(String),
+    /// Start it again.
+    Restart,
+    /// Delete it, and its backups too if true.
+    Delete(bool),
+}
+
 /// Work to do once a batch of updates has been taken in.
 enum Then {
-    /// With whether anyone played during the run that ended.
-    BackUpAfterStop(bool),
+    /// `played`: whether anyone did during the run that ended.
+    BackUpAfterStop {
+        played: bool,
+        next: Option<Next>,
+    },
     Restore(String),
+    /// With its backups, so there's no point in making one more first.
+    DeleteEverything,
     BackUpRunning,
 }
 
@@ -498,7 +523,8 @@ impl Servers {
                     backups: Vec::new(),
                     task: None,
                     message: None,
-                    restore_after_stop: None,
+                    next: None,
+                    started_with_mb: None,
                     waiting_for_save: false,
                     startup: None,
                     last_lag: None,
@@ -548,6 +574,7 @@ impl Servers {
             return;
         }
         entry.status = Status::Preparing("Looking for Java…".into());
+        entry.started_with_mb = Some(entry.server.config.memory_mb);
         let server = entry.server.clone();
 
         let (updates, receiver) = async_channel::unbounded();
@@ -576,6 +603,19 @@ impl Servers {
         if let Some(console) = self.entry(name).and_then(|entry| entry.console.as_ref()) {
             // An error means it's already ending, which is what we want anyway.
             let _ = console.stop();
+        }
+    }
+
+    /// Stops a running server and starts it again, so its new settings count.
+    pub fn restart(&mut self, name: &str, cx: &mut Context<Servers>) {
+        if let Some(reason) = self.busy_reason(name) {
+            return self.say(name, reason, false, cx);
+        }
+        if let Some(entry) = self.entry_mut(name)
+            && entry.takes_commands()
+        {
+            entry.next = Some(Next::Restart);
+            self.stop(name, cx);
         }
     }
 
@@ -970,7 +1010,7 @@ impl Servers {
             return;
         };
         if entry.takes_commands() {
-            entry.restore_after_stop = Some(file_name);
+            entry.next = Some(Next::Restore(file_name));
             self.stop(name, cx);
             return self.say(name, "Stopping the server to put the world back…", true, cx);
         }
@@ -1093,25 +1133,21 @@ impl Servers {
         }
         if let (Some(entry), Ok(server)) = (self.entry_mut(name), oreyard.server(name)) {
             entry.server.config = server.config;
-            if entry.is_running() {
-                self.say(
-                    name,
-                    "Saved. It applies the next time the server starts.",
-                    true,
-                    cx,
-                );
-            }
         }
         cx.notify();
     }
 
-    /// Deletes a stopped server; its backups too if `with_backups`.
+    /// Deletes a server; its backups too if `with_backups`. A running one is stopped first.
     pub fn delete(&mut self, name: &str, with_backups: bool, cx: &mut Context<Servers>) {
         if let Some(reason) = self.busy_reason(name) {
             return self.say(name, reason, false, cx);
         }
-        if self.entry(name).is_some_and(|entry| entry.is_running()) {
-            return self.say(name, "Stop the server first.", false, cx);
+        if let Some(entry) = self.entry_mut(name)
+            && entry.takes_commands()
+        {
+            entry.next = Some(Next::Delete(with_backups));
+            self.stop(name, cx);
+            return self.say(name, "Stopping the server to delete it…", true, cx);
         }
         let owned_name = name.to_string();
         self.run_task(
@@ -1141,8 +1177,8 @@ impl Servers {
     pub fn quit(&mut self, cx: &mut Context<Servers>) {
         self.quitting = true;
         for entry in &mut self.entries {
-            // A restore that was waiting for the stop isn't wanted anymore.
-            entry.restore_after_stop = None;
+            // Whatever was waiting for the stop isn't wanted anymore.
+            entry.next = None;
             if let Some(console) = &entry.console {
                 let _ = console.stop();
             }
@@ -1251,9 +1287,10 @@ impl Servers {
                     match state {
                         ServerState::Stopped => {
                             lines.push(oreyard_line("Stopped. Your world is saved.", Tone::Good));
-                            then = Some(match entry.restore_after_stop.take() {
-                                Some(file_name) => Then::Restore(file_name),
-                                None => {
+                            then = Some(match entry.next.take() {
+                                Some(Next::Restore(file_name)) => Then::Restore(file_name),
+                                Some(Next::Delete(true)) => Then::DeleteEverything,
+                                next => {
                                     let played = entry.activity.last_run().is_some_and(|run| {
                                         entry.activity.feed_since(run.start).any(|item| {
                                             matches!(
@@ -1262,12 +1299,12 @@ impl Servers {
                                             )
                                         })
                                     });
-                                    Then::BackUpAfterStop(played)
+                                    Then::BackUpAfterStop { played, next }
                                 }
                             });
                         }
                         ServerState::Crashed { .. } => {
-                            entry.restore_after_stop = None;
+                            entry.next = None;
                             notices.push(Notice {
                                 summary: format!("{title} stopped on its own"),
                                 body: "The Console shows why.".into(),
@@ -1320,8 +1357,11 @@ impl Servers {
         }
         self.send_notices(notices, cx);
         match then {
-            Some(Then::BackUpAfterStop(played)) => self.backup_after_stop(name, played, cx),
+            Some(Then::BackUpAfterStop { played, next }) => {
+                self.backup_after_stop(name, played, next, cx)
+            }
             Some(Then::Restore(file_name)) => self.restore_now(name, file_name, true, cx),
+            Some(Then::DeleteEverything) => self.delete(name, true, cx),
             Some(Then::BackUpRunning) => self.backup_running(name, cx),
             None => {}
         }
@@ -1329,26 +1369,43 @@ impl Servers {
         cx.notify();
     }
 
-    /// The automatic backup when the server stops, if its rules want one.
-    fn backup_after_stop(&mut self, name: &str, played: bool, cx: &mut Context<Servers>) {
+    /// The automatic backup when the server stops, if its rules want one; then what's next.
+    fn backup_after_stop(
+        &mut self,
+        name: &str,
+        played: bool,
+        next: Option<Next>,
+        cx: &mut Context<Servers>,
+    ) {
         let owned_name = name.to_string();
         self.run_task(
             name,
             Task::BackingUp,
             move |oreyard| oreyard.backup_after_stop(&owned_name, played),
             move |servers, name, result, cx| {
+                let failed = result.is_err();
                 let line = match result {
-                    Ok(Some(_)) => oreyard_line("Backed up.", Tone::Good),
+                    Ok(Some(_)) => Some(oreyard_line("Backed up.", Tone::Good)),
                     Ok(None) if !played => {
-                        oreyard_line("Not backed up: nobody played.", Tone::Muted)
+                        Some(oreyard_line("Not backed up: nobody played.", Tone::Muted))
                     }
-                    Ok(None) => return,
-                    Err(error) => notice(&format!("Couldn't back up after stopping: {error}")),
+                    Ok(None) => None,
+                    Err(error) => {
+                        Some(notice(&format!("Couldn't back up after stopping: {error}")))
+                    }
                 };
                 if let Some(entry) = servers.entry(name) {
                     entry
                         .output
-                        .update(cx, |output, cx| output.push_lines([line], cx));
+                        .update(cx, |output, cx| output.push_lines(line, cx));
+                }
+                match next {
+                    Some(Next::Restart) => servers.start(name, cx),
+                    Some(Next::Delete(_)) if failed => {
+                        servers.say(name, "Not deleted: the last backup failed.", false, cx)
+                    }
+                    Some(Next::Delete(with_backups)) => servers.delete(name, with_backups, cx),
+                    _ => {}
                 }
             },
             cx,

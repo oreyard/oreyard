@@ -3,8 +3,10 @@
 mod backups;
 mod chat_page;
 mod console_page;
+mod delete_dialog;
 mod friends;
 mod home;
+mod memory_card;
 mod people;
 mod scenery;
 mod settings;

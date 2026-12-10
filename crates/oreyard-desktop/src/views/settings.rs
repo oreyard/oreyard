@@ -1,15 +1,17 @@
 //! The Settings tab: how the server looks in Minecraft's list, the game's rules, memory, and
 //! deleting it. A few settings in plain words; everything else is in `server.properties`.
 
-use gpui::{Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
-use oreyard_core::{MIN_MEMORY_MB, max_server_memory_mb};
+use std::path::PathBuf;
+
+use gpui::{Context, Entity, FontWeight, Hsla, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_ui::{
-    Button, Card, IconName, Link, Segmented, Slider, Stepper, Switch, Theme, section_label,
+    Button, Card, Icon, IconName, IconTile, Link, MenuItem, Segmented, Stepper, Switch, Theme,
     status_dot,
 };
 
-use crate::views::shell::{Confirm, Page, Shell};
-use crate::views::status;
+use crate::servers::Servers;
+use crate::views::memory_card;
+use crate::views::shell::{Confirm, Shell};
 
 /// Minecraft's own defaults, for settings missing from `server.properties`.
 const DEFAULT_MOTD: &str = "A Minecraft Server";
@@ -24,12 +26,48 @@ const GAME_MODES: [(&str, &str); 3] = [
     ("Creative", "creative"),
     ("Adventure", "adventure"),
 ];
-const MEMORY_STEP_MB: u32 = 512;
-/// The slider's top when the PC's memory can't be found out.
-const DEFAULT_MAX_MEMORY_MB: u32 = 8192;
 const MAX_PLAYERS: u32 = 100;
 
-/// `narrow`: the window is small, so the cards stack in one column instead of two.
+/// How wide the settings get: further apart, a name and its switch no longer look like a pair.
+const MAX_WIDTH: f32 = 960.;
+
+/// The parts of the page, picked in the menu on its left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Look,
+    Game,
+    Anywhere,
+    Server,
+}
+
+impl Section {
+    const ALL: [Section; 4] = [
+        Section::Look,
+        Section::Game,
+        Section::Anywhere,
+        Section::Server,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Section::Look => "Look",
+            Section::Game => "Game",
+            Section::Anywhere => "From anywhere",
+            Section::Server => "Server",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Section::Look => IconName::Eye,
+            Section::Game => IconName::Game,
+            Section::Anywhere => IconName::Globe,
+            Section::Server => IconName::Server,
+        }
+    }
+}
+
+/// `narrow`: the window is small, so the menu is a row on top instead of a column on the left.
 pub fn render(
     shell: &mut Shell,
     narrow: bool,
@@ -51,7 +89,18 @@ pub fn render(
     let max_players: u32 = property("max-players")
         .and_then(|value| value.parse().ok())
         .unwrap_or(20);
-    let memory = entry.server.config.memory_mb;
+    let memory = memory_card::render(
+        card_with(
+            "Memory",
+            entry
+                .needs_restart()
+                .then(|| restart(&shell.servers, &name, &theme)),
+        ),
+        entry,
+        servers.pc_usage.back().copied(),
+        &theme,
+        cx,
+    );
     let internet = (
         servers.internet.linked,
         servers.internet.linking.clone().map(|(url, _)| url),
@@ -59,18 +108,14 @@ pub fn render(
         servers.internet_address(entry),
         servers.internet.problems.get(&name).cloned(),
     );
-    // The name people see (its title), next to `name`, the folder name the code works with.
     let title = entry.server.title().to_string();
-    let busy = entry.task.is_some();
-    let running = entry.is_running();
-    let backup_count = entry.backups.len();
-    let its_backups = match backup_count {
-        1 => "its backup".to_string(),
-        n => format!("its {n} backups"),
-    };
-    let properties_file = oreyard.server_dir(&name).join("server.properties");
+    // Not in the middle of something, and not started from a terminal.
+    let deletable = entry.task.is_none() && (!entry.is_running() || entry.can_stop());
+    let folder = oreyard.server_dir(&name);
+    let world = property("level-name").filter(|level| !level.is_empty());
+    let world = world.unwrap_or_else(|| "world".into());
     let online = entry.activity.online().len();
-    let icon = crate::views::people::server_icon(entry, 48., px(4.), &theme);
+    let icon = crate::views::people::server_icon(entry, 64., px(6.), &theme);
 
     // The message box starts with this server's message (once per server shown).
     shell.load_motd(&name, &motd, cx);
@@ -83,12 +128,12 @@ pub fn render(
         .flex()
         .items_center()
         .gap_3()
-        .p_2()
-        .rounded(px(6.))
+        .p_3()
+        .rounded(theme.radius)
         .bg(gpui::rgb(0x0f1115))
         .font_family(theme.mono_font.clone())
-        .text_size(px(13.))
-        .line_height(px(18.))
+        .text_size(px(14.))
+        .line_height(px(22.))
         .child(icon)
         .child(
             div()
@@ -123,30 +168,26 @@ pub fn render(
     let motd_from = shell.motd.clone();
     // Enter saves the message; a Save button shows too while it differs from the saved one.
     let edited = shell.motd.read(cx).text() != motd;
-    let looks = Card::new()
-        .gap_3()
-        .child(section_label("How friends see it in Minecraft", cx))
-        .child(preview)
-        .child(
-            div()
-                .flex()
-                .gap(px(10.))
-                .child(div().flex_1().min_w_0().child(motd_input))
-                .when(edited, |row| {
-                    row.child(
-                        Button::new("save-motd", "Save")
-                            .primary()
-                            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                let text = motd_from.read(cx).text().to_string();
-                                shell.set_property("motd", &text, cx);
-                            })),
-                    )
-                })
-                .child(
-                    Button::new("change-icon", "Change icon")
-                        .on_click(cx.listener(|shell, _event, _window, cx| shell.pick_icon(cx))),
-                ),
-        );
+    let looks = card("In Minecraft's server list").child(preview).child(
+        div()
+            .flex()
+            .gap(px(10.))
+            .child(div().flex_1().min_w_0().child(motd_input))
+            .when(edited, |row| {
+                row.child(
+                    Button::new("save-motd", "Save")
+                        .primary()
+                        .on_click(cx.listener(move |shell, _event, _window, cx| {
+                            let text = motd_from.read(cx).text().to_string();
+                            shell.set_property("motd", &text, cx);
+                        })),
+                )
+            })
+            .child(
+                Button::new("change-icon", "Change icon")
+                    .on_click(cx.listener(|shell, _event, _window, cx| shell.pick_icon(cx))),
+            ),
+    );
 
     // The rules of the game.
     let row = |label: &'static str, control: gpui::AnyElement| {
@@ -155,17 +196,19 @@ pub fn render(
             .items_center()
             .justify_between()
             .gap_4()
+            .min_h(px(60.))
             .py(px(10.))
             .border_t_1()
             .border_color(theme.surface_raised)
             // The label gives way (it wraps); the control keeps its size.
-            .child(div().flex_1().min_w_0().text_sm().child(label))
+            .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
             .child(div().flex_none().child(control))
     };
     let pick =
         |choices: &[(&str, &str)], value: &str| choices.iter().position(|(_, v)| *v == value);
-    let game = Card::new()
-        .child(div().pb_2().child(section_label("The game", cx)))
+    let rules = div()
+        .flex()
+        .flex_col()
         .child(row(
             "Difficulty",
             Segmented::new(
@@ -215,197 +258,215 @@ pub fn render(
                 })
                 .into_any_element(),
         ));
+    let game = card("Game").pb_2().child(rules);
 
     // Friends on other networks, through playit.gg.
     let anywhere = from_anywhere(shell, &name, internet, &theme, cx);
 
-    // Memory: a slider in half-gigabyte steps, from the least that works to half the PC.
-    let max_memory = max_server_memory_mb()
-        .unwrap_or(DEFAULT_MAX_MEMORY_MB)
-        .max(memory);
-    let steps = ((max_memory - MIN_MEMORY_MB) / MEMORY_STEP_MB + 1) as usize;
-    let at = (memory.saturating_sub(MIN_MEMORY_MB) / MEMORY_STEP_MB) as usize;
-    let memory_card = Card::new()
-        .gap_2()
-        .child(section_label("Memory", cx))
-        .child(
-            div()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(status::memory(memory)),
-        )
-        .child(Slider::new("memory", at, steps).on_change({
-            let this = this.clone();
-            move |step, _window, cx| {
-                let value = MIN_MEMORY_MB + step as u32 * MEMORY_STEP_MB;
-                let _ = this.update(cx, |shell, cx| shell.set_memory(value, cx));
-            }
-        }))
-        .when(running, |card| {
-            card.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child("Used from the next start."),
-            )
-        });
-
-    // Everything else, and deleting.
-    let confirm = shell.confirm.clone();
-    let delete_area = match confirm {
-        Some(Confirm::Delete) => {
-            let keep = shell.servers.clone();
-            let server = name.clone();
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_3()
-                .rounded(theme.radius_small)
-                .border_1()
-                .border_color(theme.danger)
-                .child(div().text_sm().child(if backup_count > 0 {
-                    format!("Delete {title}? This deletes its world. You can keep {its_backups}, so you could bring it back.")
-                } else {
-                    format!("Delete {title}? This deletes its world, and it has no backups.")
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            Button::new(
-                                "delete-keep",
-                                if backup_count > 0 { "Delete, keep backups" } else { "Delete" },
-                            )
-                            .danger()
-                            .small()
-                            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                shell.confirm = None;
-                                keep.update(cx, |servers, cx| servers.delete(&server, false, cx));
-                                // Land somewhere calm, not on another server's Delete button.
-                                shell.page = Page::Overview;
-                            })),
-                        )
-                        .when(backup_count > 0, |buttons| {
-                            buttons.child(
-                                Button::new("delete-all-ask", "Delete with backups…")
-                                    .small()
-                                    .on_click(cx.listener(|shell, _event, _window, cx| {
-                                        shell.confirm = Some(Confirm::DeleteEverything);
-                                        cx.notify();
-                                    })),
-                            )
-                        })
-                        .child(cancel_button(cx)),
-                )
-        }
-        Some(Confirm::DeleteEverything) => {
-            let servers = shell.servers.clone();
-            let server = name.clone();
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_3()
-                .rounded(theme.radius_small)
-                .border_1()
-                .border_color(theme.danger)
-                .child(div().text_sm().child(format!(
-                    "Also delete {its_backups}? Then {title} can never be brought back."
-                )))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("delete-all", "Delete everything")
-                                .danger()
-                                .small()
-                                .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                    shell.confirm = None;
-                                    servers.update(cx, |servers, cx| {
-                                        servers.delete(&server, true, cx)
-                                    });
-                                    shell.page = Page::Overview;
-                                })),
-                        )
-                        .child(cancel_button(cx)),
-                )
-        }
-        _ => div().child(
-            Button::new("delete", "Delete this server…")
-                .danger()
-                .full_width()
-                .disabled(busy || running)
-                .on_click(cx.listener(|shell, _event, _window, cx| {
-                    shell.confirm = Some(Confirm::Delete);
-                    cx.notify();
-                })),
-        ),
-    };
-    let rest = Card::new()
-        .gap(px(10.))
-        .child(section_label("Everything else", cx))
-        .child(
-            Link::new("open-properties", "Open server.properties")
-                .on_click(move |_event, _window, cx| cx.open_with_system(&properties_file)),
-        );
-    let delete = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(delete_area)
-        .when(running, |area| {
-            area.child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .child("Stop the server to delete it."),
-            )
-        });
-
-    // Scrolls when the window is short. (Wrapped in a plain box so every way out of this
-    // function gives the same kind of element.)
-    div().flex_1().min_h_0().flex().flex_col().child(
+    let files = card("Files").child(
         div()
-            .id("settings")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+            .flex()
+            .flex_wrap()
+            .gap_3()
+            .child(file_tile(
+                "Server folder",
+                (IconName::Folder, theme.accent_hover),
+                folder.clone(),
+                &theme,
+                cx,
+            ))
+            .child(file_tile(
+                "server.properties",
+                (IconName::File, theme.blue),
+                folder.join("server.properties"),
+                &theme,
+                cx,
+            ))
+            .child(file_tile(
+                "World folder",
+                (IconName::Image, theme.success),
+                folder.join(world),
+                &theme,
+                cx,
+            )),
+    );
+    let section = shell.section;
+    let content = div().flex().flex_col().gap_4().max_w(px(MAX_WIDTH));
+    let content = match section {
+        Section::Look => content.child(looks),
+        Section::Game => content.child(game),
+        Section::Anywhere => content.child(anywhere),
+        Section::Server => content
+            .child(memory)
+            .child(files)
+            .child(delete_link(deletable, &theme, cx)),
+    };
+    let menu = Section::ALL.into_iter().map(|part| {
+        MenuItem::new(part.label(), part.icon(), part.label(), part == section).on_click(
+            cx.listener(move |shell, _event, _window, cx| {
+                shell.section = part;
+                shell.confirm = None;
+                cx.notify();
+            }),
+        )
+    });
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .when(narrow, |page| page.flex_col().gap_4())
+        .when(!narrow, |page| page.gap_6())
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .gap_1()
+                .when(narrow, |menu| menu.flex_wrap())
+                .when(!narrow, |menu| menu.flex_col().w(px(212.)))
+                .children(menu),
+        )
+        // The menu stays; what's picked in it scrolls when the window is short.
+        .child(
+            div()
+                .id(section.label())
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content),
+        )
+}
+
+/// A card with a heading.
+fn card(title: &'static str) -> Card {
+    card_with(title, None::<gpui::Div>)
+}
+
+/// A card with a heading, and something else at the end of that line.
+fn card_with(title: &'static str, end: Option<impl IntoElement>) -> Card {
+    Card::new().p_6().gap_4().child(
+        div()
+            // As tall as a small button, so one coming and going moves nothing.
+            .min_h(px(36.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
             .child(
                 div()
-                    .flex()
-                    .when(narrow, |columns| columns.flex_col())
-                    .gap_4()
-                    .items_start()
-                    .child(
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(looks)
-                            .child(game)
-                            .child(anywhere),
-                    )
-                    .child(
-                        div()
-                            .when(narrow, |column| column.w_full())
-                            .when(!narrow, |column| column.w(px(260.)))
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(memory_card)
-                            .child(rest)
-                            .child(delete),
-                    ),
-            ),
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(title),
+            )
+            .children(end),
     )
+}
+
+/// A file or folder of the server, opened with a click.
+fn file_tile(
+    label: &'static str,
+    (icon, color): (IconName, Hsla),
+    path: PathBuf,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let hover = theme.surface_raised;
+    div()
+        .id(label)
+        .flex_grow(1.)
+        .flex_basis(px(220.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .p_3()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(move |tile| tile.bg(hover))
+        .child(IconTile::new(icon, color, 40.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(label),
+        )
+        .child(
+            Icon::new(IconName::Out)
+                .size(px(16.))
+                .color(theme.text_muted),
+        )
+        .on_click(cx.listener(move |shell, _event, _window, cx| {
+            if path.exists() {
+                cx.open_with_system(&path);
+            } else if let Some(name) = shell.selected_name(cx) {
+                // Minecraft makes its files when it runs for the first time.
+                shell.servers.update(cx, |servers, cx| {
+                    servers.say(&name, "Start the server once, then it's there.", false, cx)
+                });
+            }
+        }))
+}
+
+/// "Delete server", quiet at the bottom; the question comes in a window of its own.
+fn delete_link(possible: bool, theme: &Theme, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let hover = theme.danger.opacity(0.1);
+    div()
+        .id("delete")
+        .self_start()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(44.))
+        .px_3()
+        .rounded(px(10.))
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.danger)
+        .child(Icon::new(IconName::Trash).size(px(18.)).color(theme.danger))
+        .child("Delete server")
+        .when(!possible, |link| link.opacity(0.45))
+        .when(possible, |link| {
+            link.cursor_pointer()
+                .hover(move |link| link.bg(hover))
+                .on_click(cx.listener(|shell, _event, window, cx| {
+                    shell.confirm = Some(Confirm::Delete { everything: false });
+                    // For Escape.
+                    window.focus(&shell.dialog_focus, cx);
+                    cx.notify();
+                }))
+        })
+}
+
+/// "Restart to use it", for a change that counts from the next start.
+fn restart(servers: &Entity<Servers>, name: &str, theme: &Theme) -> impl IntoElement + use<> {
+    let servers = servers.clone();
+    let name = name.to_string();
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_size(px(13.))
+        .text_color(theme.busy)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(Icon::new(IconName::Bolt).size(px(15.)).color(theme.busy))
+                .child("Restart to use it"),
+        )
+        .child(
+            Button::new("restart", "Restart")
+                .small()
+                .on_click(move |_event, _window, cx| {
+                    servers.update(cx, |servers, cx| servers.restart(&name, cx))
+                }),
+        )
 }
 
 /// Saves the picked choice of a [`Segmented`] as a setting.
@@ -454,13 +515,14 @@ fn from_anywhere(
             .items_center()
             .justify_between()
             .gap_4()
+            .min_h(px(60.))
             .py(px(10.))
             .border_t_1()
             .border_color(theme.surface_raised)
-            .child(div().flex_1().min_w_0().text_sm().child(label))
+            .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
             .child(div().flex_none().min_w_0().child(value))
     };
-    let card = Card::new().child(div().pb_2().child(section_label("From anywhere", cx)));
+    let card = |rows: gpui::Div| card("From anywhere").child(rows.flex().flex_col());
 
     if !linked {
         let action = match linking {
@@ -497,7 +559,7 @@ fn from_anywhere(
                     .into_any_element()
             }
         };
-        return card.child(row("Friends on other networks", action));
+        return card(div().child(row("Friends on other networks", action)));
     }
 
     let (word, color) = if online {
@@ -560,7 +622,10 @@ fn from_anywhere(
             }))
             .into_any_element()
     };
-    card.child(row("playit.gg", status))
-        .child(row("Address", address.into_any_element()))
-        .child(div().pt_2().child(disconnect))
+    card(
+        div()
+            .child(row("playit.gg", status))
+            .child(row("Address", address.into_any_element()))
+            .child(div().pt_2().child(disconnect)),
+    )
 }
