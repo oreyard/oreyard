@@ -73,9 +73,9 @@ Whoever has no skin there gets a face that Oreyard draws itself.
 
 ### Anonymous numbers
 
-Oreyard counts how many people use it, and what breaks. Every few minutes while it's open, it sends
-a few numbers to `oreyard.suraniharsh.com`. **To turn this off,** click your name at the bottom of
-the sidebar. In Europe it starts turned off.
+Oreyard counts how many people use it, and what breaks. While it's open, every few minutes and when
+something happens, it sends a few numbers to `oreyard.suraniharsh.com`. **To turn this off,** click your name
+at the bottom of the sidebar. In Europe it starts turned off.
 
 | Sent | For example |
 |---|---|
