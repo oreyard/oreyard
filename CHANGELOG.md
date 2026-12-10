@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-11
+
 ### Added
 
 - Oreyard shares anonymous numbers, to count how many people use it and see what breaks: no names,
