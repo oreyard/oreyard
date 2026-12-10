@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-11
+
 ### Fixed
 
 - Linux: opening Oreyard again shows the one that's already open, instead of a second one.
@@ -16,8 +18,8 @@ style.
   list is grouped by day. The page also shows how much space backups use, and the
   settings for automatic backups moved there.
 - Friends: everyone on the left, and on the right one friend's profile, with how much they played
-  each day this week. Every player has a face, everywhere in Oreyard: their skin's, from Mojang or
-  TLauncher, or else one that Oreyard draws.
+  each day this week. Every player has a face, everywhere in Oreyard: their skin's, looked up by
+  their name or account at Mojang or TLauncher, or else one that Oreyard draws.
 - Settings: split into Look, Game, From anywhere and Server. Memory is a part of
   the whole PC's, next to what your other apps use, and a Restart button puts a change to use.
   The server's files open from here too, and a server that's on can be deleted: it stops first.

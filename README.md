@@ -31,15 +31,17 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
   the PC's CPU, memory and disk over the last five minutes, who's playing, who came today, your
   world's age and size, the last backup, and the server's logs.
 - **Chat:** read what everyone says in the game, with joins and leaves in between, and reply.
-- **Friends:** only people on your list can join. Add someone by their Minecraft name, and make
-  them an admin with one switch.
+- **Friends:** only people on your list can join. Add someone by their Minecraft name, see who's
+  playing and how much each friend played this week, and make them an admin with one switch.
+  Everyone shows up with their Minecraft face.
 - **Console:** every line the server prints, and a command box that suggests commands, player
   names and items as you type (Tab fills in).
-- **Backups:** automatic when the server stops (if someone played, every time, or never: you
-  choose per world), kept for a week, two weeks or a month. Restoring backs up the current world
-  first.
+- **Backups:** one look tells you whether your world is safe. They're made by themselves when the
+  server stops (if someone played, every time, or never: you choose per world), and kept for a
+  week, two weeks or a month. Restoring backs up the current world first.
 - **Settings:** how your server looks in Minecraft's server list (name and icon), difficulty, game
-  mode, PvP, players and memory.
+  mode, PvP and players; how much of your PC's memory it gets, next to what your other apps use;
+  its files, one click away; and deleting it, with or without its backups.
 - **Notifications:** "Riya joined", "Sunny Hills is ready", and when someone who isn't on your list
   tries to join, with a button to add them. Only while Oreyard's window isn't in front, and never
   the same one twice in a short while. Turn them off in the tray.
@@ -50,9 +52,23 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 - **Updates:** when a newer Oreyard is out, a link to it appears in the sidebar. Oreyard asks GitHub
   when it opens and every 12 hours, and sends nothing about you or your servers.
 
+<p align="center"><img src="docs/friends.png" alt="The Friends tab: who's playing, and one friend's profile" width="860"></p>
+
+<p align="center"><img src="docs/backups.png" alt="The Backups tab: the world is safe, and every backup by day" width="860"></p>
+
 <p align="center"><img src="docs/chat.png" alt="The Chat tab" width="860"></p>
 
-<p align="center"><img src="docs/friends.png" alt="The Friends tab" width="860"></p>
+<p align="center"><img src="docs/settings.png" alt="The Settings tab: the server's memory and files" width="860"></p>
+
+### Where the faces come from
+
+Players' faces are cut out of their Minecraft skins, which Oreyard looks up:
+
+- **If only bought accounts can join your server,** at Mojang, by the account's ID.
+- **If any account can,** at TLauncher and then at Mojang, by the player's name. If someone else has
+  an account with that name, you see that person's face.
+
+Nothing else is sent. Whoever has no skin there gets a face that Oreyard draws itself.
 
 ## Install
 
@@ -96,9 +112,12 @@ servers made with one show up in the other:
 ├── servers/<name>/   the server's files, plus oreyard.toml
 ├── backups/<name>/   dated backups
 ├── java/<version>/   Java that Oreyard downloaded itself
+├── faces/            your friends' faces
 ├── playit/           the playit.gg key (readable only by you) and each server's address
 └── profile.toml      your Minecraft name, and whether you want notifications
 ```
+
+On Windows, the folder is `%LOCALAPPDATA%\oreyard`.
 
 Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 
