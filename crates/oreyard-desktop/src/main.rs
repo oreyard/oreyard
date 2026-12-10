@@ -10,6 +10,7 @@ mod desktop_entry;
 mod faces;
 mod logo;
 mod notify;
+mod numbers;
 mod servers;
 #[cfg(target_os = "linux")]
 mod single;
@@ -114,6 +115,14 @@ fn main() {
                 eprintln!("Couldn't listen for the system's quit signal: {error}");
             }
             let servers = cx.global::<AppServers>().0.clone();
+            cx.on_app_quit({
+                let servers = servers.clone();
+                move |cx| {
+                    servers.read(cx).stop_sharing();
+                    async {}
+                }
+            })
+            .detach();
             let tray = tray::start(sender, TrayState::of(servers.read(cx)));
             cx.set_global(HasTray(tray.is_some()));
             // Keep the tray showing what's on. It's told only when what it shows changed.

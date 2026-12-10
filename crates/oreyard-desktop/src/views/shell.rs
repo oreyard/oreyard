@@ -19,7 +19,8 @@ use crate::servers::{ServerEntry, Servers, Status};
 use crate::views::people::server_icon;
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{
-    backups, chat_page, console_page, delete_dialog, friends, home, settings, status,
+    backups, chat_page, console_page, delete_dialog, friends, home, oreyard_dialog, settings,
+    status,
 };
 
 /// The tabs of a server.
@@ -51,6 +52,18 @@ impl Page {
             Page::Friends => "Friends",
             Page::Backups => "Backups",
             Page::Settings => "Settings",
+        }
+    }
+
+    /// What opening it is called in the anonymous numbers. Everyone sees the Overview.
+    fn used(self) -> Option<&'static str> {
+        match self {
+            Page::Overview => None,
+            Page::Chat => Some("chat"),
+            Page::Console => Some("console"),
+            Page::Friends => Some("friends"),
+            Page::Backups => Some("backups"),
+            Page::Settings => Some("settings"),
         }
     }
 }
@@ -106,6 +119,8 @@ pub struct Shell {
     history_at: Option<usize>,
     /// The window's close button was pressed while a server runs: ask what to do.
     closing: bool,
+    /// The settings for Oreyard itself are open.
+    pub(crate) oreyard_open: bool,
     /// Holds the keyboard while a question is open over the page, for Enter and Escape.
     pub(crate) dialog_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -206,6 +221,7 @@ impl Shell {
             setup: None,
             facts: None,
             closing: false,
+            oreyard_open: false,
             dialog_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -371,6 +387,7 @@ impl Shell {
         {
             self.page = page;
         }
+        self.oreyard_open = std::env::var_os("OREYARD_DEV_OREYARD").is_some();
         if let Ok(name) = std::env::var("OREYARD_DEV_SELECT") {
             self.selected = Some(name);
         }
@@ -532,6 +549,9 @@ impl Shell {
 
     pub(crate) fn show(&mut self, page: Page, cx: &mut Context<Shell>) {
         self.page = page;
+        if let Some(part) = page.used() {
+            self.servers.read(cx).used(part);
+        }
         self.confirm = None;
         cx.notify();
     }
@@ -632,6 +652,7 @@ impl Shell {
     /// Copies text and shows "Copied" on the button for two seconds.
     pub(crate) fn copy(&mut self, text: String, cx: &mut Context<Shell>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.servers.read(cx).used("copy_address");
         self.copied = true;
         cx.notify();
         cx.spawn(async move |shell, cx| {
@@ -793,7 +814,7 @@ impl Shell {
                     ),
                 )
             }))
-            // You, at the bottom: click to change your Minecraft name.
+            // You, at the bottom: click for your name and Oreyard's own settings.
             .children(owner.map(|owner| {
                 div()
                     .id("owner")
@@ -809,9 +830,11 @@ impl Shell {
                     .hover(|style| style.bg(theme.background))
                     .child(Avatar::new(&owner, 28.))
                     .child(div().min_w_0().truncate().child(owner))
-                    .on_click(
-                        cx.listener(|shell, _event, window, cx| shell.open_setup(true, window, cx)),
-                    )
+                    .on_click(cx.listener(|shell, _event, window, cx| {
+                        shell.oreyard_open = true;
+                        window.focus(&shell.dialog_focus, cx);
+                        cx.notify();
+                    }))
             }))
     }
 
@@ -1031,6 +1054,7 @@ impl Render for Shell {
             Some(Confirm::Delete { everything }) => delete_dialog::render(self, everything, cx),
             _ => None,
         };
+        let oreyard = self.oreyard_open.then(|| oreyard_dialog::render(self, cx));
         let narrow = window.viewport_size().width < px(1000.);
         let selected = self.selected_name(cx);
         let sidebar = self.sidebar(selected.as_deref(), cx);
@@ -1182,7 +1206,7 @@ impl Render for Shell {
                     })
                     .child(main),
             )
-            .children(closing.or(deleting))
+            .children(closing.or(deleting).or(oreyard))
     }
 }
 

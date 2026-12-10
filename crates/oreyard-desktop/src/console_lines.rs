@@ -86,6 +86,29 @@ pub fn is_lag_line(raw: &str) -> bool {
         .is_some_and(|(_, message)| message.trim_start().starts_with("Can't keep up!"))
 }
 
+/// Why a server that's starting is about to fail, if this line says so: "memory", "port",
+/// "java" or "world".
+pub fn start_trouble(raw: &str) -> Option<&'static str> {
+    const TROUBLE: [(&str, &str); 11] = [
+        ("OutOfMemoryError", "memory"),
+        ("Could not reserve enough space", "memory"),
+        ("insufficient memory for the Java", "memory"),
+        ("FAILED TO BIND TO PORT", "port"),
+        ("Address already in use", "port"),
+        ("UnsupportedClassVersionError", "java"),
+        ("requires running the server with Java", "java"),
+        ("Unrecognized VM option", "java"),
+        ("session.lock", "world"),
+        ("Failed to load level", "world"),
+        ("Exception reading world", "world"),
+    ];
+    // Chat can't say these: nobody is on yet.
+    TROUBLE
+        .iter()
+        .find(|(words, _)| raw.contains(words))
+        .map(|(_, why)| *why)
+}
+
 /// The server confirming a change to its friends list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ListChange {
@@ -230,6 +253,30 @@ mod startup_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_why_a_start_fails() {
+        for (line, why) in [
+            (
+                "[12:00:00] [Server thread/WARN]: **** FAILED TO BIND TO PORT!",
+                Some("port"),
+            ),
+            (
+                "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space",
+                Some("memory"),
+            ),
+            (
+                "Error: LinkageError java.lang.UnsupportedClassVersionError: org/bukkit",
+                Some("java"),
+            ),
+            (
+                "[12:00:00] [Server thread/INFO]: Preparing level \"world\"",
+                None,
+            ),
+        ] {
+            assert_eq!(start_trouble(line), why, "{line}");
+        }
+    }
 
     #[test]
     fn paper_and_vanilla_lines() {

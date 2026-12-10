@@ -15,9 +15,9 @@ use async_channel::Sender;
 use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
-    FriendChange, Java, Link, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent, ProcessUsage,
-    Server, ServerEvent, ServerState, TunnelEvent, Tunnels, java_to_install, local_address,
-    player_event, with_port,
+    FriendChange, Java, Link, Live, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
+    ProcessUsage, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, java_to_install,
+    local_address, player_event, with_port,
 };
 use oreyard_ui::{Console, Tone};
 
@@ -32,6 +32,8 @@ const MAX_LINES: usize = 5_000;
 const MESSAGE_SECS: u64 = 8;
 /// How long a running server gets to write its world to disk before a backup gives up.
 const SAVE_TIMEOUT_SECS: u64 = 120;
+/// How long a server that said it couldn't keep up counts as lagging.
+const LAGGING_FOR_SECS: i64 = 5 * 60;
 /// How often a running server's friends list is looked at after a change, until it shows.
 const CHANGE_CHECK_EVERY: Duration = Duration::from_millis(100);
 /// How long a running server gets to make a change to the friends list. In online mode it
@@ -98,6 +100,9 @@ pub struct ServerEntry {
     pub startup: Option<(&'static str, u8)>,
     /// The last time the server said it couldn't keep up (it was lagging), this run.
     pub last_lag: Option<i64>,
+    /// It was up and running, this run; and if not, what its console said was wrong.
+    ran: bool,
+    trouble: Option<&'static str>,
     /// Its icon (`server-icon.png`), if it has one, ready to draw.
     pub icon: Option<Arc<gpui::Image>>,
     /// Its `server.properties`, kept at hand: the screens are drawn many times a second.
@@ -190,6 +195,11 @@ pub struct Servers {
     pub newer: Option<NewVersion>,
     /// Desktop notifications are wanted (from `profile.toml`; on unless turned off).
     pub notifications: bool,
+    /// Anonymous numbers about how Oreyard is used are shared (from `profile.toml`).
+    pub sharing: bool,
+    /// Shares them, and what it was last told is going on.
+    stats: Option<Stats>,
+    shared: Option<Live>,
     /// When each player was last announced, by server and player, so a friend whose game
     /// keeps reconnecting doesn't fill the corner of the screen.
     announced: HashMap<(String, String, bool), Instant>,
@@ -235,7 +245,8 @@ enum Update {
     Preparing(String),
     Started(ServerConsole),
     Event(ServerEvent),
-    Failed(String),
+    /// It couldn't start: what to say, and why in one of the words the numbers use.
+    Failed(String, &'static str),
 }
 
 /// What to do with a server once it has stopped.
@@ -280,11 +291,16 @@ impl Servers {
             internet: Internet::default(),
             newer: None,
             notifications: true,
+            sharing: false,
+            stats: None,
+            shared: None,
             announced: HashMap::new(),
         };
         servers.refresh(cx);
         if let Some(oreyard) = &servers.oreyard {
             servers.notifications = oreyard.notifications_on();
+            servers.sharing = oreyard.stats_on();
+            servers.stats = crate::numbers::start(oreyard);
             let playit = oreyard.playit();
             servers.internet.linked = playit.is_linked();
             servers.internet.addresses = playit.addresses();
@@ -292,6 +308,7 @@ impl Servers {
         servers.start_tunnels(cx);
         crate::updates::watch(cx);
         crate::faces::watch(cx);
+        crate::numbers::watch(cx);
         servers
     }
 
@@ -353,6 +370,7 @@ impl Servers {
             TunnelEvent::Problem { server, message } => {
                 internet.problems.insert(server.clone(), message.clone());
                 self.say(&server, message, false, cx);
+                self.count("anywhere_failed");
             }
             TunnelEvent::Unlinked => {
                 *internet = Internet::default();
@@ -449,6 +467,66 @@ impl Servers {
         cx.notify();
     }
 
+    /// Turns sharing anonymous numbers on or off, and remembers it.
+    pub fn set_sharing(&mut self, on: bool, cx: &mut Context<Servers>) {
+        self.sharing = on;
+        if let Some(stats) = &self.stats {
+            stats.set_on(on);
+        }
+        if let Some(oreyard) = &self.oreyard
+            && let Err(error) = oreyard.set_stats(on)
+        {
+            eprintln!("Couldn't save the sharing setting: {error}");
+        }
+        cx.notify();
+    }
+
+    /// Something happened, for the anonymous numbers.
+    pub fn count(&self, event: &'static str) {
+        if let Some(stats) = &self.stats {
+            stats.count(event);
+        }
+    }
+
+    /// A part of Oreyard was used, for the anonymous numbers.
+    pub fn used(&self, part: &'static str) {
+        if let Some(stats) = &self.stats {
+            stats.used(part);
+        }
+    }
+
+    /// Tells the anonymous numbers what's going on, if that changed.
+    pub fn share_now(&mut self) {
+        let Some(stats) = &self.stats else {
+            return;
+        };
+        let now = time::now();
+        let on = self.entries.iter().filter(|entry| {
+            matches!(
+                entry.status,
+                Status::Live(ServerState::Running) | Status::RunningElsewhere { .. }
+            )
+        });
+        let mut live = Live::default();
+        for entry in on {
+            let players = entry.activity.online().len();
+            live.servers += 1;
+            live.players += u32::try_from(players).unwrap_or(u32::MAX);
+            live.lagging += u32::from(entry.last_lag.is_some_and(|at| now - at < LAGGING_FOR_SECS));
+        }
+        if self.shared != Some(live) {
+            self.shared = Some(live);
+            stats.now(live);
+        }
+    }
+
+    /// Oreyard is closing.
+    pub fn stop_sharing(&self) {
+        if let Some(stats) = &self.stats {
+            stats.close();
+        }
+    }
+
     /// Shows the notifications worth showing: none while Oreyard's window is in front (it's
     /// all on screen already), and nobody announced twice within a few minutes.
     fn send_notices(&mut self, notices: Vec<Notice>, cx: &mut Context<Servers>) {
@@ -529,6 +607,8 @@ impl Servers {
                     waiting_for_save: false,
                     startup: None,
                     last_lag: None,
+                    ran: false,
+                    trouble: None,
                     icon: None,
                     properties: BTreeMap::new(),
                     adding: Vec::new(),
@@ -576,6 +656,8 @@ impl Servers {
         }
         entry.status = Status::Preparing("Looking for Java…".into());
         entry.started_with_mb = Some(entry.server.config.memory_mb);
+        entry.ran = false;
+        entry.trouble = None;
         let server = entry.server.clone();
 
         let (updates, receiver) = async_channel::unbounded();
@@ -1008,8 +1090,14 @@ impl Servers {
             Task::BackingUp,
             move |oreyard| oreyard.backup(&owned_name),
             |servers, name, result, cx| match result {
-                Ok(_) => servers.say(name, "Backed up. Your world is safe.", true, cx),
-                Err(error) => servers.say(name, sentence(&error.to_string()), false, cx),
+                Ok(_) => {
+                    servers.count("backup_made");
+                    servers.say(name, "Backed up. Your world is safe.", true, cx)
+                }
+                Err(error) => {
+                    servers.count("backup_failed");
+                    servers.say(name, sentence(&error.to_string()), false, cx)
+                }
             },
             cx,
         );
@@ -1045,15 +1133,18 @@ impl Servers {
             move |oreyard| oreyard.restore(&owned_name, &file_name),
             move |servers, name, result, cx| {
                 match result {
-                    Ok(restored) => servers.say(
-                        name,
-                        format!(
-                            "Your world is back to {}. The world from before was backed up first.",
-                            time::backup_time_in_sentence(restored.backup.created)
-                        ),
-                        true,
-                        cx,
-                    ),
+                    Ok(restored) => {
+                        servers.count("backup_restored");
+                        servers.say(
+                            name,
+                            format!(
+                                "Your world is back to {}. The world from before was backed up first.",
+                                time::backup_time_in_sentence(restored.backup.created)
+                            ),
+                            true,
+                            cx,
+                        )
+                    }
                     Err(error) => servers.say(name, sentence(&error.to_string()), false, cx),
                 }
                 if start_after {
@@ -1169,7 +1260,10 @@ impl Servers {
             Task::Saving,
             move |oreyard| oreyard.delete_server(&owned_name, with_backups),
             |servers, name, result, cx| match result {
-                Ok(_) => servers.refresh(cx),
+                Ok(_) => {
+                    servers.count("world_deleted");
+                    servers.refresh(cx)
+                }
                 Err(error) => servers.say(name, sentence(&error.to_string()), false, cx),
             },
             cx,
@@ -1220,6 +1314,8 @@ impl Servers {
         let title = entry.server.title().to_string();
         // What's worth a notification, sent once the updates are in.
         let mut notices = Vec::new();
+        // What happened, for the anonymous numbers.
+        let mut happened: Vec<&'static str> = Vec::new();
         let mut ready = false;
         let mut lines = Vec::new();
         let mut then = None;
@@ -1239,10 +1335,12 @@ impl Servers {
                     started_on = Some(entry.port());
                     entry.startup = Some(("Starting Minecraft", 10));
                     entry.last_lag = None;
+                    happened.push("server_started");
                 }
                 Update::Event(ServerEvent::Line(line)) => {
                     if let Some(event) = player_event(&line) {
                         save_activity |= entry.activity.record(&event, now);
+                        happened.extend(player_number(&event, owner.as_deref()));
                         notices.extend(player_notice(
                             name,
                             &title,
@@ -1253,7 +1351,13 @@ impl Servers {
                         ));
                     }
                     if console_lines::is_lag_line(&line) {
+                        if entry.last_lag.is_none() {
+                            happened.push("lagged");
+                        }
                         entry.last_lag = Some(now);
+                    }
+                    if !entry.ran && entry.trouble.is_none() {
+                        entry.trouble = console_lines::start_trouble(&line);
                     }
                     if console_lines::is_refused_line(&line) {
                         entry.change_refused = true;
@@ -1280,6 +1384,7 @@ impl Servers {
                     }
                     if state == ServerState::Running {
                         ready = !quitting;
+                        entry.ran = true;
                         dev_lines(&mut entry.activity, &mut lines, now);
                         // A first start writes `server.properties`; a start may change it.
                         if let Some(oreyard) = &oreyard {
@@ -1300,6 +1405,7 @@ impl Servers {
                     // Say how it ended in plain words, at the bottom where the eye already is.
                     match state {
                         ServerState::Stopped => {
+                            happened.push("server_stopped");
                             lines.push(oreyard_line("Stopped. Your world is saved.", Tone::Good));
                             then = Some(match entry.next.take() {
                                 Some(Next::Restore(file_name)) => Then::Restore(file_name),
@@ -1318,6 +1424,14 @@ impl Servers {
                             });
                         }
                         ServerState::Crashed { .. } => {
+                            happened.push(match entry.trouble {
+                                _ if entry.ran => "server_crashed",
+                                Some("memory") => "failed:memory",
+                                Some("port") => "failed:port",
+                                Some("java") => "failed:java",
+                                Some("world") => "failed:world",
+                                _ => "failed:other",
+                            });
                             entry.next = None;
                             notices.push(Notice {
                                 summary: format!("{title} stopped on its own"),
@@ -1335,7 +1449,8 @@ impl Servers {
                         _ => {}
                     }
                 }
-                Update::Failed(message) => {
+                Update::Failed(message, why) => {
+                    happened.push(why);
                     lines.push(oreyard_line(
                         &format!("Couldn't start: {message}"),
                         Tone::Bad,
@@ -1352,6 +1467,10 @@ impl Servers {
                 .output
                 .update(cx, |output, cx| output.push_lines(lines, cx));
         }
+        for event in happened {
+            self.count(event);
+        }
+        self.share_now();
         // Friends from anywhere: make sure it has its address, leading to its port.
         if let (Some(port), Some(tunnels)) = (started_on, &self.internet.tunnels) {
             tunnels.want(name, port);
@@ -1398,6 +1517,11 @@ impl Servers {
             move |oreyard| oreyard.backup_after_stop(&owned_name, played),
             move |servers, name, result, cx| {
                 let failed = result.is_err();
+                match &result {
+                    Ok(Some(_)) => servers.count("backup_made"),
+                    Ok(None) => {}
+                    Err(_) => servers.count("backup_failed"),
+                }
                 let line = match result {
                     Ok(Some(_)) => Some(oreyard_line("Backed up.", Tone::Good)),
                     Ok(None) if !played => {
@@ -1468,8 +1592,14 @@ impl Servers {
                 // Saving back on whatever happened, or the world would stop being saved.
                 servers.send_all(name, &["save-on".into()], cx);
                 match result {
-                    Ok(_) => servers.say(name, "Backed up. Your world is safe.", true, cx),
-                    Err(error) => servers.say(name, sentence(&error.to_string()), false, cx),
+                    Ok(_) => {
+                        servers.count("backup_made");
+                        servers.say(name, "Backed up. Your world is safe.", true, cx)
+                    }
+                    Err(error) => {
+                        servers.count("backup_failed");
+                        servers.say(name, sentence(&error.to_string()), false, cx)
+                    }
                 }
             },
             cx,
@@ -1602,7 +1732,7 @@ fn run_server(oreyard: Oreyard, server: Server, updates: Sender<Update>) {
     };
     let java = match find_or_install_java(&oreyard, server.config.java, &send) {
         Ok(java) => java,
-        Err(error) => return send(Update::Failed(error)),
+        Err(error) => return send(Update::Failed(error, "failed:java")),
     };
     match oreyard.start_server(&server, &java) {
         Ok(process) => {
@@ -1611,7 +1741,7 @@ fn run_server(oreyard: Oreyard, server: Server, updates: Sender<Update>) {
                 send(Update::Event(event));
             }
         }
-        Err(error) => send(Update::Failed(error.to_string())),
+        Err(error) => send(Update::Failed(error.to_string(), "failed:other")),
     }
 }
 
@@ -1706,6 +1836,18 @@ fn player_notice(
     })
 }
 
+/// What a player event is for the anonymous numbers, if anything: never who.
+fn player_number(event: &PlayerEvent, owner: Option<&str>) -> Option<&'static str> {
+    match event {
+        PlayerEvent::Joined(player) => {
+            let is_owner = owner.is_some_and(|owner| owner.eq_ignore_ascii_case(player));
+            (!is_owner).then_some("friend_joined")
+        }
+        PlayerEvent::NotOnList(_) => Some("not_on_list"),
+        _ => None,
+    }
+}
+
 /// The command that shows `<owner> text` to everyone, like a message typed in the game.
 /// `tellraw` takes JSON: quotes and backslashes in the text are escaped, so nothing typed can
 /// end the text early and slip in anything else.
@@ -1734,6 +1876,19 @@ fn oreyard_line(text: &str, tone: Tone) -> oreyard_ui::ConsoleLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_owner_is_not_their_own_friend() {
+        let joined = |player: &str| PlayerEvent::Joined(player.into());
+        let number = |event| player_number(&event, Some("Owner"));
+        assert_eq!(number(joined("Riya")), Some("friend_joined"));
+        assert_eq!(number(joined("owner")), None);
+        assert_eq!(number(PlayerEvent::Left("Riya".into())), None);
+        assert_eq!(
+            number(PlayerEvent::NotOnList("Max".into())),
+            Some("not_on_list")
+        );
+    }
 
     #[test]
     fn announces_friends_but_not_the_owner() {

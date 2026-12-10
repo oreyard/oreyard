@@ -466,6 +466,7 @@ impl Setup {
             BuildUpdate::Step(step, state) => self.steps[step as usize] = state,
             BuildUpdate::Created(name) => {
                 self.servers.update(cx, |servers, cx| {
+                    servers.count("world_made");
                     servers.refresh(cx);
                     servers.start(&name, cx);
                 });
@@ -530,6 +531,7 @@ impl Setup {
 
     fn copy(&mut self, text: String, cx: &mut Context<Setup>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.servers.read(cx).used("copy_address");
         self.copied = true;
         cx.notify();
         cx.spawn(async move |setup, cx| {
