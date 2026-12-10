@@ -108,15 +108,7 @@ pub fn render(
         servers.internet_address(entry),
         servers.internet.problems.get(&name).cloned(),
     );
-    // The name people see (its title), next to `name`, the folder name the code works with.
     let title = entry.server.title().to_string();
-    let busy = entry.task.is_some();
-    let running = entry.is_running();
-    let backup_count = entry.backups.len();
-    let its_backups = match backup_count {
-        1 => "its backup".to_string(),
-        n => format!("its {n} backups"),
-    };
     let folder = oreyard.server_dir(&name);
     let world = property("level-name").filter(|level| !level.is_empty());
     let world = world.unwrap_or_else(|| "world".into());
@@ -269,101 +261,6 @@ pub fn render(
     // Friends on other networks, through playit.gg.
     let anywhere = from_anywhere(shell, &name, internet, &theme, cx);
 
-    // Everything else, and deleting.
-    let confirm = shell.confirm.clone();
-    let delete_area = match confirm {
-        Some(Confirm::Delete) => {
-            let keep = shell.servers.clone();
-            let server = name.clone();
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_3()
-                .rounded(theme.radius_small)
-                .border_1()
-                .border_color(theme.danger)
-                .child(div().text_sm().child(if backup_count > 0 {
-                    format!("Delete {title}? This deletes its world. You can keep {its_backups}, so you could bring it back.")
-                } else {
-                    format!("Delete {title}? This deletes its world, and it has no backups.")
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            Button::new(
-                                "delete-keep",
-                                if backup_count > 0 { "Delete, keep backups" } else { "Delete" },
-                            )
-                            .danger()
-                            .small()
-                            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                shell.confirm = None;
-                                keep.update(cx, |servers, cx| servers.delete(&server, false, cx));
-                                // Land somewhere calm, not on another server's Delete button.
-                                shell.page = Page::Overview;
-                            })),
-                        )
-                        .when(backup_count > 0, |buttons| {
-                            buttons.child(
-                                Button::new("delete-all-ask", "Delete with backups…")
-                                    .small()
-                                    .on_click(cx.listener(|shell, _event, _window, cx| {
-                                        shell.confirm = Some(Confirm::DeleteEverything);
-                                        cx.notify();
-                                    })),
-                            )
-                        })
-                        .child(cancel_button(cx)),
-                )
-        }
-        Some(Confirm::DeleteEverything) => {
-            let servers = shell.servers.clone();
-            let server = name.clone();
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_3()
-                .rounded(theme.radius_small)
-                .border_1()
-                .border_color(theme.danger)
-                .child(div().text_sm().child(format!(
-                    "Also delete {its_backups}? Then {title} can never be brought back."
-                )))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("delete-all", "Delete everything")
-                                .danger()
-                                .small()
-                                .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                    shell.confirm = None;
-                                    servers.update(cx, |servers, cx| {
-                                        servers.delete(&server, true, cx)
-                                    });
-                                    shell.page = Page::Overview;
-                                })),
-                        )
-                        .child(cancel_button(cx)),
-                )
-        }
-        _ => div().child(
-            Button::new("delete", "Delete this server…")
-                .danger()
-                .full_width()
-                .disabled(busy || running)
-                .on_click(cx.listener(|shell, _event, _window, cx| {
-                    shell.confirm = Some(Confirm::Delete);
-                    cx.notify();
-                })),
-        ),
-    };
     let files = card("Files").child(
         div()
             .flex()
@@ -391,27 +288,16 @@ pub fn render(
                 cx,
             )),
     );
-    let delete = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(delete_area)
-        .when(running, |area| {
-            area.child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .child("Stop the server to delete it."),
-            )
-        });
-
     let section = shell.section;
     let content = div().flex().flex_col().gap_4().max_w(px(MAX_WIDTH));
     let content = match section {
         Section::Look => content.child(looks),
         Section::Game => content.child(game),
         Section::Anywhere => content.child(anywhere),
-        Section::Server => content.child(memory).child(files).child(delete),
+        Section::Server => content
+            .child(memory)
+            .child(files)
+            .child(delete_card(shell, &name, &theme, cx)),
     };
     let menu = Section::ALL.into_iter().map(|part| {
         MenuItem::new(part.label(), part.icon(), part.label(), part == section).on_click(
@@ -521,6 +407,133 @@ fn file_tile(
                     servers.say(&name, "Start the server once, then it's there.", false, cx)
                 });
             }
+        }))
+}
+
+/// Deleting the server: what goes with it, and a question or two before it happens.
+fn delete_card(
+    shell: &Shell,
+    name: &str,
+    theme: &Theme,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let servers = shell.servers.clone();
+    let Some(entry) = servers.read(cx).entry(name) else {
+        return div();
+    };
+    let title = entry.server.title().to_string();
+    let (and_backups, its_backups) = match entry.backups.len() {
+        0 => (String::new(), String::new()),
+        1 => (" and 1 backup".to_string(), "its backup".to_string()),
+        n => (format!(" and {n} backups"), format!("its {n} backups")),
+    };
+    let has_backups = !its_backups.is_empty();
+    let running = entry.is_running();
+    // Not in the middle of something, and not started from a terminal.
+    let possible = entry.task.is_none() && (!running || entry.can_stop());
+    let confirm = shell.confirm.clone();
+    let asking = matches!(confirm, Some(Confirm::Delete | Confirm::DeleteEverything));
+
+    let delete = |id: &'static str, label: &'static str, with_backups: bool| {
+        let (servers, name) = (servers.clone(), name.to_string());
+        Button::new(id, label)
+            .danger()
+            .small()
+            .on_click(cx.listener(move |shell, _event, _window, cx| {
+                shell.confirm = None;
+                servers.update(cx, |servers, cx| servers.delete(&name, with_backups, cx));
+                // Land somewhere calm, not on another server's Delete button.
+                shell.page = Page::Overview;
+            }))
+    };
+    let stops = if running { " It stops first." } else { "" };
+    let question = match confirm {
+        Some(Confirm::Delete) => Some((
+            if has_backups {
+                format!(
+                    "This deletes its world.{stops} You can keep {its_backups}, so you could bring it back."
+                )
+            } else {
+                format!("This deletes its world, and it has no backups.{stops}")
+            },
+            div()
+                .child(if has_backups {
+                    delete("delete-keep", "Delete, keep backups", false)
+                } else {
+                    delete("delete-keep", "Delete", false)
+                })
+                .when(has_backups, |buttons| {
+                    buttons.child(
+                        Button::new("delete-all-ask", "Delete with backups…")
+                            .small()
+                            .on_click(cx.listener(|shell, _event, _window, cx| {
+                                shell.confirm = Some(Confirm::DeleteEverything);
+                                cx.notify();
+                            })),
+                    )
+                }),
+        )),
+        Some(Confirm::DeleteEverything) => Some((
+            format!("Also delete {its_backups}? Then {title} can never be brought back."),
+            div().child(delete("delete-all", "Delete everything", true)),
+        )),
+        _ => None,
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .px_5()
+        .py_4()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.danger.opacity(0.35))
+        .bg(theme.danger.opacity(0.07))
+        .child(
+            div()
+                .min_h(px(44.))
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(IconTile::new(IconName::Trash, theme.danger, 44.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(format!("Delete {title}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.text_muted)
+                                .child(format!("World{and_backups}")),
+                        ),
+                )
+                .when(!asking, |row| {
+                    row.child(
+                        Button::new("delete", "Delete…")
+                            .danger()
+                            .disabled(!possible)
+                            .on_click(cx.listener(|shell, _event, _window, cx| {
+                                shell.confirm = Some(Confirm::Delete);
+                                cx.notify();
+                            })),
+                    )
+                }),
+        )
+        .children(question.map(|(text, buttons)| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().text_sm().child(text))
+                .child(buttons.flex().flex_wrap().gap_2().child(cancel_button(cx)))
         }))
 }
 

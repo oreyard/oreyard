@@ -244,6 +244,8 @@ enum Next {
     Restore(String),
     /// Start it again.
     Restart,
+    /// Delete it, and its backups too if true.
+    Delete(bool),
 }
 
 /// Work to do once a batch of updates has been taken in.
@@ -254,6 +256,8 @@ enum Then {
         next: Option<Next>,
     },
     Restore(String),
+    /// With its backups, so there's no point in making one more first.
+    DeleteEverything,
     BackUpRunning,
 }
 
@@ -1133,13 +1137,17 @@ impl Servers {
         cx.notify();
     }
 
-    /// Deletes a stopped server; its backups too if `with_backups`.
+    /// Deletes a server; its backups too if `with_backups`. A running one is stopped first.
     pub fn delete(&mut self, name: &str, with_backups: bool, cx: &mut Context<Servers>) {
         if let Some(reason) = self.busy_reason(name) {
             return self.say(name, reason, false, cx);
         }
-        if self.entry(name).is_some_and(|entry| entry.is_running()) {
-            return self.say(name, "Stop the server first.", false, cx);
+        if let Some(entry) = self.entry_mut(name)
+            && entry.takes_commands()
+        {
+            entry.next = Some(Next::Delete(with_backups));
+            self.stop(name, cx);
+            return self.say(name, "Stopping the server to delete it…", true, cx);
         }
         let owned_name = name.to_string();
         self.run_task(
@@ -1281,6 +1289,7 @@ impl Servers {
                             lines.push(oreyard_line("Stopped. Your world is saved.", Tone::Good));
                             then = Some(match entry.next.take() {
                                 Some(Next::Restore(file_name)) => Then::Restore(file_name),
+                                Some(Next::Delete(true)) => Then::DeleteEverything,
                                 next => {
                                     let played = entry.activity.last_run().is_some_and(|run| {
                                         entry.activity.feed_since(run.start).any(|item| {
@@ -1352,6 +1361,7 @@ impl Servers {
                 self.backup_after_stop(name, played, next, cx)
             }
             Some(Then::Restore(file_name)) => self.restore_now(name, file_name, true, cx),
+            Some(Then::DeleteEverything) => self.delete(name, true, cx),
             Some(Then::BackUpRunning) => self.backup_running(name, cx),
             None => {}
         }
@@ -1373,6 +1383,7 @@ impl Servers {
             Task::BackingUp,
             move |oreyard| oreyard.backup_after_stop(&owned_name, played),
             move |servers, name, result, cx| {
+                let failed = result.is_err();
                 let line = match result {
                     Ok(Some(_)) => Some(oreyard_line("Backed up.", Tone::Good)),
                     Ok(None) if !played => {
@@ -1388,8 +1399,13 @@ impl Servers {
                         .output
                         .update(cx, |output, cx| output.push_lines(line, cx));
                 }
-                if let Some(Next::Restart) = next {
-                    servers.start(name, cx);
+                match next {
+                    Some(Next::Restart) => servers.start(name, cx),
+                    Some(Next::Delete(_)) if failed => {
+                        servers.say(name, "Not deleted: the last backup failed.", false, cx)
+                    }
+                    Some(Next::Delete(with_backups)) => servers.delete(name, with_backups, cx),
+                    _ => {}
                 }
             },
             cx,

@@ -31,6 +31,7 @@ pub enum IconName {
     Shield,
     Star,
     Stop,
+    Trash,
     /// Back to how it was.
     Undo,
 }
@@ -60,6 +61,7 @@ impl IconName {
             IconName::Shield => "icons/shield.svg",
             IconName::Star => "icons/star.svg",
             IconName::Stop => "icons/stop.svg",
+            IconName::Trash => "icons/trash.svg",
             IconName::Undo => "icons/undo.svg",
         }
     }
