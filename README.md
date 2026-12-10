@@ -7,16 +7,15 @@
 
 <p align="center">Make a Minecraft world on your own PC and play it with your friends.</p>
 
-Oreyard Desktop sets up a Minecraft server for you and keeps it running: no commands, no config
+Oreyard sets up a Minecraft server for you and keeps it running: no commands, no config
 files, no Java to install. Type your Minecraft name, pick a version, and a minute later your world
 is ready, with your friends on the list.
 
-It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built on the
-[Oreyard core](https://github.com/oreyard/oreyard), written in Rust with [GPUI](https://www.gpui.rs).
+It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and written in Rust with [GPUI](https://www.gpui.rs).
 
 > **Status: early.** For Linux and Windows, Java Edition only (Paper and Vanilla).
 
-<p align="center"><img src="docs/home.png" alt="Oreyard Desktop: the Home screen of a running server" width="860"></p>
+<p align="center"><img src="docs/home.png" alt="Oreyard: the Home screen of a running server" width="860"></p>
 
 ## What it does
 
@@ -57,7 +56,7 @@ It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built o
 
 ## Install
 
-Get the newest version from [Releases](https://github.com/oreyard/oreyard-desktop/releases).
+Get the newest version from [Releases](https://github.com/oreyard/oreyard/releases).
 
 - **Windows 10 or 11:** download the `Setup.exe` and double-click it. Windows doesn't know Oreyard
   yet, so it may say it protected your PC: click More info → Run anyway. The first time a server
@@ -80,8 +79,8 @@ sudo apt install build-essential pkg-config cmake libfontconfig1-dev libfreetype
 It runs on Wayland and on X11.
 
 ```sh
-git clone https://github.com/oreyard/oreyard-desktop.git
-cd oreyard-desktop
+git clone https://github.com/oreyard/oreyard.git
+cd oreyard
 cargo run --release -p oreyard-desktop
 ```
 
@@ -89,7 +88,7 @@ The first build takes a few minutes.
 
 ## Where things live
 
-The app and the [`oreyard` command](https://github.com/oreyard/oreyard) share one folder, so
+The app and the [`oreyard` command](https://github.com/oreyard/oreyard-core) share one folder, so
 servers made with one show up in the other:
 
 ```
@@ -124,7 +123,7 @@ licence.
 
 ## Licence
 
-Oreyard Desktop is free software under the [GNU General Public License](LICENSE), version 3 or (at your option)
+Oreyard is free software under the [GNU General Public License](LICENSE), version 3 or (at your option)
 any later version. You can use, change and share it. If you share it, changed or not, you have to
 share its code under the same licence too. It comes with no warranty.
 

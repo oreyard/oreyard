@@ -1,4 +1,4 @@
-# Pack a built Oreyard Desktop into a Windows installer.
+# Pack a built Oreyard into a Windows installer.
 #
 #   packaging\windows\installer.ps1 target\release\oreyard-desktop.exe 0.1.0 dist
 #

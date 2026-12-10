@@ -6,12 +6,12 @@ members = ["crates/*"]
 version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/oreyard/oreyard-desktop"
+repository = "https://github.com/oreyard/oreyard"
 
 [workspace.dependencies]
 oreyard-ui = { path = "crates/oreyard-ui" }
 # The core, from its GitHub repo. (Locally, `.cargo/config.toml` may point this at a checkout.)
-oreyard-core = { git = "https://github.com/oreyard/oreyard" }
+oreyard-core = { git = "https://github.com/oreyard/oreyard-core" }
 
 # GPUI, pinned to one exact revision so it never changes under us. This is Sonora's fork of
 # Zed's GPUI (Apache-2.0); the prototype decides whether we stay on it.

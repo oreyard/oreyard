@@ -4356,7 +4356,7 @@ dependencies = [
 [[package]]
 name = "oreyard-core"
 version = "0.1.1"
-source = "git+https://github.com/oreyard/oreyard#5f627241f7c02b9b6c147874ed0845562c49e295"
+source = "git+https://github.com/oreyard/oreyard-core#92de8c7efb35c1ebc34dd0b7ee16c03e49902bbc"
 dependencies = [
  "chrono",
  "dirs 7.0.0",

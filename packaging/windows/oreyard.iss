@@ -7,8 +7,8 @@ AppId={{003EDE9A-D1BD-4950-A64F-911377E4878F}
 AppName=Oreyard
 AppVersion={#Version}
 AppPublisher=Oreyard
-AppPublisherURL=https://github.com/oreyard/oreyard-desktop
-AppSupportURL=https://github.com/oreyard/oreyard-desktop/issues
+AppPublisherURL=https://github.com/oreyard/oreyard
+AppSupportURL=https://github.com/oreyard/oreyard/issues
 ; Only for the person installing it: no administrator password needed.
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\Oreyard

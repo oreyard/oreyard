@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pack a built Oreyard Desktop into an AppImage: one file that runs on most Linux systems.
+# Pack a built Oreyard into an AppImage: one file that runs on most Linux systems.
 #
 #   packaging/linux/appimage.sh target/release/oreyard-desktop 0.1.0 dist
 #

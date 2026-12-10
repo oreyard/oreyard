@@ -24,8 +24,8 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exist
     || die "CHANGELOG.md has nothing under [Unreleased]"
 
 # The release is built with the core named in Cargo.lock, not the one checked out on this PC.
-locked=$(sed -n 's|^source = "git+https://github.com/oreyard/oreyard#\(.*\)"$|\1|p' Cargo.lock)
-newest=$(git ls-remote https://github.com/oreyard/oreyard refs/heads/main | cut -f1)
+locked=$(sed -n 's|^source = "git+https://github.com/oreyard/oreyard-core#\(.*\)"$|\1|p' Cargo.lock)
+newest=$(git ls-remote https://github.com/oreyard/oreyard-core refs/heads/main | cut -f1)
 [ "$locked" = "$newest" ] \
     || die "the core on GitHub is newer than the one in Cargo.lock: run \`cargo update -p oreyard-core\`, test and commit first"
 

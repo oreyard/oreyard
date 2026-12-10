@@ -1,6 +1,6 @@
 # Changelog
 
-What's new in each version of Oreyard Desktop, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+What's new in each version of Oreyard, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 style.
 
 ## [Unreleased]
@@ -9,6 +9,10 @@ style.
 
 - Linux: opening Oreyard again shows the one that's already open, instead of a second one.
 - In a small window, the Stop button and the System card's numbers are no longer cut off.
+
+### Changed
+
+- Oreyard Desktop is now just Oreyard, at https://github.com/oreyard/oreyard.
 
 ## [0.1.1] - 2026-12-10
 

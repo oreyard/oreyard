@@ -1,4 +1,4 @@
-//! Oreyard Desktop: run Minecraft servers on your own PC.
+//! Oreyard: run Minecraft servers on your own PC.
 
 // On Windows, no black console window behind the app (kept in debug builds, for messages).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]

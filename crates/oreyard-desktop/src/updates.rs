@@ -10,8 +10,8 @@ use oreyard_core::{Catalog, NewVersion};
 use crate::servers::Servers;
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const RELEASES: &str = "https://api.github.com/repos/oreyard/oreyard-desktop/releases";
-const RELEASE_PAGES: &str = "https://github.com/oreyard/oreyard-desktop/releases/tag";
+const RELEASES: &str = "https://api.github.com/repos/oreyard/oreyard/releases";
+const RELEASE_PAGES: &str = "https://github.com/oreyard/oreyard/releases/tag";
 
 const LOOK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 /// Sooner after a look that failed: the PC was probably offline.
