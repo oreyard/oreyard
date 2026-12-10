@@ -3,6 +3,7 @@ name = "oreyard-desktop"
 description = "Oreyard Desktop: run Minecraft servers on your own PC"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]
