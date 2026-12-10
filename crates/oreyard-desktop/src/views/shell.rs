@@ -79,6 +79,8 @@ pub struct Shell {
     pub(crate) chat_shown: Option<chat_page::Shown>,
     /// The Friends tab's name box.
     pub(crate) friend_name: Entity<TextInput>,
+    /// The friend whose profile is open there.
+    pub(crate) friend: Option<String>,
     /// The Settings tab's box for the message under the server's name.
     pub(crate) motd: Entity<TextInput>,
     /// Which server's message is in the box, so switching servers loads the right one.
@@ -113,7 +115,7 @@ impl Shell {
     pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let command = cx.new(|cx| TextInput::new("Type a command", cx));
         let chat = cx.new(|cx| TextInput::new("Message everyone", cx));
-        let friend_name = cx.new(|cx| TextInput::new("Add a friend by their Minecraft name", cx));
+        let friend_name = cx.new(|cx| TextInput::new("Minecraft name", cx));
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let subscriptions = vec![
             // Redraw whenever the servers change.
@@ -189,6 +191,7 @@ impl Shell {
             },
             chat_shown: None,
             friend_name,
+            friend: None,
             motd,
             motd_for: None,
             copied: false,
@@ -1112,7 +1115,7 @@ impl Render for Shell {
                     Page::Overview => home::render(self, width, cx).into_any_element(),
                     Page::Chat => chat_page::render(self, cx).into_any_element(),
                     Page::Console => console_page::render(self, cx).into_any_element(),
-                    Page::Friends => friends::render(self, narrow, cx).into_any_element(),
+                    Page::Friends => friends::render(self, width, height, cx).into_any_element(),
                     Page::Backups => backups::render(self, width, height, cx).into_any_element(),
                     Page::Settings => settings::render(self, narrow, cx).into_any_element(),
                 };

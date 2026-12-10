@@ -440,12 +440,11 @@ fn banner(
         .border_1()
         .border_color(color.opacity(0.4))
         .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .child(scenery::scenery(&scenery::DAY, 19, theme.radius)),
-        )
+        .child(div().absolute().inset_0().child(scenery::scenery(
+            &scenery::DAY,
+            19,
+            gpui::Corners::all(theme.radius),
+        )))
         .child(
             // Dark on the left, where the words are, and clearer towards the right.
             div()

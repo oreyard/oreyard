@@ -7,6 +7,7 @@ mod commands;
 mod console_lines;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
+mod faces;
 mod logo;
 mod notify;
 mod servers;

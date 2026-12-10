@@ -68,15 +68,14 @@ fn day_of(time: Timestamp) -> Option<NaiveDate> {
     local(time).map(|time| time.date_naive())
 }
 
-/// "Last played today", "Last played yesterday", "Last played 4 days ago".
-pub fn last_played(then: Timestamp, now: Timestamp) -> String {
-    let days = day_of(now)
-        .zip(day_of(then))
-        .map_or(0, |(today, day)| (today - day).num_days());
-    match days {
-        0 => "Last played today".into(),
-        1 => "Last played yesterday".into(),
-        _ => format!("Last played {days} days ago"),
+/// How long someone has played in all: "0 min", "48 min", "2 h 5 min", "31 h".
+pub fn played(secs: u64) -> String {
+    let minutes = secs.div_ceil(60);
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    match hours {
+        0 => format!("{rest} min"),
+        1..10 if rest > 0 => format!("{hours} h {rest} min"),
+        _ => format!("{hours} h"),
     }
 }
 
@@ -198,8 +197,16 @@ mod tests {
         assert_eq!(ago(at(9, 16, 0), now), "2 hours ago");
         assert_eq!(ago(at(8, 23, 0), now), "yesterday");
         assert_eq!(ago(at(5, 12, 0), now), "4 days ago");
-        assert_eq!(last_played(at(9, 9, 0), now), "Last played today");
-        assert_eq!(last_played(at(8, 21, 0), now), "Last played yesterday");
+    }
+
+    #[test]
+    fn time_played() {
+        assert_eq!(played(0), "0 min");
+        assert_eq!(played(20), "1 min");
+        assert_eq!(played(48 * 60), "48 min");
+        assert_eq!(played(125 * 60), "2 h 5 min");
+        assert_eq!(played(120 * 60), "2 h");
+        assert_eq!(played(31 * 3600 + 40 * 60), "31 h");
     }
 
     #[test]

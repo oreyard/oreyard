@@ -4356,8 +4356,9 @@ dependencies = [
 [[package]]
 name = "oreyard-core"
 version = "0.1.1"
-source = "git+https://github.com/oreyard/oreyard-core#92de8c7efb35c1ebc34dd0b7ee16c03e49902bbc"
+source = "git+https://github.com/oreyard/oreyard-core#18dfd495d5cea75e13b5de6e23f10a72a5c37520"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "dirs 7.0.0",
  "flate2",
@@ -4409,6 +4410,7 @@ name = "oreyard-ui"
 version = "0.1.1"
 dependencies = [
  "gpui",
+ "image",
  "unicode-segmentation",
 ]
 
