@@ -1,9 +1,12 @@
 //! The Settings tab: how the server looks in Minecraft's list, the game's rules, memory, and
 //! deleting it. A few settings in plain words; everything else is in `server.properties`.
 
-use gpui::{Context, Entity, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+use std::path::PathBuf;
+
+use gpui::{Context, Entity, FontWeight, Hsla, IntoElement, SharedString, div, prelude::*, px};
 use oreyard_ui::{
-    Button, Card, Icon, IconName, Link, MenuItem, Segmented, Stepper, Switch, Theme, status_dot,
+    Button, Card, Icon, IconName, IconTile, Link, MenuItem, Segmented, Stepper, Switch, Theme,
+    status_dot,
 };
 
 use crate::servers::Servers;
@@ -114,7 +117,9 @@ pub fn render(
         1 => "its backup".to_string(),
         n => format!("its {n} backups"),
     };
-    let properties_file = oreyard.server_dir(&name).join("server.properties");
+    let folder = oreyard.server_dir(&name);
+    let world = property("level-name").filter(|level| !level.is_empty());
+    let world = world.unwrap_or_else(|| "world".into());
     let online = entry.activity.online().len();
     let icon = crate::views::people::server_icon(entry, 64., px(6.), &theme);
 
@@ -359,9 +364,32 @@ pub fn render(
                 })),
         ),
     };
-    let rest = card("Files").child(
-        Link::new("open-properties", "Open server.properties")
-            .on_click(move |_event, _window, cx| cx.open_with_system(&properties_file)),
+    let files = card("Files").child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_3()
+            .child(file_tile(
+                "Server folder",
+                (IconName::Folder, theme.accent_hover),
+                folder.clone(),
+                &theme,
+                cx,
+            ))
+            .child(file_tile(
+                "server.properties",
+                (IconName::File, theme.blue),
+                folder.join("server.properties"),
+                &theme,
+                cx,
+            ))
+            .child(file_tile(
+                "World folder",
+                (IconName::Image, theme.success),
+                folder.join(world),
+                &theme,
+                cx,
+            )),
     );
     let delete = div()
         .flex()
@@ -383,7 +411,7 @@ pub fn render(
         Section::Look => content.child(looks),
         Section::Game => content.child(game),
         Section::Anywhere => content.child(anywhere),
-        Section::Server => content.child(memory).child(rest).child(delete),
+        Section::Server => content.child(memory).child(files).child(delete),
     };
     let menu = Section::ALL.into_iter().map(|part| {
         MenuItem::new(part.label(), part.icon(), part.label(), part == section).on_click(
@@ -445,6 +473,55 @@ fn card_with(title: &'static str, end: Option<impl IntoElement>) -> Card {
             )
             .children(end),
     )
+}
+
+/// A file or folder of the server, opened with a click.
+fn file_tile(
+    label: &'static str,
+    (icon, color): (IconName, Hsla),
+    path: PathBuf,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let hover = theme.surface_raised;
+    div()
+        .id(label)
+        .flex_grow(1.)
+        .flex_basis(px(220.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .p_3()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(move |tile| tile.bg(hover))
+        .child(IconTile::new(icon, color, 40.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(label),
+        )
+        .child(
+            Icon::new(IconName::Out)
+                .size(px(16.))
+                .color(theme.text_muted),
+        )
+        .on_click(cx.listener(move |shell, _event, _window, cx| {
+            if path.exists() {
+                cx.open_with_system(&path);
+            } else if let Some(name) = shell.selected_name(cx) {
+                // Minecraft makes its files when it runs for the first time.
+                shell.servers.update(cx, |servers, cx| {
+                    servers.say(&name, "Start the server once, then it's there.", false, cx)
+                });
+            }
+        }))
 }
 
 /// "Restart to use it", for a change that counts from the next start.

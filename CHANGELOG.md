@@ -17,6 +17,7 @@ style.
   settings for automatic backups moved there.
 - Settings: split into Look, Game, From anywhere and Server. Memory is a part of
   the whole PC's, next to what your other apps use, and a Restart button puts a change to use.
+  The server's files open from here too.
 - Copying an invite copies only the server's address, not a whole message.
 - Oreyard Desktop is now just Oreyard, at https://github.com/oreyard/oreyard.
 
