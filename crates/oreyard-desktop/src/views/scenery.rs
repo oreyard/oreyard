@@ -28,12 +28,20 @@ pub const DAY: Scene = Scene {
     ground: 0x3f7d3c,
 };
 
-/// A landscape that fills the box it's put in, whose corners are `radius` round. The same
-/// `seed` always gives the same one.
-pub fn scenery(scene: &'static Scene, seed: u32, radius: Pixels) -> impl IntoElement {
+pub const EVENING: Scene = Scene {
+    sky_top: 0x5a3f86,
+    sky_low: 0xf58b4c,
+    sun: 0xffd27a,
+    hills: 0x7a4468,
+    ground: 0x3a2a50,
+};
+
+/// A landscape that fills the box it's put in, whose corners are as round as `corners`. The
+/// same `seed` always gives the same one.
+pub fn scenery(scene: &'static Scene, seed: u32, corners: Corners<Pixels>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, (), window, _| paint(scene, seed, radius, bounds, window),
+        move |bounds, (), window, _| paint(scene, seed, corners, bounds, window),
     )
     .size_full()
 }
@@ -77,7 +85,13 @@ fn hills(seed: u32, columns: usize, middle: i32) -> Vec<i32> {
         .collect()
 }
 
-fn paint(scene: &Scene, seed: u32, radius: Pixels, bounds: Bounds<Pixels>, window: &mut Window) {
+fn paint(
+    scene: &Scene,
+    seed: u32,
+    box_corners: Corners<Pixels>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let columns = (width / BLOCK) as usize;
     let rows = (height / BLOCK) as i32;
@@ -90,7 +104,7 @@ fn paint(scene: &Scene, seed: u32, radius: Pixels, bounds: Bounds<Pixels>, windo
         linear_color_stop(rgb(scene.sky_top), 0.),
         linear_color_stop(rgb(scene.sky_low), 1.),
     );
-    window.paint_quad(fill(bounds, sky).corner_radii(radius));
+    window.paint_quad(fill(bounds, sky).corner_radii(box_corners));
 
     // Paints blocks: `x` from the left and `y` from the bottom, both counted in blocks.
     let mut blocks =
@@ -128,10 +142,10 @@ fn paint(scene: &Scene, seed: u32, radius: Pixels, bounds: Bounds<Pixels>, windo
         for (x, &high) in hills(seed + layer, columns, middle).iter().enumerate() {
             let mut corners = square;
             if x == 0 {
-                corners.bottom_left = radius;
+                corners.bottom_left = box_corners.bottom_left;
             }
             if x == columns - 1 {
-                corners.bottom_right = radius;
+                corners.bottom_right = box_corners.bottom_right;
             }
             blocks(x as i32, 0, 1, high, color, corners);
         }

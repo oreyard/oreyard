@@ -457,7 +457,7 @@ fn time_tile(entry: &ServerEntry, phase: Phase, now: Timestamp, cx: &Context<She
     }
 }
 
-fn capitalized(text: &str) -> String {
+pub(super) fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or(String::new(), |first| {
         first.to_uppercase().chain(chars).collect()
