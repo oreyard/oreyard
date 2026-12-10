@@ -1,27 +1,144 @@
-//! A player's picture: the first letter of their name on a rounded square.
+//! A player's picture: a little face of eight by eight blocks, like a head in Minecraft.
+//!
+//! Oreyard draws it itself, out of the player's name: the same name always gets the same
+//! face, without asking anybody.
 
-use gpui::{App, FontWeight, Hsla, Window, div, prelude::*, px, rgb};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{App, Global, Hsla, RenderImage, Window, img, prelude::*, px, rgb};
+use image::{Frame, Rgba, RgbaImage};
 
 use crate::Theme;
 
-/// Colours for people's letters. A name always gets the same one, so friends are easy to tell
+/// Colours for people's names. A name always gets the same one, so friends are easy to tell
 /// apart at a glance.
 const COLORS: [u32; 6] = [0xf0752b, 0x5cc46b, 0x4ba3e3, 0xb07ce8, 0xe5534b, 0xffc24b];
 
-/// The colour a name always gets.
-pub fn color_of(name: &str) -> Hsla {
-    // FNV-1a: a simple hash that mixes every letter in. (Plainer sums would give names with
-    // the same letters in another order, and many others, the same colour.)
-    let hash = name
-        .to_lowercase()
+/// A face is this many blocks wide and tall…
+const BLOCKS: u32 = 8;
+/// …and each block this many pixels, so that it stays sharp when it's shown big.
+const BLOCK: u32 = 16;
+
+const SKIN: [u32; 6] = [0xf2cda8, 0xe8b48c, 0xd9a06e, 0xc68a5e, 0xa66b45, 0x7d4e32];
+const HAIR: [u32; 7] = [
+    0x2b2018, 0x8a4b20, 0xd9a441, 0xa8322b, 0x5b2e7e, 0x1b1e26, 0xb8bcc6,
+];
+const EYES: [u32; 5] = [0x2e5fa8, 0x3b7a3f, 0x5a3a22, 0x7b3fa8, 0x2c8c87];
+const EYE_WHITE: u32 = 0xf4f4f4;
+const MOUTH: u32 = 0x8c4a3a;
+
+/// The kinds of faces. H: hair, S: skin, W and E: an eye's white and its colour, N: nose,
+/// M: mouth, X: something in the colour of their name (a cap, glasses, headphones).
+const FACES: [[&str; BLOCKS as usize]; 7] = [
+    // Long hair.
+    [
+        "HHHHHHHH", "HHHHHHHH", "HHSSSHHH", "HSSSSSSH", "HWESSEWH", "HSSNNSSH", "HSSMMSSH",
+        "HHSSSSHH",
+    ],
+    // Short hair and a beard.
+    [
+        "HHHHHHHH", "HHHHHHHH", "HSSSSSSH", "SSSSSSSS", "SWESSEWS", "SSSNNSSS", "SHMMMMHS",
+        "SHHHHHHS",
+    ],
+    // A cap.
+    [
+        "XXXXXXXX", "XXXXXXXX", "XXXXXXXX", "HSSSSSSH", "SWESSEWS", "SSSNNSSS", "SSMMMMSS",
+        "SSSSSSSS",
+    ],
+    // Glasses.
+    [
+        "HHHHHHHH", "HHHHHHHH", "HHHSSHHH", "XXXXXXXX", "XWEXXEWX", "SXXNNXXS", "SSMMMMSS",
+        "SSSSSSSS",
+    ],
+    // Long hair and earrings.
+    [
+        "HHHHHHHH", "HHHHHHHH", "HHHSSSHH", "HSSSSSSH", "HWESSEWH", "HXSNNSXH", "HSSMMSSH",
+        "HHSSSSHH",
+    ],
+    // Headphones.
+    [
+        "XXHHHHXX", "XHHHHHHX", "XHSSSSHX", "XSSSSSSX", "XWESSEWX", "HSSNNSSH", "HSSMMSSH",
+        "HHSSSSHH",
+    ],
+    // Short hair.
+    [
+        "HHHHHHHH", "HHHHHHHH", "HSSHSSSH", "SSSSSSSS", "SWESSEWS", "SSSNNSSS", "SSMMMMSS",
+        "SSSSSSSS",
+    ],
+];
+
+/// FNV-1a: a simple hash that mixes every letter in. (Plainer sums would give names with the
+/// same letters in another order, and many others, the same colour.)
+fn hash(name: &str) -> u32 {
+    name.to_lowercase()
         .bytes()
         .fold(0x811c_9dc5_u32, |hash, b| {
             (hash ^ u32::from(b)).wrapping_mul(0x0100_0193)
-        });
-    rgb(COLORS[hash as usize % COLORS.len()]).into()
+        })
 }
 
-/// A player's letter on a rounded square, `size` pixels wide.
+fn own_color(name: &str) -> u32 {
+    COLORS[hash(name) as usize % COLORS.len()]
+}
+
+/// The colour a name always gets.
+pub fn color_of(name: &str) -> Hsla {
+    rgb(own_color(name)).into()
+}
+
+/// The colours of a name's face, block by block, row by row from the top.
+fn face_of(name: &str) -> Vec<u32> {
+    // One number per choice: another letter in front changes the whole hash.
+    let pick = |what: char, from: usize| {
+        let hash = hash(&format!("{what}{name}"));
+        // The highest bits are the best mixed.
+        (hash ^ (hash >> 15)) as usize % from
+    };
+    let skin = SKIN[pick('s', SKIN.len())];
+    let hair = HAIR[pick('h', HAIR.len())];
+    let eyes = EYES[pick('e', EYES.len())];
+    FACES[pick('f', FACES.len())]
+        .iter()
+        .flat_map(|row| row.chars())
+        .map(|block| match block {
+            'H' => hair,
+            'W' => EYE_WHITE,
+            'E' => eyes,
+            'N' => darker(skin),
+            'M' => MOUTH,
+            'X' => own_color(name),
+            _ => skin,
+        })
+        .collect()
+}
+
+/// A colour with an eighth of its light taken away.
+fn darker(color: u32) -> u32 {
+    let [_, red, green, blue] = color.to_be_bytes();
+    let [red, green, blue] = [red, green, blue].map(|part| part - part / 8);
+    u32::from_be_bytes([0, red, green, blue])
+}
+
+fn draw(name: &str) -> RenderImage {
+    let face = face_of(name);
+    let size = BLOCKS * BLOCK;
+    let picture = RgbaImage::from_fn(size, size, |x, y| {
+        let block = (y / BLOCK) * BLOCKS + x / BLOCK;
+        let [_, red, green, blue] = face[block as usize].to_be_bytes();
+        // GPUI wants blue first.
+        Rgba([blue, green, red, 255])
+    });
+    RenderImage::new([Frame::new(picture)])
+}
+
+/// The faces drawn so far, by name: each is drawn once.
+#[derive(Default)]
+struct Faces(HashMap<String, Arc<RenderImage>>);
+
+impl Global for Faces {}
+
+/// A player's face on a rounded square, `size` pixels wide.
 #[derive(IntoElement)]
 pub struct Avatar {
     name: String,
@@ -39,37 +156,30 @@ impl Avatar {
 
 impl RenderOnce for Avatar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
-        let letter = self
-            .name
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_default();
         let size = self.size;
-        div()
+        let name = self.name.to_lowercase();
+        let faces = &mut cx.default_global::<Faces>().0;
+        let face = faces
+            .entry(name)
+            .or_insert_with_key(|name| Arc::new(draw(name)))
+            .clone();
+        img(face)
             .size(px(size))
             .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
             // Rounded like a Minecraft block, not a circle: 8 pixels at the usual 36.
             .rounded(px((size * 0.22).round()))
-            .bg(color_of(&self.name))
-            .text_color(theme.accent_text)
-            .text_size(px(size * 0.45))
-            .font_weight(FontWeight::BOLD)
-            .child(letter)
+            .bg(Theme::of(cx).surface_raised)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::color_of;
+    use super::*;
 
     #[test]
-    fn a_name_always_gets_the_same_colour() {
+    fn a_name_always_gets_the_same_colour_and_face() {
         assert_eq!(color_of("Riya"), color_of("riya"));
+        assert_eq!(face_of("Riya"), face_of("riya"));
     }
 
     #[test]
@@ -77,5 +187,21 @@ mod tests {
         let colours = ["Aman", "Riya", "Kabir"].map(color_of);
         assert_ne!(colours[0], colours[1]);
         assert_ne!(colours[1], colours[2]);
+    }
+
+    #[test]
+    fn faces_differ() {
+        let names = [
+            "Aman", "Riya", "Kabir", "Dev", "Zara", "Meera", "Tara", "Noor",
+        ];
+        let faces: std::collections::BTreeSet<_> = names.map(face_of).into();
+        assert_eq!(faces.len(), names.len());
+    }
+
+    #[test]
+    fn every_kind_of_face_is_whole() {
+        for face in FACES {
+            assert!(face.iter().all(|row| row.len() == BLOCKS as usize));
+        }
     }
 }
