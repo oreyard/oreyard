@@ -13,7 +13,7 @@ style.
 ### Changed
 
 - Backups: a banner says at a glance whether your world is safe, with the last two weeks, and the
-  list is grouped by day.
+  list is grouped by day. The page also shows how much space backups use.
 - Copying an invite copies only the server's address, not a whole message.
 - Oreyard Desktop is now just Oreyard, at https://github.com/oreyard/oreyard.
 

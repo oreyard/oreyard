@@ -4,10 +4,10 @@
 use chrono::{Days, Local, NaiveDate, NaiveDateTime};
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, IntoElement, SharedString, div, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb,
+    linear_gradient, prelude::*, px, relative, rgb,
 };
-use oreyard_core::BackupKind;
-use oreyard_ui::{Button, Card, Icon, IconName, IconTile, Link, Tag, Theme, section_label};
+use oreyard_core::{Backup, BackupKind};
+use oreyard_ui::{Button, Card, Icon, IconName, IconTile, Tag, Theme, section_label, status_dot};
 
 use crate::servers::Task;
 use crate::views::shell::{Confirm, Shell};
@@ -15,15 +15,15 @@ use crate::views::{scenery, status, time};
 
 /// The banner shows which of this many last days have a backup.
 const DAYS_SHOWN: usize = 14;
+/// The column next to the list: how wide it is, and how wide the page must be to have room.
+const SIDE_WIDTH: f32 = 340.;
+const SIDE_BY_SIDE: f32 = 800.;
 /// The dark green (and, without a backup, dark gold) the banner's landscape fades into.
 const SAFE: u32 = 0x1e2b26;
 const UNSAFE: u32 = 0x2e281d;
 
-pub fn render(
-    shell: &mut Shell,
-    _narrow: bool,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+/// `width`: how wide the page is.
+pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let theme = Theme::of(cx).clone();
     let Some(name) = shell.selected_name(cx) else {
         return div().into_any_element();
@@ -78,7 +78,7 @@ pub fn render(
                 .relative()
                 .flex()
                 .items_center()
-                .gap_4()
+                .gap_3()
                 .px_3()
                 .py_2()
                 .rounded(theme.radius)
@@ -201,13 +201,17 @@ pub fn render(
     let list = (!rows.is_empty()).then(|| Card::new().px_2().children(rows));
 
     let open_folder = folder.map(|folder| {
-        Link::new("open-backups", "Open the backups folder")
-            .px_1()
+        Button::new("open-backups", "Open folder")
+            .icon(IconName::Folder)
+            .full_width()
             .on_click(move |_event, _window, cx| {
                 let _ = std::fs::create_dir_all(&folder);
                 cx.open_with_system(&folder)
             })
     });
+
+    let space = space_card(&entry.backups, open_folder, &theme, cx);
+    let side_by_side = width >= SIDE_BY_SIDE;
 
     // Cards are as tall as what's in them; the page scrolls when they don't fit.
     div()
@@ -221,11 +225,35 @@ pub fn render(
                 .flex_col()
                 .gap_4()
                 .child(banner)
-                .children(list)
-                .children(open_folder),
+                // The list, and next to it (under it in a small window) the rest.
+                .child(
+                    div()
+                        .flex()
+                        .when(!side_by_side, |columns| columns.flex_col())
+                        .gap_4()
+                        .items_start()
+                        .children(list.map(|list| list.flex_1().w_full()))
+                        .child(
+                            div()
+                                .when(side_by_side, |side| side.w(px(SIDE_WIDTH)))
+                                .when(!side_by_side, |side| side.w_full())
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .gap_4()
+                                .child(space),
+                        ),
+                ),
         )
         .into_any_element()
 }
+
+/// Every kind of backup, in the order their parts are shown in.
+const KINDS: [BackupKind; 3] = [
+    BackupKind::AfterStop,
+    BackupKind::Manual,
+    BackupKind::BeforeRestore,
+];
 
 /// How a kind of backup looks: its icon, its colour, and why it was made.
 fn kind_look(kind: BackupKind, theme: &Theme) -> (IconName, Hsla, &'static str) {
@@ -357,6 +385,90 @@ fn banner(made: &[NaiveDateTime], button: Button, theme: &Theme) -> impl IntoEle
                 .child(days)
                 .child(button),
         )
+}
+
+/// How much room the backups take: all of them, and each kind's part of it.
+fn space_card(
+    backups: &[Backup],
+    open_folder: Option<Button>,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let total: u64 = backups.iter().map(|backup| backup.size).sum();
+    let kinds: Vec<(Hsla, &str, u64)> = KINDS
+        .into_iter()
+        .map(|kind| {
+            let (_, color, why) = kind_look(kind, theme);
+            let of_kind = backups.iter().filter(|backup| backup.kind == kind);
+            (color, why, of_kind.map(|backup| backup.size).sum())
+        })
+        .filter(|(_, _, size)| *size > 0)
+        .collect();
+    let bar = div()
+        .flex()
+        .gap(px(2.))
+        .h(px(12.))
+        .rounded_full()
+        .bg(theme.background)
+        .children(kinds.iter().enumerate().map(|(index, (color, _, size))| {
+            div()
+                .h_full()
+                // Wide enough to see, however little it is.
+                .min_w(px(6.))
+                .flex_shrink(1.)
+                .flex_basis(relative(*size as f32 / total as f32))
+                .bg(*color)
+                .when(index == 0, |part| part.rounded_l_full())
+                .when(index + 1 == kinds.len(), |part| part.rounded_r_full())
+        }));
+    let legend = div()
+        .flex()
+        .flex_wrap()
+        .gap_x_4()
+        .gap_y_1()
+        .text_size(px(13.))
+        .text_color(theme.text_muted)
+        .children(kinds.iter().map(|(color, why, _)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(status_dot(*color))
+                .child(*why)
+        }));
+    Card::new()
+        .p_5()
+        .gap_3()
+        .child(section_label("Space used", cx))
+        .when(total > 0, |card| {
+            let count = match backups.len() {
+                1 => "1 backup".to_string(),
+                n => format!("{n} backups"),
+            };
+            card.child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .line_height(px(36.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(status::size(total)),
+                    )
+                    .child(
+                        div()
+                            .pb(px(4.))
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child(count),
+                    ),
+            )
+            .child(bar)
+            .child(legend)
+        })
+        .children(open_folder)
 }
 
 /// Which of the last days have a backup, oldest first, today last.
