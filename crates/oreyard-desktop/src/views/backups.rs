@@ -3,11 +3,13 @@
 
 use chrono::{Days, Local, NaiveDate, NaiveDateTime};
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, IntoElement, SharedString, div, linear_color_stop,
-    linear_gradient, prelude::*, px, relative, rgb,
+    AnyElement, App, ClickEvent, Context, FontWeight, Hsla, IntoElement, SharedString, Window, div,
+    linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
 };
-use oreyard_core::{Backup, BackupKind};
-use oreyard_ui::{Button, Card, Icon, IconName, IconTile, Tag, Theme, section_label, status_dot};
+use oreyard_core::{AfterStop, Backup, BackupKind, BackupRules, KeepFor};
+use oreyard_ui::{
+    Button, Card, Icon, IconName, IconTile, Segmented, Tag, Theme, section_label, status_dot,
+};
 
 use crate::servers::Task;
 use crate::views::shell::{Confirm, Shell};
@@ -18,6 +20,16 @@ const DAYS_SHOWN: usize = 14;
 /// The column next to the list: how wide it is, and how wide the page must be to have room.
 const SIDE_WIDTH: f32 = 340.;
 const SIDE_BY_SIDE: f32 = 800.;
+const AFTER_STOP: [(&str, AfterStop); 3] = [
+    ("If someone played", AfterStop::IfPlayed),
+    ("Every time", AfterStop::Always),
+    ("Never", AfterStop::Never),
+];
+const KEEP_FOR: [(&str, KeepFor); 3] = [
+    ("1 week", KeepFor::Week),
+    ("2 weeks", KeepFor::TwoWeeks),
+    ("1 month", KeepFor::Month),
+];
 /// The dark green (and, without a backup, dark gold) the banner's landscape fades into.
 const SAFE: u32 = 0x1e2b26;
 const UNSAFE: u32 = 0x2e281d;
@@ -210,6 +222,7 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
             })
     });
 
+    let rules = rules_card(entry.server.config.backups, cx);
     let space = space_card(&entry.backups, open_folder, &theme, cx);
     let side_by_side = width >= SIDE_BY_SIDE;
 
@@ -241,6 +254,7 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
                                 .flex()
                                 .flex_col()
                                 .gap_4()
+                                .child(rules)
                                 .child(space),
                         ),
                 ),
@@ -385,6 +399,67 @@ fn banner(made: &[NaiveDateTime], button: Button, theme: &Theme) -> impl IntoEle
                 .child(days)
                 .child(button),
         )
+}
+
+/// When backups are made by themselves, and for how long they're kept.
+fn rules_card(rules: BackupRules, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let shell = cx.entity().downgrade();
+    // What a click on a choice does: `change` makes the new rules from the old ones.
+    let set = |change: fn(BackupRules, usize) -> Option<BackupRules>| {
+        let shell = shell.clone();
+        move |index: usize, _: &ClickEvent, _: &mut Window, cx: &mut App| {
+            if let Some(rules) = change(rules, index) {
+                let _ = shell.update(cx, |shell, cx| shell.set_backup_rules(rules, cx));
+            }
+        }
+    };
+    let choice = |label: &'static str, choices: Segmented| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label),
+            )
+            .child(choices)
+    };
+    Card::new()
+        .p_5()
+        .gap_4()
+        .child(section_label("Automatic backups", cx))
+        .child(choice(
+            "When it stops",
+            Segmented::new(
+                "after-stop",
+                AFTER_STOP.iter().map(|(label, _)| *label),
+                AFTER_STOP.iter().position(|(_, v)| *v == rules.after_stop),
+            )
+            .on_select(set(|rules, index| {
+                let (_, after_stop) = AFTER_STOP.get(index)?;
+                Some(BackupRules {
+                    after_stop: *after_stop,
+                    ..rules
+                })
+            })),
+        ))
+        .child(choice(
+            "Keep for",
+            Segmented::new(
+                "keep-for",
+                KEEP_FOR.iter().map(|(label, _)| *label),
+                KEEP_FOR.iter().position(|(_, v)| *v == rules.keep_for),
+            )
+            .on_select(set(|rules, index| {
+                let (_, keep_for) = KEEP_FOR.get(index)?;
+                Some(BackupRules {
+                    keep_for: *keep_for,
+                    ..rules
+                })
+            })),
+        ))
 }
 
 /// How much room the backups take: all of them, and each kind's part of it.

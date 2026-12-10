@@ -39,7 +39,7 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
   choose per world), kept for a week, two weeks or a month. Restoring backs up the current world
   first.
 - **Settings:** how your server looks in Minecraft's server list (name and icon), difficulty, game
-  mode, PvP, players, memory and backups.
+  mode, PvP, players and memory.
 - **Notifications:** "Riya joined", "Sunny Hills is ready", and when someone who isn't on your list
   tries to join, with a button to add them. Only while Oreyard's window isn't in front, and never
   the same one twice in a short while. Turn them off in the tray.
