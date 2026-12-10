@@ -210,7 +210,40 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
         })
         .collect();
 
-    let list = (!rows.is_empty()).then(|| Card::new().px_2().children(rows));
+    // When the next one comes, at the top: it's where it will show up.
+    let next = match entry.server.config.backups.after_stop {
+        AfterStop::IfPlayed => Some("Next one after someone plays"),
+        AfterStop::Always => Some("Next one when the server stops"),
+        AfterStop::Never => None,
+    };
+    let next = next.map(|when| {
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .when(!rows.is_empty(), |row| row.pb_3())
+            .child(
+                div()
+                    .size(px(40.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(theme.text_faint)
+                    .child(
+                        Icon::new(IconName::Clock)
+                            .size(px(20.))
+                            .color(theme.text_faint),
+                    ),
+            )
+            .child(div().text_sm().text_color(theme.text_muted).child(when))
+    });
+    let list = (next.is_some() || !rows.is_empty())
+        .then(|| Card::new().px_2().children(next).children(rows));
 
     let open_folder = folder.map(|folder| {
         Button::new("open-backups", "Open folder")
@@ -223,7 +256,8 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
     });
 
     let rules = rules_card(entry.server.config.backups, cx);
-    let space = space_card(&entry.backups, open_folder, &theme, cx);
+    let space =
+        (!entry.backups.is_empty()).then(|| space_card(&entry.backups, open_folder, &theme, cx));
     let side_by_side = width >= SIDE_BY_SIDE;
 
     // Cards are as tall as what's in them; the page scrolls when they don't fit.
@@ -255,7 +289,7 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
                                 .flex_col()
                                 .gap_4()
                                 .child(rules)
-                                .child(space),
+                                .children(space),
                         ),
                 ),
         )
@@ -515,7 +549,7 @@ fn space_card(
         .p_5()
         .gap_3()
         .child(section_label("Space used", cx))
-        .when(total > 0, |card| {
+        .map(|card| {
             let count = match backups.len() {
                 1 => "1 backup".to_string(),
                 n => format!("{n} backups"),
