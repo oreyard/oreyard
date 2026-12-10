@@ -48,7 +48,7 @@ impl Button {
         self
     }
 
-    /// Red, for actions that can't be undone, like deleting.
+    /// Red, for the last click of something that can't be undone, like deleting.
     pub fn danger(mut self) -> Button {
         self.danger = true;
         self
@@ -106,10 +106,10 @@ impl RenderOnce for Button {
             )
         } else if self.danger {
             (
-                theme.surface_raised,
                 theme.danger,
-                theme.border,
                 theme.danger,
+                theme.danger.opacity(0.85),
+                gpui::white(),
             )
         } else {
             (theme.surface_raised, theme.border, theme.border, theme.text)

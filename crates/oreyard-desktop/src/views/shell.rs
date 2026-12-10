@@ -18,7 +18,9 @@ use crate::commands::{self, Suggestion};
 use crate::servers::{ServerEntry, Servers, Status};
 use crate::views::people::server_icon;
 use crate::views::setup::{Setup, SetupEvent};
-use crate::views::{backups, chat_page, console_page, friends, home, settings, status};
+use crate::views::{
+    backups, chat_page, console_page, delete_dialog, friends, home, settings, status,
+};
 
 /// The tabs of a server.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,10 +60,8 @@ impl Page {
 pub enum Confirm {
     /// Put this backup back?
     Restore(String),
-    /// Delete the server (keeping its backups)?
-    Delete,
-    /// Delete its backups too? The second question.
-    DeleteEverything,
+    /// Delete the server? `everything`: its backups too.
+    Delete { everything: bool },
     /// Disconnect Oreyard from playit.gg?
     Unlink,
 }
@@ -1024,6 +1024,10 @@ impl Render for Shell {
                 .child(setup.clone())
                 .children(closing);
         }
+        let deleting = match self.confirm {
+            Some(Confirm::Delete { everything }) => delete_dialog::render(self, everything, cx),
+            _ => None,
+        };
         let narrow = window.viewport_size().width < px(1000.);
         let selected = self.selected_name(cx);
         let sidebar = self.sidebar(selected.as_deref(), cx);
@@ -1175,7 +1179,7 @@ impl Render for Shell {
                     })
                     .child(main),
             )
-            .children(closing)
+            .children(closing.or(deleting))
     }
 }
 

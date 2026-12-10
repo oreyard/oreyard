@@ -11,7 +11,7 @@ use oreyard_ui::{
 
 use crate::servers::Servers;
 use crate::views::memory_card;
-use crate::views::shell::{Confirm, Page, Shell};
+use crate::views::shell::{Confirm, Shell};
 
 /// Minecraft's own defaults, for settings missing from `server.properties`.
 const DEFAULT_MOTD: &str = "A Minecraft Server";
@@ -109,6 +109,8 @@ pub fn render(
         servers.internet.problems.get(&name).cloned(),
     );
     let title = entry.server.title().to_string();
+    // Not in the middle of something, and not started from a terminal.
+    let deletable = entry.task.is_none() && (!entry.is_running() || entry.can_stop());
     let folder = oreyard.server_dir(&name);
     let world = property("level-name").filter(|level| !level.is_empty());
     let world = world.unwrap_or_else(|| "world".into());
@@ -297,7 +299,7 @@ pub fn render(
         Section::Server => content
             .child(memory)
             .child(files)
-            .child(delete_card(shell, &name, &theme, cx)),
+            .child(delete_link(deletable, &theme, cx)),
     };
     let menu = Section::ALL.into_iter().map(|part| {
         MenuItem::new(part.label(), part.icon(), part.label(), part == section).on_click(
@@ -410,131 +412,34 @@ fn file_tile(
         }))
 }
 
-/// Deleting the server: what goes with it, and a question or two before it happens.
-fn delete_card(
-    shell: &Shell,
-    name: &str,
-    theme: &Theme,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
-    let servers = shell.servers.clone();
-    let Some(entry) = servers.read(cx).entry(name) else {
-        return div();
-    };
-    let title = entry.server.title().to_string();
-    let (and_backups, its_backups) = match entry.backups.len() {
-        0 => (String::new(), String::new()),
-        1 => (" and 1 backup".to_string(), "its backup".to_string()),
-        n => (format!(" and {n} backups"), format!("its {n} backups")),
-    };
-    let has_backups = !its_backups.is_empty();
-    let running = entry.is_running();
-    // Not in the middle of something, and not started from a terminal.
-    let possible = entry.task.is_none() && (!running || entry.can_stop());
-    let confirm = shell.confirm.clone();
-    let asking = matches!(confirm, Some(Confirm::Delete | Confirm::DeleteEverything));
-
-    let delete = |id: &'static str, label: &'static str, with_backups: bool| {
-        let (servers, name) = (servers.clone(), name.to_string());
-        Button::new(id, label)
-            .danger()
-            .small()
-            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                shell.confirm = None;
-                servers.update(cx, |servers, cx| servers.delete(&name, with_backups, cx));
-                // Land somewhere calm, not on another server's Delete button.
-                shell.page = Page::Overview;
-            }))
-    };
-    let stops = if running { " It stops first." } else { "" };
-    let question = match confirm {
-        Some(Confirm::Delete) => Some((
-            if has_backups {
-                format!(
-                    "This deletes its world.{stops} You can keep {its_backups}, so you could bring it back."
-                )
-            } else {
-                format!("This deletes its world, and it has no backups.{stops}")
-            },
-            div()
-                .child(if has_backups {
-                    delete("delete-keep", "Delete, keep backups", false)
-                } else {
-                    delete("delete-keep", "Delete", false)
-                })
-                .when(has_backups, |buttons| {
-                    buttons.child(
-                        Button::new("delete-all-ask", "Delete with backups…")
-                            .small()
-                            .on_click(cx.listener(|shell, _event, _window, cx| {
-                                shell.confirm = Some(Confirm::DeleteEverything);
-                                cx.notify();
-                            })),
-                    )
-                }),
-        )),
-        Some(Confirm::DeleteEverything) => Some((
-            format!("Also delete {its_backups}? Then {title} can never be brought back."),
-            div().child(delete("delete-all", "Delete everything", true)),
-        )),
-        _ => None,
-    };
-
+/// "Delete server", quiet at the bottom; the question comes in a window of its own.
+fn delete_link(possible: bool, theme: &Theme, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let hover = theme.danger.opacity(0.1);
     div()
+        .id("delete")
+        .self_start()
         .flex()
-        .flex_col()
-        .gap_4()
-        .px_5()
-        .py_4()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(theme.danger.opacity(0.35))
-        .bg(theme.danger.opacity(0.07))
-        .child(
-            div()
-                .min_h(px(44.))
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(IconTile::new(IconName::Trash, theme.danger, 44.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(format!("Delete {title}")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme.text_muted)
-                                .child(format!("World{and_backups}")),
-                        ),
-                )
-                .when(!asking, |row| {
-                    row.child(
-                        Button::new("delete", "Delete…")
-                            .danger()
-                            .disabled(!possible)
-                            .on_click(cx.listener(|shell, _event, _window, cx| {
-                                shell.confirm = Some(Confirm::Delete);
-                                cx.notify();
-                            })),
-                    )
-                }),
-        )
-        .children(question.map(|(text, buttons)| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(div().text_sm().child(text))
-                .child(buttons.flex().flex_wrap().gap_2().child(cancel_button(cx)))
-        }))
+        .items_center()
+        .gap_2()
+        .h(px(44.))
+        .px_3()
+        .rounded(px(10.))
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.danger)
+        .child(Icon::new(IconName::Trash).size(px(18.)).color(theme.danger))
+        .child("Delete server")
+        .when(!possible, |link| link.opacity(0.45))
+        .when(possible, |link| {
+            link.cursor_pointer()
+                .hover(move |link| link.bg(hover))
+                .on_click(cx.listener(|shell, _event, window, cx| {
+                    shell.confirm = Some(Confirm::Delete { everything: false });
+                    // For Escape.
+                    window.focus(&shell.dialog_focus, cx);
+                    cx.notify();
+                }))
+        })
 }
 
 /// "Restart to use it", for a change that counts from the next start.
