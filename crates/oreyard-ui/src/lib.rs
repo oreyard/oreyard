@@ -32,7 +32,7 @@ mod tag;
 mod theme;
 
 pub use assets::Assets;
-pub use avatar::{Avatar, color_of};
+pub use avatar::{Avatar, color_of, set_face};
 pub use badge::Badge;
 pub use button::Button;
 pub use card::Card;

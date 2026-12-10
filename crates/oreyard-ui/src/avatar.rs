@@ -1,7 +1,7 @@
 //! A player's picture: a little face of eight by eight blocks, like a head in Minecraft.
 //!
 //! Oreyard draws it itself, out of the player's name: the same name always gets the same
-//! face, without asking anybody.
+//! face, without asking anybody. Whoever has a real one can be given it with [`set_face`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -132,7 +132,24 @@ fn draw(name: &str) -> RenderImage {
     RenderImage::new([Frame::new(picture)])
 }
 
-/// The faces drawn so far, by name: each is drawn once.
+/// Gives a player their real face: the bytes of a square PNG. From then on it's shown in place
+/// of the drawn one. Gives back whether it could be read.
+pub fn set_face(name: &str, png: &[u8], cx: &mut App) -> bool {
+    let Ok(picture) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
+        return false;
+    };
+    let mut picture = picture.to_rgba8();
+    for pixel in picture.pixels_mut() {
+        // GPUI wants blue first.
+        pixel.0.swap(0, 2);
+    }
+    let face = Arc::new(RenderImage::new([Frame::new(picture)]));
+    let faces = &mut cx.default_global::<Faces>().0;
+    faces.insert(name.to_lowercase(), face);
+    true
+}
+
+/// Everyone's face, by name: each is drawn once, and then may get replaced by the real one.
 #[derive(Default)]
 struct Faces(HashMap<String, Arc<RenderImage>>);
 

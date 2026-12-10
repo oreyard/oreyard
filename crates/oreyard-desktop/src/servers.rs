@@ -291,6 +291,7 @@ impl Servers {
         }
         servers.start_tunnels(cx);
         crate::updates::watch(cx);
+        crate::faces::watch(cx);
         servers
     }
 
@@ -763,6 +764,19 @@ impl Servers {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Everyone on a friends list or playing right now, with the server's name.
+    pub fn players(&self) -> Vec<(String, String)> {
+        let mut players = Vec::new();
+        for entry in &self.entries {
+            let friends = entry.friends.iter().map(|friend| friend.name.clone());
+            let playing = entry.activity.online().into_iter().map(|(name, _)| name);
+            for player in friends.chain(playing) {
+                players.push((entry.name().to_string(), player));
+            }
+        }
+        players
     }
 
     /// Reads one server's friends, whitelist setting and backups again.
