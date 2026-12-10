@@ -9,8 +9,8 @@ use gpui::{
 };
 use oreyard_core::FriendChange;
 use oreyard_ui::{
-    Avatar, Button, Icon, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, fade,
-    status_dot,
+    Avatar, Button, Icon, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, dialog,
+    fade, status_dot,
 };
 
 use crate::commands::{self, Suggestion};
@@ -104,8 +104,8 @@ pub struct Shell {
     history_at: Option<usize>,
     /// The window's close button was pressed while a server runs: ask what to do.
     closing: bool,
-    /// Holds the keyboard while that question is open, for Enter and Escape.
-    closing_focus: FocusHandle,
+    /// Holds the keyboard while a question is open over the page, for Enter and Escape.
+    pub(crate) dialog_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -203,7 +203,7 @@ impl Shell {
             setup: None,
             facts: None,
             closing: false,
-            closing_focus: cx.focus_handle(),
+            dialog_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         // The close button: with a server running, ask first (see `should_close`).
@@ -244,7 +244,7 @@ impl Shell {
             return true;
         }
         self.closing = true;
-        window.focus(&self.closing_focus, cx);
+        window.focus(&self.dialog_focus, cx);
         cx.notify();
         false
     }
@@ -276,14 +276,48 @@ impl Shell {
             shell.closing = false;
             cx.notify();
         };
-        div()
-            .absolute()
-            .inset_0()
+        let body = div()
             .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui::black().opacity(0.55))
-            .track_focus(&self.closing_focus)
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .children(playing.map(|text| div().text_sm().text_color(theme.text_muted).child(text)))
+            .child(
+                div()
+                    .mt_4()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        Button::new("close-stop", "Stop and quit")
+                            .primary()
+                            .on_click(cx.listener(move |shell, _e, _w, cx| stop(shell, cx))),
+                    )
+                    .when(has_tray, |buttons| {
+                        buttons.child(
+                            Button::new("close-keep", "Keep running in the tray").on_click(
+                                cx.listener(|shell, _e, window, cx| {
+                                    shell.closing = false;
+                                    window.remove_window();
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                    })
+                    .child(
+                        div().flex().justify_center().pt_1().child(
+                            Link::new("close-cancel", "Cancel")
+                                .on_click(cx.listener(move |shell, _e, _w, cx| cancel(shell, cx))),
+                        ),
+                    ),
+            );
+        dialog(420., body, cx)
+            .track_focus(&self.dialog_focus)
             .on_key_down(
                 cx.listener(move |shell, event: &KeyDownEvent, _window, cx| {
                     match event.keystroke.key.as_str() {
@@ -292,63 +326,6 @@ impl Shell {
                         _ => {}
                     }
                 }),
-            )
-            // Clicks on the dimmed page do nothing while the question is open.
-            .on_mouse_down(gpui::MouseButton::Left, |_event, _window, cx| {
-                cx.stop_propagation()
-            })
-            .child(
-                div()
-                    .w(px(420.))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_6()
-                    .rounded(theme.radius)
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_lg()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .children(
-                        playing
-                            .map(|text| div().text_sm().text_color(theme.text_muted).child(text)),
-                    )
-                    .child(
-                        div()
-                            .mt_4()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                Button::new("close-stop", "Stop and quit")
-                                    .primary()
-                                    .on_click(
-                                        cx.listener(move |shell, _e, _w, cx| stop(shell, cx)),
-                                    ),
-                            )
-                            .when(has_tray, |buttons| {
-                                buttons.child(
-                                    Button::new("close-keep", "Keep running in the tray").on_click(
-                                        cx.listener(|shell, _e, window, cx| {
-                                            shell.closing = false;
-                                            window.remove_window();
-                                            cx.notify();
-                                        }),
-                                    ),
-                                )
-                            })
-                            .child(div().flex().justify_center().pt_1().child(
-                                Link::new("close-cancel", "Cancel").on_click(
-                                    cx.listener(move |shell, _e, _w, cx| cancel(shell, cx)),
-                                ),
-                            )),
-                    ),
             )
     }
 
