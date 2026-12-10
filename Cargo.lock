@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "oreyard-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-channel",
  "chrono",
@@ -4407,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "oreyard-ui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gpui",
  "image",

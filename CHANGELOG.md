@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-11
+
 ### Fixed
 
 - Linux: opening Oreyard again shows the one that's already open, instead of a second one.
