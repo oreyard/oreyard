@@ -1011,12 +1011,15 @@ impl Shell {
                             ),
                     ),
             )
-            // The address and the button wrap under the name together, never apart. Start
-            // turning into the address and Stop fades, rather than jumping.
+            // The address and the buttons move under the name together, and take a second row
+            // themselves in a small window. Start turning into the address and Stop fades,
+            // rather than jumping.
             .child(fade(
                 format!("actions-{}", entry.is_running()),
                 div()
+                    .max_w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
                     .children(invite)

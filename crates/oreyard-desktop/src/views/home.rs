@@ -43,6 +43,13 @@ const LOGS_MIN_HEIGHT: f32 = 196.;
 /// The narrowest a number tile or a bottom card gets before the row has fewer columns.
 const TILE_MIN_WIDTH: f32 = 200.;
 const BOTTOM_MIN_WIDTH: f32 = 260.;
+/// The widths the System card and the people card next to it start from.
+const SYSTEM_BASIS: f32 = 480.;
+const PEOPLE_BASIS: f32 = 280.;
+/// One line of the System card's keys ("Server", "PC 8%").
+const KEY_HEIGHT: f32 = 18.;
+/// How wide the longest keys are side by side: "Read 999 KB/s", "Write 999 KB/s".
+const KEYS_WIDTH: f32 = 210.;
 /// The lists in the cards (playing now, who came today) show this many people at most.
 const ROWS_SHOWN: usize = 4;
 
@@ -166,7 +173,7 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
                         .flex()
                         .flex_wrap()
                         .gap(px(GAP))
-                        .child(system_card(entry, &servers.pc_usage, &theme, cx))
+                        .child(system_card(entry, &servers.pc_usage, width, &theme, cx))
                         .child(people_card(entry, phase, now, &theme, cx)),
                 )
                 .child(
@@ -184,6 +191,20 @@ pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl In
 /// How many columns of at least `min` fit in `width`, like CSS's `auto-fit`.
 fn columns(width: f32, min: f32) -> u16 {
     (((width + GAP) / (min + GAP)).floor() as u16).max(1)
+}
+
+/// Is there room for a part of the System card to have its keys on one line, on a page this
+/// wide?
+fn keys_fit_on_one_line(width: f32) -> bool {
+    // Next to the people card it gets two thirds of the room that's left; else the whole row.
+    let left = width - (SYSTEM_BASIS + GAP + PEOPLE_BASIS);
+    let card = if left >= 0. {
+        SYSTEM_BASIS + left * 2. / 3.
+    } else {
+        width
+    };
+    // Less the card's edges (17 each) and the two gaps between its three parts.
+    (card - 2. * 17. - 2. * 16.) / 3. >= KEYS_WIDTH
 }
 
 /// One of the four numbers on top: a label, the number big, and a line under it.
@@ -489,13 +510,16 @@ fn gb(mb: u32) -> String {
 }
 
 /// The PC and the server, live: processors (CPU) and memory over the last five minutes, the
-/// server's part in orange on top of the whole PC's in grey, and the space left on the drive.
+/// server's part in orange on top of the whole PC's in grey, and how fast the drives read and
+/// write. `width`: how wide the page is.
 fn system_card(
     entry: &ServerEntry,
     pc_usage: &VecDeque<PcUsage>,
+    width: f32,
     theme: &Theme,
     cx: &Context<Shell>,
 ) -> AnyElement {
+    let roomy = keys_fit_on_one_line(width);
     let server = entry.usage.back().copied().flatten();
     let pc = pc_usage.back().copied();
     let pc_line = |value: fn(&PcUsage) -> f32| Line {
@@ -523,14 +547,22 @@ fn system_card(
             .child(div().size(px(6.)).flex_none().rounded_full().bg(color))
             .child(text)
     };
-    // Below the number: which line is which.
-    let key = |pc_text: String| {
+    // Below the number: which line is which. Side by side, or one under the other; then they
+    // all have room for two lines, so that the charts start at the same height.
+    let keys = || {
         div()
             .flex()
-            .gap_3()
             .text_xs()
+            .line_height(px(KEY_HEIGHT))
             .text_color(theme.text_muted)
-            .truncate()
+            .whitespace_nowrap()
+            .map(|keys| match roomy {
+                true => keys.gap_3(),
+                false => keys.flex_col().h(px(2. * KEY_HEIGHT)),
+            })
+    };
+    let key = |pc_text: String| {
+        keys()
             .when(server.is_some(), |key| {
                 key.child(legend(theme.accent, "Server".to_string()))
             })
@@ -596,12 +628,7 @@ fn system_card(
     let disk = column(
         "Disk",
         pc.map_or("–".to_string(), |pc| speed(pc.disk_read + pc.disk_write)),
-        div()
-            .flex()
-            .gap_3()
-            .text_xs()
-            .text_color(theme.text_muted)
-            .truncate()
+        keys()
             .child(legend(
                 read_color,
                 format!("Read {}", pc.map_or("–".into(), |pc| speed(pc.disk_read))),
@@ -638,7 +665,7 @@ fn system_card(
         .h(px(MIDDLE_HEIGHT))
         .flex_grow(2.)
         .flex_shrink(1.)
-        .flex_basis(px(480.))
+        .flex_basis(px(SYSTEM_BASIS))
         .min_w_0()
         .gap(px(14.))
         .child(card_head(
@@ -843,7 +870,7 @@ fn people_card(
         .h(px(MIDDLE_HEIGHT))
         .flex_grow(1.)
         .flex_shrink(1.)
-        .flex_basis(px(280.))
+        .flex_basis(px(PEOPLE_BASIS))
         .min_w_0()
         .gap(px(14.))
         .child(card_head(
@@ -1184,6 +1211,14 @@ mod tests {
         assert_eq!(disk_scale(3. * MB), 5. * MB);
         assert_eq!(disk_scale(11. * MB), 20. * MB);
         assert_eq!(disk_scale(400. * MB), 500. * MB);
+    }
+
+    #[test]
+    fn keys_get_two_lines_when_there_is_no_room() {
+        assert!(!keys_fit_on_one_line(812.), "the window's size at first");
+        assert!(!keys_fit_on_one_line(512.), "the smallest window");
+        assert!(keys_fit_on_one_line(760.), "on a row of its own");
+        assert!(keys_fit_on_one_line(1300.), "a big window");
     }
 
     #[test]

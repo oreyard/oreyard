@@ -10,6 +10,8 @@ mod desktop_entry;
 mod logo;
 mod notify;
 mod servers;
+#[cfg(target_os = "linux")]
+mod single;
 #[cfg(windows)]
 mod title_bar;
 mod tray;
@@ -74,12 +76,17 @@ fn main() {
     if tray::show_if_open() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    let door = match single::start() {
+        single::Start::First(door) => door,
+        single::Start::AlreadyOpen => return,
+    };
     // `Explicit`: closing the window doesn't quit, so servers keep running and the tray icon
     // brings the window back. Quitting goes through `quit`, which stops servers first.
     application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             oreyard_ui::init(cx);
             // The launcher, taskbar and window switcher show Oreyard's name and logo.
             #[cfg(target_os = "linux")]
@@ -90,6 +97,10 @@ fn main() {
             let servers = cx.new(Servers::new);
             cx.set_global(AppServers(servers));
             open_window(cx);
+            #[cfg(target_os = "linux")]
+            if let Some(door) = door {
+                door.listen(sender.clone());
+            }
 
             // When the system asks the app to close (logging out, shutting down, Ctrl+C in a
             // terminal), quit the same safe way as the tray's Quit. Without this the servers

@@ -5,6 +5,11 @@ style.
 
 ## [Unreleased]
 
+### Fixed
+
+- Linux: opening Oreyard again shows the one that's already open, instead of a second one.
+- In a small window, the Stop button and the System card's numbers are no longer cut off.
+
 ## [0.1.1] - 2026-12-10
 
 ### Added
