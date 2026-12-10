@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-10
+
 ### Added
 
 - Windows: Oreyard now runs on Windows 10 and 11, with an installer.
