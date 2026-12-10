@@ -2,14 +2,24 @@
 //! server is on, and keeps Oreyard reachable while its window is closed.
 //!
 //! The tray runs on its own thread. The app sends it a [`TrayState`] whenever what it shows
-//! changes; clicks in its menu come back as [`AppAction`]s.
+//! changes; clicks in its menu come back as [`AppAction`]s. What it shows is decided here;
+//! `linux.rs` and `windows.rs` each know how to show it on their system.
 
-use async_channel::Sender;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "linux")]
+pub use linux::start;
+#[cfg(windows)]
+pub use windows::{show_if_open, start};
+
 use oreyard_ui::Theme;
 
 use crate::AppAction;
 use crate::servers::Servers;
-use crate::views::status;
+use crate::views::{Page, status};
 
 /// Everything the tray shows. Compared with the last one sent, so the tray is only told
 /// when something it shows changed (not on every console line).
@@ -26,6 +36,9 @@ pub struct TrayServer {
     /// "Running", "Off", "2 playing"…
     pub status: String,
     pub on: bool,
+    /// Oreyard is running it or working on it, and has to finish that before quitting.
+    #[cfg(windows)]
+    pub ours: bool,
     pub can_start: bool,
     pub can_stop: bool,
     /// It's running and has an address to give friends.
@@ -50,6 +63,8 @@ impl TrayState {
                     title: entry.server.title().to_string(),
                     status,
                     on: entry.is_running(),
+                    #[cfg(windows)]
+                    ours: entry.is_ours() || entry.task.is_some(),
                     can_start: entry.can_start(),
                     can_stop: entry.can_stop(),
                     can_invite: entry.is_ours() && servers.invite_address(entry).is_some(),
@@ -61,174 +76,93 @@ impl TrayState {
             notifications: servers.notifications,
         }
     }
-}
 
-/// The running tray icon. Dropping it takes the icon away.
-pub struct Tray {
-    #[cfg(target_os = "linux")]
-    handle: ksni::blocking::Handle<OreyardTray>,
-}
-
-impl Tray {
-    /// Shows the new state, if it differs from what the tray shows now.
-    pub fn show(&self, state: TrayState) {
-        #[cfg(target_os = "linux")]
-        self.handle.update(|tray| {
-            if tray.state != state {
-                tray.state = state;
-            }
-        });
-        #[cfg(not(target_os = "linux"))]
-        let _ = state;
-    }
-}
-
-#[cfg(target_os = "linux")]
-struct OreyardTray {
-    actions: Sender<AppAction>,
-    state: TrayState,
-}
-
-#[cfg(target_os = "linux")]
-impl OreyardTray {
-    fn send(&self, action: AppAction) {
-        let _ = self.actions.send_blocking(action);
-    }
-}
-
-// On Linux the tray is a D-Bus service (StatusNotifierItem) that the desktop's panel shows.
-// `ksni` speaks that protocol in plain Rust, with no GTK needed.
-#[cfg(target_os = "linux")]
-impl ksni::Tray for OreyardTray {
-    fn id(&self) -> String {
-        crate::APP_ID.into()
+    /// Is any server on?
+    fn any_on(&self) -> bool {
+        self.servers.iter().any(|server| server.on)
     }
 
-    fn title(&self) -> String {
-        "Oreyard".into()
-    }
-
-    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        let on = self.state.servers.iter().any(|server| server.on);
-        crate::logo::tray_icons(on)
-    }
-
-    /// Shown when the pointer rests on the icon: which servers are on.
-    fn tool_tip(&self) -> ksni::ToolTip {
+    /// What the tray says when the pointer rests on it: which servers are on.
+    fn summary(&self) -> String {
         let on: Vec<String> = self
-            .state
             .servers
             .iter()
             .filter(|server| server.on)
             .map(|server| format!("{}: {}", server.title, server.status))
             .collect();
-        ksni::ToolTip {
-            title: "Oreyard".into(),
-            description: if on.is_empty() {
-                "No server is on".into()
-            } else {
-                on.join("\n")
-            },
-            ..Default::default()
+        if on.is_empty() {
+            "No server is on".into()
+        } else {
+            on.join("\n")
         }
     }
 
-    /// A left click shows the window.
-    fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(AppAction::Show);
-    }
-
-    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::MenuItem;
-        use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
-
-        fn item(
-            label: impl Into<String>,
-            action: impl Fn() -> AppAction + Send + 'static,
-        ) -> MenuItem<OreyardTray> {
-            StandardItem {
-                label: label.into(),
-                activate: Box::new(move |tray: &mut OreyardTray| tray.send(action())),
-                ..Default::default()
-            }
-            .into()
-        }
-
+    /// The tray's menu: one submenu per server, with what can be done to it right now.
+    fn menu(&self) -> Vec<Item> {
         let mut menu = vec![
-            item("Show Oreyard", || AppAction::Show),
-            MenuItem::Separator,
+            Item::action("Show Oreyard", AppAction::Show),
+            Item::Separator,
         ];
-        // One entry per server, with what can be done to it right now.
-        for server in &self.state.servers {
-            let name = server.name.clone();
-            let mut submenu = vec![{
-                let name = name.clone();
-                item("Open", move || AppAction::Open {
-                    server: name.clone(),
-                    page: crate::views::Page::Overview,
-                })
-            }];
+        for server in &self.servers {
+            let name = || server.name.clone();
+            let mut items = vec![Item::action(
+                "Open",
+                AppAction::Open {
+                    server: name(),
+                    page: Page::Overview,
+                },
+            )];
             if server.can_invite {
-                let name = name.clone();
-                submenu.push(item("Copy invite", move || {
-                    AppAction::CopyInvite(name.clone())
-                }));
+                items.push(Item::action("Copy invite", AppAction::CopyInvite(name())));
             }
             if server.can_start {
-                let name = name.clone();
-                submenu.push(item("Start", move || AppAction::Start(name.clone())));
+                items.push(Item::action("Start", AppAction::Start(name())));
             }
             if server.can_stop {
-                let name = name.clone();
-                submenu.push(item("Stop", move || AppAction::Stop(name.clone())));
+                items.push(Item::action("Stop", AppAction::Stop(name())));
             }
-            menu.push(
-                SubMenu {
-                    label: format!("{}  ·  {}", server.title, server.status),
-                    submenu,
-                    ..Default::default()
-                }
-                .into(),
-            );
+            menu.push(Item::Submenu {
+                label: format!("{}  ·  {}", server.title, server.status),
+                items,
+            });
         }
-        if !self.state.servers.is_empty() {
-            menu.push(MenuItem::Separator);
+        if !self.servers.is_empty() {
+            menu.push(Item::Separator);
         }
-        menu.push(
-            CheckmarkItem {
-                label: "Notifications".into(),
-                checked: self.state.notifications,
-                activate: Box::new(|tray: &mut Self| {
-                    let on = !tray.state.notifications;
-                    tray.state.notifications = on;
-                    tray.send(AppAction::SetNotifications(on));
-                }),
-                ..Default::default()
-            }
-            .into(),
-        );
-        menu.push(MenuItem::Separator);
-        menu.push(item("Quit", || AppAction::Quit));
+        menu.push(Item::Check {
+            label: "Notifications".into(),
+            checked: self.notifications,
+            action: AppAction::SetNotifications(!self.notifications),
+        });
+        menu.push(Item::Separator);
+        menu.push(Item::action("Quit", AppAction::Quit));
         menu
     }
 }
 
-/// Starts the tray icon. `None` if this desktop has no tray to put it in.
-#[cfg(target_os = "linux")]
-pub fn start(actions: Sender<AppAction>, state: TrayState) -> Option<Tray> {
-    use ksni::blocking::TrayMethods;
-
-    match (OreyardTray { actions, state }).spawn() {
-        Ok(handle) => Some(Tray { handle }),
-        Err(error) => {
-            eprintln!("No tray icon: {error}");
-            None
-        }
-    }
+/// One line of the tray's menu.
+enum Item {
+    Action {
+        label: String,
+        action: AppAction,
+    },
+    Check {
+        label: String,
+        checked: bool,
+        action: AppAction,
+    },
+    Submenu {
+        label: String,
+        items: Vec<Item>,
+    },
+    Separator,
 }
 
-/// Windows gets its tray icon in step 8 of the plan.
-#[cfg(not(target_os = "linux"))]
-pub fn start(_actions: Sender<AppAction>, _state: TrayState) -> Option<Tray> {
-    None
+impl Item {
+    fn action(label: &str, action: AppAction) -> Item {
+        Item::Action {
+            label: label.into(),
+            action,
+        }
+    }
 }

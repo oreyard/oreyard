@@ -14,8 +14,7 @@ is ready, with your friends on the list.
 It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built on the
 [Oreyard core](https://github.com/oreyard/oreyard), written in Rust with [GPUI](https://www.gpui.rs).
 
-> **Status: first version.** Linux only for now (Windows is next), Java Edition only (Paper and
-> Vanilla).
+> **Status: early.** For Linux and Windows, Java Edition only (Paper and Vanilla).
 
 <p align="center"><img src="docs/home.png" alt="Oreyard Desktop: the Home screen of a running server" width="860"></p>
 
@@ -58,9 +57,15 @@ It is part of the [Oreyard](https://github.com/oreyard) ecosystem and is built o
 
 ## Install
 
-Download the newest `.AppImage` from [Releases](https://github.com/oreyard/oreyard-desktop/releases), allow
-it to run (right-click → Properties → Executable), and double-click it. It's one file for 64-bit
-Linux, and needs a graphics driver with Vulkan. On its first start it adds itself to your app menu.
+Get the newest version from [Releases](https://github.com/oreyard/oreyard-desktop/releases).
+
+- **Windows 10 or 11:** download the `Setup.exe` and double-click it. Windows doesn't know Oreyard
+  yet, so it may say it protected your PC: click More info → Run anyway. The first time a server
+  starts, its firewall asks about Java ("OpenJDK Platform binary"): click Allow, or friends on your
+  Wi-Fi can't join.
+- **Linux:** download the `.AppImage`, allow it to run (right-click → Properties → Executable), and
+  double-click it. It's one file for 64-bit Linux, and needs a graphics driver with Vulkan. On its
+  first start it adds itself to your app menu.
 
 ## Build it yourself
 
@@ -103,7 +108,7 @@ Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 - `crates/oreyard-desktop`: the app (its screens are in `src/views`).
 - `crates/oreyard-ui`: Oreyard's own components (buttons, cards, text boxes, switches, the console),
   drawn with GPUI and themed in one place.
-- `packaging/`: files for installing the app, like the Linux `.desktop` file.
+- `packaging/`: what's needed to install the app: the Linux AppImage and the Windows installer.
 
 ```sh
 cargo test

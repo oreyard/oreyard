@@ -5,6 +5,7 @@
 use std::sync::OnceLock;
 
 use async_channel::Sender;
+use gpui::App;
 
 use crate::AppAction;
 use crate::views::Page;
@@ -13,8 +14,12 @@ use crate::views::Page;
 static ACTIONS: OnceLock<Sender<AppAction>> = OnceLock::new();
 
 /// Lets clicks on notifications reach the app.
-pub fn init(actions: Sender<AppAction>) {
+pub fn init(actions: Sender<AppAction>, cx: &mut App) {
     let _ = ACTIONS.set(actions);
+    #[cfg(windows)]
+    listen(cx);
+    #[cfg(not(windows))]
+    let _ = cx;
 }
 
 /// One notification: what it says, and where a click on it leads.
@@ -30,10 +35,28 @@ pub struct Notice {
     pub let_in: bool,
 }
 
+impl Notice {
+    /// What a click on it does.
+    fn open(&self) -> AppAction {
+        AppAction::Open {
+            server: self.server.clone(),
+            page: self.page,
+        }
+    }
+
+    /// What its "Add as friend" button does.
+    fn add_friend(&self) -> Option<AppAction> {
+        Some(AppAction::AddFriend {
+            server: self.server.clone(),
+            player: self.player.clone()?,
+        })
+    }
+}
+
 /// Shows a notification. It runs on its own thread, which waits for a click and ends when
 /// the notification goes away.
 #[cfg(target_os = "linux")]
-pub fn show(notice: Notice) {
+pub fn show(notice: Notice, _cx: &mut App) {
     use notify_rust::{Hint, Notification};
 
     std::thread::spawn(move || {
@@ -57,21 +80,63 @@ pub fn show(notice: Notice) {
             let Some(actions) = ACTIONS.get() else {
                 return;
             };
-            let server = notice.server.clone();
-            let _ = match (action, notice.player.clone()) {
-                ("default", _) => actions.send_blocking(AppAction::Open {
-                    server,
-                    page: notice.page,
-                }),
-                ("let-in", Some(player)) => {
-                    actions.send_blocking(AppAction::AddFriend { server, player })
-                }
-                _ => Ok(()),
+            let action = match action {
+                "default" => Some(notice.open()),
+                "let-in" => notice.add_friend(),
+                _ => None,
             };
+            if let Some(action) = action {
+                let _ = actions.send_blocking(action);
+            }
         });
     });
 }
 
-/// Windows gets notifications in step 8 of the plan.
-#[cfg(not(target_os = "linux"))]
-pub fn show(_notice: Notice) {}
+// ----- Windows: GPUI shows notifications there itself -----
+
+/// The notifications shown so far, by the tag GPUI gives back when one is clicked.
+#[cfg(windows)]
+#[derive(Default)]
+struct Shown(std::collections::HashMap<gpui::SharedString, Notice>);
+
+#[cfg(windows)]
+impl gpui::Global for Shown {}
+
+/// Says who the notifications are from, and waits for clicks on them.
+#[cfg(windows)]
+fn listen(cx: &mut App) {
+    cx.set_app_identity("Oreyard.Desktop", "Oreyard");
+    cx.on_system_notification_response(|response, cx| {
+        let Some(notice) = cx.default_global::<Shown>().0.remove(&response.tag) else {
+            return;
+        };
+        let action = match response.action_id.as_deref() {
+            Some("let-in") => notice.add_friend(),
+            _ => Some(notice.open()),
+        };
+        if let (Some(actions), Some(action)) = (ACTIONS.get(), action) {
+            let _ = actions.try_send(action);
+        }
+    });
+}
+
+/// Shows a notification.
+#[cfg(windows)]
+pub fn show(notice: Notice, cx: &mut App) {
+    // The same one again takes the place of the one before.
+    let tag = gpui::SharedString::from(format!("{}: {}", notice.server, notice.summary));
+    cx.show_system_notification(gpui::SystemNotification {
+        tag: tag.clone(),
+        title: notice.summary.clone().into(),
+        body: notice.body.clone().into(),
+        actions: if notice.let_in {
+            vec![gpui::SystemNotificationAction {
+                id: "let-in".into(),
+                label: "Add as friend".into(),
+            }]
+        } else {
+            Vec::new()
+        },
+    });
+    cx.default_global::<Shown>().0.insert(tag, notice);
+}

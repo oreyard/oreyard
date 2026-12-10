@@ -4,7 +4,7 @@ name: release
 # builds everything, and publishes it on GitHub with that version's CHANGELOG section as notes.
 # The app looks for releases here, so publishing one is what tells people to update.
 #
-# To try it without publishing, run the "ci" workflow by hand: it builds the same AppImage.
+# To try it without publishing, run the "ci" workflow by hand: it builds the same files.
 
 on:
   push:
@@ -53,6 +53,11 @@ jobs:
           name: appimage
           path: dist
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+
       - name: checksums
         run: cd dist && sha256sum * > SHA256SUMS
 
@@ -63,6 +68,9 @@ jobs:
             scripts/changelog-section.sh "${GITHUB_REF_NAME#v}"
             echo
             echo "## Install"
+            echo
+            echo "Windows: download the \`Setup.exe\` below and double-click it. If Windows says it"
+            echo "protected your PC, click More info → Run anyway."
             echo
             echo "Linux: download the \`.AppImage\` below, allow it to run (right-click → Properties →"
             echo "Executable), and double-click it."

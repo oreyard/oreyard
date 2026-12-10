@@ -440,7 +440,7 @@ impl Servers {
                 }
                 self.announced.insert(key, now);
             }
-            notify::show(notice);
+            notify::show(notice, cx);
         }
     }
 

@@ -1,5 +1,8 @@
 //! Oreyard Desktop: run Minecraft servers on your own PC.
 
+// On Windows, no black console window behind the app (kept in debug builds, for messages).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod commands;
 mod console_lines;
 #[cfg(target_os = "linux")]
@@ -7,9 +10,13 @@ mod desktop_entry;
 mod logo;
 mod notify;
 mod servers;
+#[cfg(windows)]
+mod title_bar;
 mod tray;
 mod updates;
 mod views;
+
+use std::rc::Rc;
 
 use gpui::{
     App, AppContext, Bounds, Entity, Global, QuitMode, TitlebarOptions, WindowBounds,
@@ -41,6 +48,7 @@ impl Global for HasTray {}
 
 /// What the tray, notifications and the system ask the app to do. They live on other
 /// threads, so they send these through a channel.
+#[derive(Clone)]
 pub enum AppAction {
     Show,
     /// Show a server on one of its tabs.
@@ -61,6 +69,11 @@ pub enum AppAction {
 }
 
 fn main() {
+    // Opened a second time: the Oreyard that's already there shows its window instead.
+    #[cfg(windows)]
+    if tray::show_if_open() {
+        return;
+    }
     // `Explicit`: closing the window doesn't quit, so servers keep running and the tray icon
     // brings the window back. Quitting goes through `quit`, which stops servers first.
     application()
@@ -71,14 +84,13 @@ fn main() {
             // The launcher, taskbar and window switcher show Oreyard's name and logo.
             #[cfg(target_os = "linux")]
             desktop_entry::install_in_background();
+            // The tray and notifications talk to the app through a channel.
+            let (sender, receiver) = async_channel::unbounded();
+            notify::init(sender.clone(), cx);
             let servers = cx.new(Servers::new);
             cx.set_global(AppServers(servers));
             open_window(cx);
 
-            // The tray and notifications run on their own threads and talk to the app
-            // through a channel.
-            let (sender, receiver) = async_channel::unbounded();
-            notify::init(sender.clone());
             // When the system asks the app to close (logging out, shutting down, Ctrl+C in a
             // terminal), quit the same safe way as the tray's Quit. Without this the servers
             // would be left running with nothing to stop them. A second signal while quitting
@@ -94,6 +106,16 @@ fn main() {
             cx.set_global(HasTray(tray.is_some()));
             // Keep the tray showing what's on. It's told only when what it shows changed.
             if let Some(tray) = tray {
+                let tray = Rc::new(tray);
+                #[cfg(windows)]
+                cx.on_app_quit({
+                    let tray = tray.clone();
+                    move |_cx| {
+                        tray.remove();
+                        async {}
+                    }
+                })
+                .detach();
                 let mut shown = TrayState::of(servers.read(cx));
                 cx.observe(&servers, move |servers, cx| {
                     let state = TrayState::of(servers.read(cx));
@@ -141,7 +163,11 @@ fn open_window(cx: &mut App) {
     };
     let servers = cx.global::<AppServers>().0.clone();
     let opened = cx.open_window(options, |window, cx| {
-        cx.new(|cx| Shell::new(servers, window, cx))
+        cx.new(|cx| {
+            #[cfg(windows)]
+            title_bar::make_dark(window, cx);
+            Shell::new(servers, window, cx)
+        })
     });
     if let Err(error) = opened {
         eprintln!("Couldn't open the window: {error}");
