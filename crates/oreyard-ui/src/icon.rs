@@ -16,6 +16,8 @@ pub enum IconName {
     Info,
     Play,
     Plus,
+    /// Safe: the world is backed up.
+    Shield,
     Stop,
 }
 
@@ -31,6 +33,7 @@ impl IconName {
             IconName::Info => "icons/info.svg",
             IconName::Play => "icons/play.svg",
             IconName::Plus => "icons/plus.svg",
+            IconName::Shield => "icons/shield.svg",
             IconName::Stop => "icons/stop.svg",
         }
     }

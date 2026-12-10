@@ -1,13 +1,23 @@
 //! The Backups tab: the world's safety net. One made every time the server stops, more by
 //! hand, and any of them can be put back.
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+use chrono::{Days, Local, NaiveDate, NaiveDateTime};
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement, SharedString, div, linear_color_stop,
+    linear_gradient, prelude::*, px, rgb,
+};
 use oreyard_core::BackupKind;
 use oreyard_ui::{Button, Card, Icon, IconName, Link, Theme};
 
 use crate::servers::Task;
 use crate::views::shell::{Confirm, Shell};
-use crate::views::{status, time};
+use crate::views::{scenery, status, time};
+
+/// The banner shows which of this many last days have a backup.
+const DAYS_SHOWN: usize = 14;
+/// The dark green (and, without a backup, dark gold) the banner's landscape fades into.
+const SAFE: u32 = 0x1e2b26;
+const UNSAFE: u32 = 0x2e281d;
 
 pub fn render(
     shell: &mut Shell,
@@ -26,43 +36,26 @@ pub fn render(
     let running = entry.is_running();
     let folder = servers.oreyard().map(|oreyard| oreyard.backups_dir(&name));
 
-    // The top card: is the world safe, and the button to make it safer now.
-    let title = match entry.backups.first() {
-        Some(_) => "Your world is safe",
-        None => "No backups yet",
-    };
+    let made: Vec<NaiveDateTime> = entry.backups.iter().map(|backup| backup.created).collect();
     let backing_up = entry.task == Some(Task::BackingUp);
     let servers_handle = shell.servers.clone();
     let server = name.clone();
-    let top = div()
-        .flex()
-        .items_center()
-        .gap_4()
-        .p_4()
-        .child(
-            // `min_w_0` lets the sentence wrap instead of pushing the button out of the card.
-            div().flex_1().min_w_0().flex().flex_col().gap_1().child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            ),
-        )
-        .child(
-            Button::new(
-                "backup-now",
-                if backing_up {
-                    "Backing up…"
-                } else {
-                    "Back up now"
-                },
-            )
-            .primary()
-            .disabled(busy)
-            .on_click(move |_event, _window, cx| {
-                servers_handle.update(cx, |servers, cx| servers.backup_now(&server, cx))
-            }),
-        );
+    let button = Button::new(
+        "backup-now",
+        if backing_up {
+            "Backing up…"
+        } else {
+            "Back up now"
+        },
+    )
+    .primary()
+    .large()
+    .icon(IconName::Shield)
+    .disabled(busy)
+    .on_click(move |_event, _window, cx| {
+        servers_handle.update(cx, |servers, cx| servers.backup_now(&server, cx))
+    });
+    let banner = banner(&made, button, &theme);
 
     let rows: Vec<AnyElement> = entry
         .backups
@@ -173,12 +166,13 @@ pub fn render(
         })
         .collect();
 
-    // One card: is the world safe (and a backup now) on top, every backup under it.
-    let list = Card::new()
-        .p_0()
-        .overflow_hidden()
-        .child(top)
-        .children(rows);
+    let list = (!rows.is_empty()).then(|| {
+        Card::new()
+            .p_0()
+            .overflow_hidden()
+            .children(rows)
+            .max_w(px(crate::views::friends::LIST_MAX_WIDTH))
+    });
 
     let open_folder = folder.map(|folder| {
         Link::new("open-backups", "Open the backups folder")
@@ -197,12 +191,164 @@ pub fn render(
         .overflow_y_scroll()
         .child(
             div()
-                .max_w(px(crate::views::friends::LIST_MAX_WIDTH))
                 .flex()
                 .flex_col()
-                .gap_3()
-                .child(list)
+                .gap_4()
+                .child(banner)
+                .children(list)
                 .children(open_folder),
         )
         .into_any_element()
+}
+
+/// The top of the page: is the world safe, which days have a backup, and the button to make
+/// one now. `made`: when each backup was made, newest first.
+fn banner(made: &[NaiveDateTime], button: Button, theme: &Theme) -> impl IntoElement + use<> {
+    let today = Local::now().date_naive();
+    let last = made.first();
+    let (color, shade, icon, title) = match last {
+        Some(_) => (theme.success, SAFE, IconName::Shield, "Your world is safe"),
+        None => (theme.busy, UNSAFE, IconName::Archive, "No backups yet"),
+    };
+    let words = div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_size(px(26.))
+                .font_weight(FontWeight::BOLD)
+                .child(title),
+        )
+        .children(last.map(|last| {
+            let ago = time::ago(time::timestamp_of(*last), time::now());
+            div()
+                .text_size(px(15.))
+                .text_color(theme.text.opacity(0.8))
+                .child(format!("Backed up {ago}"))
+        }));
+    let first_day = today - Days::new(DAYS_SHOWN as u64 - 1);
+    let days = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_4()
+        .pt(px(14.))
+        .pb(px(10.))
+        .rounded(theme.radius)
+        .bg(theme.background.opacity(0.85))
+        .child(
+            div().flex().gap(px(6.)).children(
+                days_with_backup(made, today)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, backed_up)| {
+                        let is_today = index == DAYS_SHOWN - 1;
+                        div()
+                            .size(px(22.))
+                            .rounded(px(6.))
+                            .border_2()
+                            .border_color(match (backed_up, is_today) {
+                                (true, true) => theme.text,
+                                (false, true) => theme.text_muted,
+                                (true, false) => theme.success,
+                                (false, false) => theme.surface_raised,
+                            })
+                            .when(backed_up, |day| day.bg(theme.success))
+                    }),
+            ),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_xs()
+                .text_color(theme.text.opacity(0.8))
+                .child(first_day.format("%-d %b").to_string())
+                .child("Today"),
+        );
+
+    div()
+        .relative()
+        .flex_none()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(color.opacity(0.4))
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(scenery::scenery(&scenery::DAY, 19, theme.radius)),
+        )
+        .child(
+            // Dark on the left, where the words are, and clearer towards the right.
+            div()
+                .relative()
+                .min_h(px(180.))
+                .p(px(28.))
+                .rounded(theme.radius)
+                .bg(linear_gradient(
+                    100.,
+                    linear_color_stop(rgb(shade), 0.2),
+                    linear_color_stop(theme.background.opacity(0.45), 1.),
+                ))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_6()
+                .child(
+                    div()
+                        .flex_grow(1.)
+                        .flex_shrink(1.)
+                        .flex_basis(px(340.))
+                        .flex()
+                        .items_center()
+                        .gap_6()
+                        .child(
+                            div()
+                                .size(px(72.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(18.))
+                                .bg(color)
+                                .child(Icon::new(icon).size(px(40.)).color(theme.accent_text)),
+                        )
+                        .child(words),
+                )
+                .child(days)
+                .child(button),
+        )
+}
+
+/// Which of the last days have a backup, oldest first, today last.
+fn days_with_backup(made: &[NaiveDateTime], today: NaiveDate) -> [bool; DAYS_SHOWN] {
+    let mut days = [false; DAYS_SHOWN];
+    for backup in made {
+        let ago = (today - backup.date()).num_days();
+        if let Ok(ago) = usize::try_from(ago)
+            && ago < DAYS_SHOWN
+        {
+            days[DAYS_SHOWN - 1 - ago] = true;
+        }
+    }
+    days
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_that_have_a_backup() {
+        let day = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+        let at = |d| day(d).and_hms_opt(21, 0, 0).unwrap();
+        // Today twice, two days ago, and one that's too long ago to show.
+        let days = days_with_backup(&[at(20), at(20), at(18), at(2)], day(20));
+        assert!(days[13] && !days[12] && days[11]);
+        assert_eq!(days.iter().filter(|day| **day).count(), 2);
+    }
 }
