@@ -860,10 +860,12 @@ impl Shell {
             scene.want(wanted, |shell| &mut shell.strip, cx);
             self.strip = scene;
             let people = home::people_on_the_strip(self, name, room, strip, window, cx);
+            // A strip that's only as high as the bar ends sharply: the page starts a bit below.
+            let top = strip + if strip < 100. { 10. } else { 0. };
             // The page's own size: what's left under the strip.
             let (width, height) = (
                 room.width - 2. * room.side(),
-                room.height - strip - room.side(),
+                room.height - top - room.side(),
             );
             let page = match self.page {
                 Page::Home => unreachable!("drawn above"),
@@ -883,7 +885,7 @@ impl Shell {
                         .absolute()
                         .left(px(room.side()))
                         .right(px(room.side()))
-                        .top(px(strip))
+                        .top(px(top))
                         .bottom(px(room.side()))
                         .flex()
                         .flex_col()
