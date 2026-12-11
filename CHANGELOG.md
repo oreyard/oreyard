@@ -24,6 +24,8 @@ style.
 
 - The logo is green.
 - Every page is simpler, with fewer words, and fits a smaller window.
+- Home's land fills the whole page. Who came today, your world and this PC are three small buttons at
+  the bottom; each opens what's behind it.
 - The charts of your PC's processor, memory and disk open from "This PC" on Home, and the logs are in
   the Console.
 - Notifications and sharing numbers moved to Settings.

@@ -1,43 +1,64 @@
-//! The card at the bottom of Home, in three parts: who came today, the world's numbers, and
-//! how the PC is doing (or, while the world sleeps, the last things said).
+//! The buttons at the bottom of Home, over the land: who came today, the world, and how the
+//! PC is doing (or, while the world sleeps, its last backup). Each opens what's behind it.
 
 use std::collections::VecDeque;
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, HighlightStyle, Hsla, SharedString, Stateful,
-    StyledText, div, prelude::*, px, transparent_black,
+    AnyElement, Context, Div, ElementId, FontWeight, HighlightStyle, Hsla, KeyDownEvent,
+    MouseButton, SharedString, Stateful, StyledText, deferred, div, prelude::*, px,
+    transparent_black,
 };
 use oreyard_core::{FeedItem, FeedKind, Timestamp};
-use oreyard_ui::{Avatar, Icon, IconName, Link, Theme, focus_ring, section_label, status_dot};
+use oreyard_ui::{Avatar, Icon, IconName, Link, Sky, Theme, focus_ring, section_label, status_dot};
 
 use crate::servers::ServerEntry;
 use crate::views::frame::Room;
 use crate::views::home::{Phase, capitalized, is_slow};
 use crate::views::pc::{self, gb, speed};
-use crate::views::people;
 use crate::views::shell::{Page, Shell};
 use crate::views::usage_chart::{self, Line};
 use crate::views::{status, time};
 
 /// How many readings the little lines show: the last two minutes.
 const SHOWN: usize = 60;
-/// Rows in each part.
+/// Rows in what opens.
 const ROWS: usize = 4;
-/// The first and the last space in a part, and its title.
-const AROUND: f32 = 66.;
-/// The low one, with one line in each part.
-const LOW: f32 = 84.;
+/// How high a button is.
+const BUTTON: f32 = 44.;
+/// A row in what opens.
+const ROW: f32 = 36.;
 
-/// How high the card is.
-pub fn height(room: &Room) -> f32 {
-    match room.low() || room.small() {
-        true => LOW,
-        false => AROUND + ROWS as f32 * row_height(room),
-    }
+/// What one of the buttons opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Opened {
+    Today,
+    World,
+    Pc,
 }
 
-fn row_height(room: &Room) -> f32 {
-    if room.height < 780. { 32. } else { 36. }
+/// How high the buttons are.
+pub fn height() -> f32 {
+    BUTTON
+}
+
+/// Something under what's open that closes it when it's clicked: over the land and the people,
+/// under the buttons. Nothing when nothing is open.
+pub fn catcher(shell: &Shell, cx: &Context<Shell>) -> Option<Stateful<Div>> {
+    shell.home_open?;
+    Some(
+        div()
+            .id("shelf-catcher")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|shell, _event, _window, cx| {
+                    shell.home_open = None;
+                    cx.notify();
+                }),
+            ),
+    )
 }
 
 pub fn render(
@@ -45,65 +66,259 @@ pub fn render(
     entry: &ServerEntry,
     phase: Phase,
     room: &Room,
+    sky: &Sky,
     now: Timestamp,
     cx: &Context<Shell>,
-) -> Div {
+) -> Stateful<Div> {
     let theme = *Theme::of(cx);
     let mut feed: Vec<&FeedItem> = entry.activity.feed_since(time::start_of_today()).collect();
     // It comes newest first.
     feed.reverse();
-    let card = div()
-        .size_full()
-        .flex()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.card);
-    if room.low() || room.small() {
-        return card
-            .child(low_today(entry, &feed, &theme).flex_grow(1.))
-            .child(low_world(entry, now, &theme).flex_grow(1.))
-            .child(match phase.is_off() {
-                true => low_backup(entry, now, &theme, cx),
-                false => low_pc(entry, phase, now, &theme, cx),
-            });
-    }
-    let row = row_height(room);
-    let said = last_said(entry);
-    let third = match phase.is_off() && !said.is_empty() {
-        true => chat(said, row, &theme, cx),
-        false => this_pc(shell, entry, phase, row, now, &theme, cx),
+    let open = shell.home_open;
+    let button = |which: Opened, label: Div| {
+        let body = match which {
+            Opened::Today => today(entry, &feed, now, &theme, cx),
+            Opened::World => world(shell, entry, now, &theme, cx),
+            Opened::Pc => vec![this_pc(shell, entry, phase, now, &theme, cx).into_any_element()],
+        };
+        let width = if which == Opened::Pc { 340. } else { 300. };
+        let popover = (open == Some(which)).then(|| {
+            deferred(
+                div()
+                    .id(SharedString::from(format!("opened-{which:?}")))
+                    .occlude()
+                    .absolute()
+                    .left_0()
+                    .bottom(px(BUTTON + 8.))
+                    .w(px(width))
+                    .px_4()
+                    .pt(px(14.))
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .shadow_lg()
+                    .text_color(theme.foreground)
+                    .children(body),
+            )
+            .with_priority(1)
+        });
+        pill(which, label, open == Some(which), sky, &theme, cx).children(popover)
     };
-    card.child(
-        part()
-            .flex_grow(1.46)
-            .children(today(entry, &feed, row, now, &theme, cx)),
-    )
-    .child(
-        part()
-            .flex_grow(1.)
-            .border_l_1()
-            .border_color(theme.border)
-            .children(world(shell, entry, row, now, &theme, cx)),
-    )
-    .child(
-        part()
-            .flex_grow(1.2)
-            .border_l_1()
-            .border_color(theme.border)
-            .child(third),
-    )
+    let today_label = today_label(entry, &feed, now, sky);
+    let world_label = world_label(shell, entry, phase, room, now, sky);
+    let third = match phase.is_off() {
+        true => backup_pill(entry, now, sky, &theme, cx),
+        false => button(Opened::Pc, pc_label(entry, phase, now, &theme)),
+    };
+    div()
+        .id("shelf")
+        .flex()
+        .items_center()
+        .gap_2()
+        .on_key_down(cx.listener(|shell, event: &KeyDownEvent, _window, cx| {
+            if event.keystroke.key == "escape" && shell.home_open.is_some() {
+                shell.home_open = None;
+                cx.notify();
+                cx.stop_propagation();
+            }
+        }))
+        .child(button(Opened::Today, today_label))
+        .child(button(Opened::World, world_label))
+        .child(third)
 }
 
-/// A third of the card.
-fn part() -> Div {
+/// One of the buttons over the land.
+fn pill(
+    which: Opened,
+    label: Div,
+    open: bool,
+    sky: &Sky,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> Stateful<Div> {
+    let chevron = if open {
+        IconName::Down
+    } else {
+        IconName::Right
+    };
+    base(
+        ElementId::from(SharedString::from(format!("pill-{which:?}"))),
+        label,
+        chevron,
+        open,
+        sky,
+        theme,
+    )
+    .on_click(cx.listener(move |shell, _event, _window, cx| {
+        shell.home_open = match shell.home_open == Some(which) {
+            true => None,
+            false => Some(which),
+        };
+        cx.notify();
+    }))
+}
+
+fn base(
+    id: ElementId,
+    label: Div,
+    chevron: IconName,
+    open: bool,
+    sky: &Sky,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let ring = focus_ring(theme);
+    let wash = sky.selected;
     div()
-        .flex_basis(px(0.))
+        .id(id)
+        .relative()
+        .h(px(BUTTON))
         .min_w_0()
-        .px_5()
-        .pt(px(18.))
+        .pl(px(10.))
+        .pr(px(12.))
         .flex()
-        .flex_col()
+        .items_center()
+        .gap(px(10.))
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(sky.line)
+        .bg(if open { theme.popover } else { sky.panel })
+        .text_color(sky.foreground)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .tab_index(0)
+        .hover(move |style| style.bg(wash))
+        .active(|style| style.top(px(1.)))
+        .focus_visible(move |style| style.shadow(ring))
+        .child(label)
+        .child(Icon::new(chevron).size(px(14.)).color(sky.muted))
+}
+
+/// "4 came today", with their faces; or who was here last.
+fn today_label(entry: &ServerEntry, feed: &[&FeedItem], now: Timestamp, sky: &Sky) -> Div {
+    let came: Vec<String> = came_today(entry, feed)
+        .into_iter()
+        .map(|came| came.player)
+        .collect();
+    let label = div().flex().items_center().gap(px(10.));
+    if !came.is_empty() {
+        let words = match came.len() {
+            1 => "1 came today".to_string(),
+            many => format!("{many} came today"),
+        };
+        return label.child(faces(&came)).child(words);
+    }
+    let before = entry.activity.players_by_last_seen();
+    match before.first() {
+        Some((_, record)) => {
+            let names: Vec<String> = before
+                .iter()
+                .take(3)
+                .map(|(name, _)| name.to_string())
+                .collect();
+            label.child(faces(&names)).child(format!(
+                "Last here {}",
+                time::ago_short(record.last_seen, now)
+            ))
+        }
+        None => label
+            .child(Icon::new(IconName::Person).size(px(16.)).color(sky.muted))
+            .child("Nobody yet"),
+    }
+}
+
+/// Up to three faces, side by side. No names on them: the whole button is one thing to press.
+fn faces(names: &[String]) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .gap_1()
+        .children(names.iter().take(3).map(|name| Avatar::new(name, 20.)))
+}
+
+/// "Day 31 · 137 h together".
+fn world_label(
+    shell: &Shell,
+    entry: &ServerEntry,
+    phase: Phase,
+    room: &Room,
+    now: Timestamp,
+    sky: &Sky,
+) -> Div {
+    let day = shell
+        .facts
+        .as_ref()
+        .and_then(|facts| facts.world.day)
+        .unwrap_or(1);
+    let icon = match phase {
+        Phase::Off | Phase::Problem => IconName::Moon,
+        _ => IconName::Sun,
+    };
+    let together = (entry.activity.total_play_secs(now) >= 60 && !room.small())
+        .then(|| format!(" · {} together", played(entry, now)));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(Icon::new(icon).size(px(16.)).color(sky.muted))
+        .child(format!("Day {day}{}", together.unwrap_or_default()))
+}
+
+/// "This PC: smooth".
+fn pc_label(entry: &ServerEntry, phase: Phase, now: Timestamp, theme: &Theme) -> Div {
+    let label = div().flex().items_center().gap(px(10.));
+    match pace(entry, phase, now, theme) {
+        Some((word, color)) => label
+            .child(status_dot(color))
+            .child(format!("This PC: {}", word.to_lowercase())),
+        None => label
+            .child(Icon::new(IconName::Server).size(px(16.)))
+            .child("This PC"),
+    }
+}
+
+/// While the world sleeps: when it was last backed up. Opens Backups.
+fn backup_pill(
+    entry: &ServerEntry,
+    now: Timestamp,
+    sky: &Sky,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> Stateful<Div> {
+    let (icon, color, words) = match entry.backups.first() {
+        Some(backup) => (
+            IconName::Shield,
+            theme.live,
+            format!(
+                "Backed up {}",
+                time::ago_short(time::timestamp_of(backup.created), now)
+            ),
+        ),
+        None => (
+            IconName::ShieldEmpty,
+            theme.busy,
+            "No backup yet".to_string(),
+        ),
+    };
+    let label = div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(Icon::new(icon).size(px(16.)).color(color))
+        .child(words);
+    base(
+        "pill-backups".into(),
+        label,
+        IconName::Right,
+        false,
+        sky,
+        theme,
+    )
+    .on_click(cx.listener(|shell, _event, _window, cx| shell.show(Page::Backups, cx)))
 }
 
 /// A part's title, and something at its right end.
@@ -270,7 +485,6 @@ fn sentence(player: &str, what: &str, color: Hsla) -> StyledText {
 fn today(
     entry: &ServerEntry,
     feed: &[&FeedItem],
-    row: f32,
     now: Timestamp,
     theme: &Theme,
     cx: &Context<Shell>,
@@ -280,7 +494,7 @@ fn today(
         let before = entry.activity.players_by_last_seen();
         let nobody = before.is_empty().then(|| {
             div()
-                .h(px(row))
+                .h(px(ROW))
                 .flex()
                 .items_center()
                 .text_color(theme.muted_foreground)
@@ -297,7 +511,7 @@ fn today(
             .chain(nobody)
             .chain(before.into_iter().take(ROWS).map(|(player, record)| {
                 let when = capitalized(&time::ago_short(record.last_seen, now));
-                person(player, "", when, row, theme, cx)
+                person(player, "", when, ROW, theme, cx)
             }))
             .collect();
     }
@@ -316,7 +530,7 @@ fn today(
                 Some(secs) => ("played", time::duration(secs)),
                 None => ("came", time::clock(came.time)),
             };
-            person(&came.player, what, when, row, theme, cx)
+            person(&came.player, what, when, ROW, theme, cx)
         }))
         .collect()
 }
@@ -325,7 +539,6 @@ fn today(
 fn world(
     shell: &Shell,
     entry: &ServerEntry,
-    row: f32,
     now: Timestamp,
     theme: &Theme,
     cx: &Context<Shell>,
@@ -350,7 +563,7 @@ fn world(
         .and_then(|facts| facts.size_bytes)
         .map_or("–".to_string(), status::size);
     let (backup, color) = backed_up(entry, now, theme);
-    let last_backup = line("last-backup", row, theme)
+    let last_backup = line("last-backup", ROW, theme)
         .justify_between()
         .child(
             div()
@@ -369,9 +582,9 @@ fn world(
         .on_click(cx.listener(|shell, _event, _window, cx| shell.show(Page::Backups, cx)));
     vec![
         head("Your world", age, cx).into_any_element(),
-        fact(row, "Played together", played(entry, now), theme).into_any_element(),
-        fact(row, "In the game", format!("Day {day}"), theme).into_any_element(),
-        fact(row, "Size", size, theme).into_any_element(),
+        fact(ROW, "Played together", played(entry, now), theme).into_any_element(),
+        fact(ROW, "In the game", format!("Day {day}"), theme).into_any_element(),
+        fact(ROW, "Size", size, theme).into_any_element(),
         last_backup.into_any_element(),
     ]
 }
@@ -395,54 +608,18 @@ fn played(entry: &ServerEntry, now: Timestamp) -> String {
     }
 }
 
-/// The last things said, oldest first.
-fn last_said(entry: &ServerEntry) -> Vec<(&FeedItem, &str)> {
-    let mut said: Vec<(&FeedItem, &str)> = entry
-        .activity
-        .feed_since(0)
-        .filter_map(|item| match &item.kind {
-            FeedKind::Chat(text) => Some((item, text.as_str())),
-            _ => None,
-        })
-        .take(ROWS)
-        .collect();
-    // They came newest first.
-    said.reverse();
-    said
-}
-
-fn chat(said: Vec<(&FeedItem, &str)>, row: f32, theme: &Theme, cx: &Context<Shell>) -> Div {
-    let lines = said.into_iter().enumerate().map(|(index, (item, text))| {
-        line(("said", index), row, theme)
-            .child(Avatar::new(&item.player, 24.))
-            .child(div().flex_1().min_w_0().truncate().child(text.to_string()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(time::clock(item.time)),
-            )
-            .on_click(cx.listener(|shell, _event, _window, cx| shell.show(Page::Chat, cx)))
-    });
-    div().child(head("Chat", None, cx)).children(lines)
-}
-
-/// Whether it runs well, in a word.
-fn pace(entry: &ServerEntry, phase: Phase, now: Timestamp, theme: &Theme) -> Option<Div> {
-    let (word, color) = match phase {
-        Phase::On if is_slow(entry, now) => ("Slow", theme.busy),
-        Phase::On => ("Smooth", theme.live),
-        _ => return None,
-    };
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .font_weight(FontWeight::MEDIUM)
-            .child(status_dot(color))
-            .child(word),
-    )
+/// Whether it runs well, in a word, and its colour.
+fn pace(
+    entry: &ServerEntry,
+    phase: Phase,
+    now: Timestamp,
+    theme: &Theme,
+) -> Option<(&'static str, Hsla)> {
+    match phase {
+        Phase::On if is_slow(entry, now) => Some(("Slow", theme.busy)),
+        Phase::On => Some(("Smooth", theme.live)),
+        _ => None,
+    }
 }
 
 /// How the PC is doing: three little lines, and the way to the logs.
@@ -450,7 +627,6 @@ fn this_pc(
     shell: &Shell,
     entry: &ServerEntry,
     phase: Phase,
-    row: f32,
     now: Timestamp,
     theme: &Theme,
     cx: &Context<Shell>,
@@ -485,7 +661,7 @@ fn this_pc(
                 SHOWN,
                 transparent_black(),
             );
-            line(id, row, theme)
+            line(id, ROW, theme)
                 .child(
                     div()
                         .w(px(76.))
@@ -524,7 +700,16 @@ fn this_pc(
     div()
         .child(head(
             "This PC",
-            pace(entry, phase, now, theme).map(IntoElement::into_any_element),
+            pace(entry, phase, now, theme).map(|(word, color)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(status_dot(color))
+                    .child(word)
+                    .into_any_element()
+            }),
             cx,
         ))
         .child(metric(
@@ -549,7 +734,7 @@ fn this_pc(
             false,
         ))
         .child(
-            line("Logs", row, theme)
+            line("Logs", ROW, theme)
                 .justify_between()
                 .child(div().text_color(theme.muted_foreground).child("Logs"))
                 .child(
@@ -567,110 +752,6 @@ fn of<T>(readings: &VecDeque<T>, value: fn(&T) -> Option<f32>) -> Vec<Option<f32
         .skip(readings.len().saturating_sub(SHOWN))
         .map(value)
         .collect()
-}
-
-/// A part of the low card: what it is, over one line.
-fn low(title: &'static str, body: impl IntoElement, theme: &Theme) -> Div {
-    div()
-        .flex_basis(px(0.))
-        .flex_grow(1.)
-        .min_w_0()
-        .px(px(18.))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(6.))
-        .child(div().text_color(theme.muted_foreground).child(title))
-        .child(
-            div()
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .text_size(px(16.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(body),
-        )
-}
-
-fn low_today(entry: &ServerEntry, feed: &[&FeedItem], theme: &Theme) -> Div {
-    let came: Vec<String> = came_today(entry, feed)
-        .into_iter()
-        .map(|came| came.player)
-        .collect();
-    let (title, names) = match came.is_empty() {
-        false => ("Came today", came),
-        true => (
-            "Last here",
-            entry
-                .activity
-                .players_by_last_seen()
-                .into_iter()
-                .map(|(player, _)| player.to_string())
-                .collect(),
-        ),
-    };
-    let faces = people::faces(&names, 24., 5, theme);
-    low(
-        title,
-        faces.unwrap_or_else(|| div().child("Nobody yet")),
-        theme,
-    )
-}
-
-fn low_world(entry: &ServerEntry, now: Timestamp, theme: &Theme) -> Div {
-    low("Played together", played(entry, now), theme)
-        .border_l_1()
-        .border_color(theme.border)
-}
-
-fn low_pc(
-    entry: &ServerEntry,
-    phase: Phase,
-    now: Timestamp,
-    theme: &Theme,
-    cx: &Context<Shell>,
-) -> Stateful<Div> {
-    let memory = entry
-        .usage
-        .back()
-        .copied()
-        .flatten()
-        .map(|usage| usage.memory_mb);
-    let state = pace(entry, phase, now, theme).unwrap_or_else(|| {
-        div().child(match memory {
-            Some(memory) => gb(memory),
-            None => "–".to_string(),
-        })
-    });
-    low_button("this-pc", low("This PC", state, theme), theme)
-        .on_click(cx.listener(|shell, _event, window, cx| pc::open(shell, window, cx)))
-}
-
-/// With the world off this PC has nothing to do, so its place goes to the last backup.
-fn low_backup(
-    entry: &ServerEntry,
-    now: Timestamp,
-    theme: &Theme,
-    cx: &Context<Shell>,
-) -> Stateful<Div> {
-    let (backup, color) = backed_up(entry, now, theme);
-    let backup = div().text_color(color).child(backup);
-    low_button("last-backup", low("Last backup", backup, theme), theme)
-        .on_click(cx.listener(|shell, _event, _window, cx| shell.show(Page::Backups, cx)))
-}
-
-/// The last part of the low shelf, which can be pressed.
-fn low_button(id: &'static str, part: Div, theme: &Theme) -> Stateful<Div> {
-    let wash = theme.hover;
-    let ring = focus_ring(theme);
-    part.id(id)
-        .border_l_1()
-        .border_color(theme.border)
-        .rounded_r(theme.radius)
-        .cursor_pointer()
-        .tab_index(0)
-        .hover(move |style| style.bg(wash))
-        .focus_visible(move |style| style.shadow(ring))
 }
 
 #[cfg(test)]

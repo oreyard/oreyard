@@ -17,10 +17,10 @@ use crate::views::{camp, people, shelf, status, time};
 const WORLD_KEPT_FOR: i64 = 30;
 /// Lag this recent makes the world "Slow".
 const LAG_SHOWN_FOR: i64 = 5 * 60;
-/// How much of the ground shows between the grass and the card, on a page of the usual height
-/// and on a low one.
-const GROUND: f32 = 111.;
-const GROUND_LOW: f32 = 68.;
+/// How much of the ground shows between the grass and the buttons at the bottom, on a page of
+/// the usual height and on a low one.
+const GROUND: f32 = 84.;
+const GROUND_LOW: f32 = 52.;
 /// At most this many faces of who was there the last time.
 const FACES: usize = 8;
 
@@ -107,7 +107,7 @@ pub fn render(
     let can_say = phase == Phase::On && camp::friends(&here).0 > 0;
     let paint = land::paint_for(entry, &theme);
 
-    let shelf_height = shelf::height(room);
+    let shelf_height = shelf::height();
     let under = room.side() + shelf_height + if room.low() { GROUND_LOW } else { GROUND };
     let wanted = Wanted {
         view: View::Home { under },
@@ -131,13 +131,15 @@ pub fn render(
         return div().into_any_element();
     };
     let hello = hello(shell, entry, phase, &here, room, sky, now, cx);
-    let shelf = shelf::render(shell, entry, phase, room, now, cx);
+    let catcher = shelf::catcher(shell, cx);
+    let shelf = shelf::render(shell, entry, phase, room, sky, now, cx);
     div()
         .absolute()
         .inset_0()
         .children(picture)
         .children(crowd)
         .child(hello)
+        .children(catcher)
         .child(
             div()
                 .absolute()
@@ -145,6 +147,7 @@ pub fn render(
                 .right(px(room.side()))
                 .bottom(px(room.side()))
                 .h(px(shelf_height))
+                .flex()
                 .child(shelf),
         )
         .into_any_element()

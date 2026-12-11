@@ -23,7 +23,7 @@ use crate::views::land::{self, Scene, View, Wanted};
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{
     backups, camp, chat_page, console_page, delete_dialog, friends, home, pc, people, settings,
-    theme_page, time,
+    shelf, theme_page, time,
 };
 
 /// The pages of a world.
@@ -106,6 +106,8 @@ pub struct Shell {
     pub(crate) strip: Scene,
     /// The PC's charts are open.
     pub(crate) pc_open: bool,
+    /// Which of the buttons at the bottom of Home is open.
+    pub(crate) home_open: Option<shelf::Opened>,
     pub(crate) chat_list: ListState,
     pub(crate) chat_shown: Option<chat_page::Shown>,
     /// The Friends tab's name box.
@@ -233,6 +235,7 @@ impl Shell {
             land: Scene::default(),
             strip: Scene::default(),
             pc_open: false,
+            home_open: None,
             chat_list: {
                 // Like a messenger: starts at the newest, and follows new ones while at the
                 // bottom.
@@ -584,6 +587,7 @@ impl Shell {
     pub(crate) fn select(&mut self, name: String, cx: &mut Context<Shell>) {
         self.selected = Some(name);
         self.confirm = None;
+        self.home_open = None;
         cx.notify();
     }
 
@@ -612,6 +616,7 @@ impl Shell {
 
     pub(crate) fn show(&mut self, page: Page, cx: &mut Context<Shell>) {
         self.page = page;
+        self.home_open = None;
         if let Some(part) = page.used() {
             self.servers.read(cx).used(part);
         }

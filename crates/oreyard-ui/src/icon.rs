@@ -64,6 +64,10 @@ pub enum IconName {
     Send,
     /// Settings.
     Sliders,
+    /// The world is on: day in the game.
+    Sun,
+    /// The world is off: night.
+    Moon,
     /// The console.
     Terminal,
     /// Only the people at home can reach it.
@@ -116,6 +120,8 @@ impl IconName {
             IconName::Sliders => "icons/sliders.svg",
             IconName::Terminal => "icons/terminal.svg",
             IconName::Wifi => "icons/wifi.svg",
+            IconName::Sun => "icons/sun.svg",
+            IconName::Moon => "icons/moon.svg",
         }
     }
 }

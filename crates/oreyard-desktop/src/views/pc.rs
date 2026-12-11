@@ -19,6 +19,7 @@ const MB: f32 = 1024. * 1024.;
 
 pub fn open(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
     shell.pc_open = true;
+    shell.home_open = None;
     window.focus(&shell.dialog_focus, cx);
     cx.notify();
 }
