@@ -3,6 +3,7 @@
 use gpui::{App, ClickEvent, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use crate::Theme;
+use crate::control::Control;
 
 type OnStep = std::rc::Rc<dyn Fn(i32, &ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -48,36 +49,41 @@ impl RenderOnce for Stepper {
         let theme = *Theme::of(cx);
         let side = |label: &'static str, step: i32, enabled: bool| {
             let on_step = self.on_step.clone();
-            let hover = theme.border;
+            let (wash, bright) = (theme.selected, theme.foreground);
             div()
                 .id((self.id.clone(), if step < 0 { "minus" } else { "plus" }))
-                .size(px(32.))
+                .w(px(36.))
+                .h(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
-                .bg(theme.secondary)
+                .rounded(px(7.))
                 .text_size(px(16.))
-                .when(!enabled, |side| side.opacity(0.4))
-                .when(enabled, |side| {
-                    side.cursor_pointer().hover(move |style| style.bg(hover))
-                })
+                .text_color(theme.muted_foreground)
+                .when(!enabled, |side| side.opacity(0.5))
                 .when_some(on_step.filter(|_| enabled), |side, on_step| {
-                    side.on_click(move |event, window, cx| on_step(step, event, window, cx))
+                    side.control(&theme)
+                        .hover(move |style| style.bg(wash).text_color(bright))
+                        .on_click(move |event, window, cx| on_step(step, event, window, cx))
                 })
                 .child(label)
         };
+        // One box, as high as a row of choices.
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .p(px(3.))
+            .rounded(theme.radius_small)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.hover)
             .child(side("−", -1, self.can_lower))
             .child(
                 div()
-                    .min_w(px(56.))
-                    .flex()
-                    .justify_center()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .min_w(px(48.))
+                    .text_center()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(self.value.clone()),
             )
             .child(side("+", 1, self.can_raise))

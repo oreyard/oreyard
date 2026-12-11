@@ -338,6 +338,11 @@ impl Theme {
         self.font.into()
     }
 
+    /// A part of a bar that's somebody else's: the memory other programs use.
+    pub fn taken(&self) -> Hsla {
+        blend(self.secondary, self.foreground, 0.28)
+    }
+
     /// Partway (`t` from 0 to 1) from this theme to another.
     fn toward(&self, to: &Theme, t: f32) -> Theme {
         let mix = |a, b| blend(a, b, t);
@@ -386,11 +391,12 @@ impl Global for Changing {}
 /// Puts a theme on the whole app, the colours flowing from the old one to the new.
 pub fn wear(id: ThemeId, cx: &mut App) {
     let (from, to) = (*Theme::of(cx), id.theme());
+    // A change that hasn't got going yet must not go on after this one.
+    cx.default_global::<Changing>().0 = None;
     if from == to {
         return;
     }
     if cx.reduce_motion() {
-        cx.default_global::<Changing>().0 = None;
         cx.set_global(to);
         cx.refresh_windows();
         return;
