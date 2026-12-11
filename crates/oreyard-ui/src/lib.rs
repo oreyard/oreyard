@@ -38,7 +38,7 @@ mod toast;
 mod tooltip;
 
 pub use assets::Assets;
-pub use avatar::{Avatar, color_of, face_blocks, set_face};
+pub use avatar::{Avatar, color_of, face_blocks, figure, set_face, set_figure};
 pub use badge::Badge;
 pub use button::Button;
 pub use card::Card;

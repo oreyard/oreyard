@@ -16,7 +16,7 @@ use image::RgbaImage;
 
 use canvas::{Canvas, from_bytes, mix, round};
 use palette::Palette;
-pub use person::{clothes, little_person};
+pub use person::{PERSON, clothes, dressed, little_person};
 use scene::{CampFire, Castle, Kind, Ore, Scene, Tree};
 
 /// Which land: each theme of the app has its own sky and ground.

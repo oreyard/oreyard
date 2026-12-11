@@ -14,7 +14,7 @@ use gpui::{
     Pixels, RenderImage, Rgba, Task, Window, div, ease_out_quint, img, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
-use oreyard_land::{Land, Paint, Place};
+use oreyard_land::{Land, PERSON, Paint, Place};
 use oreyard_ui::{Theme, ThemeId, face_blocks};
 
 use crate::servers::ServerEntry;
@@ -346,30 +346,62 @@ fn blown_up(picture: &RgbaImage, dot: u32, width: u32, height: u32) -> Arc<Rende
     Arc::new(RenderImage::new([Frame::new(big)]))
 }
 
-/// The little people drawn so far, by face, by which side the fire is on, and by size.
+/// The little people drawn so far: by their skin or face, which side the fire is on, and
+/// how many real pixels high.
 #[derive(Default)]
-struct People(HashMap<(usize, i8, u32), Arc<RenderImage>>);
+struct People(HashMap<(bool, usize, i8, u32), Arc<RenderImage>>);
 
 impl Global for People {}
 
-/// Somebody, `tall` pixels high. `lit`: the fire is on their left (-1), right (1) or nowhere.
+/// Somebody standing, `tall` high, in their own skin if it's known. `lit`: where the fire is,
+/// below 0 left, above 0 right, 0 nowhere.
 pub fn little_person(name: &str, tall: f32, lit: i8, window: &Window, cx: &mut App) -> Div {
-    let dot = ((tall / 16.) * window.scale_factor()).round().max(1.) as u32;
+    let scale = window.scale_factor();
+    let height = ((tall * scale).round() as u32).max(PERSON.1);
+    let width = height * PERSON.0 / PERSON.1;
+    let figure = oreyard_ui::figure(name, cx);
     let (face_id, face) = face_blocks(name, cx);
+    let key = match &figure {
+        Some((number, _)) => (true, *number, lit, height),
+        None => (false, face_id, lit, height),
+    };
     let image = cx
         .default_global::<People>()
         .0
-        .entry((face_id, lit, dot))
+        .entry(key)
         .or_insert_with(|| {
-            let (shirt, legs) = oreyard_land::clothes(name);
-            let picture = oreyard_land::little_person(&face, shirt, legs, lit);
-            blown_up(&picture, dot, 8 * dot, 16 * dot)
+            let picture = match &figure {
+                Some((_, figure)) => oreyard_land::dressed(figure, lit),
+                None => {
+                    let (shirt, legs) = oreyard_land::clothes(name);
+                    oreyard_land::little_person(&face, shirt, legs, lit)
+                }
+            };
+            stretched(&picture, width, height)
         })
         .clone();
     div()
         .w(px(tall / 2.))
         .h(px(tall))
         .child(img(image).size_full().object_fit(ObjectFit::Fill))
+}
+
+/// The picture made this many real pixels big, every dot a sharp square (some a pixel wider
+/// than others when it doesn't go evenly); blue first, as GPUI wants.
+fn stretched(picture: &RgbaImage, width: u32, height: u32) -> Arc<RenderImage> {
+    let (dots_wide, dots_high) = picture.dimensions();
+    let mut big = RgbaImage::new(width, height);
+    for (y, row) in big.rows_mut().enumerate() {
+        for (x, pixel) in row.enumerate() {
+            let at =
+                |place: usize, dots: u32, size: u32| (place as u32 * dots / size).min(dots - 1);
+            let [red, green, blue, alpha] = picture
+                .get_pixel(at(x, dots_wide, width), at(y, dots_high, height))
+                .0;
+            pixel.0 = [blue, green, red, alpha];
+        }
+    }
+    Arc::new(RenderImage::new([Frame::new(big)]))
 }
 
 #[cfg(test)]

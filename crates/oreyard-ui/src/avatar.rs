@@ -149,6 +149,40 @@ pub fn set_face(name: &str, png: &[u8], cx: &mut App) -> bool {
     true
 }
 
+/// Gives a player's whole figure from the front (a PNG of 16 by 32), to stand on the land in
+/// their own skin. Gives back whether it's one.
+pub fn set_figure(name: &str, png: &[u8], cx: &mut App) -> bool {
+    let Ok(picture) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
+        return false;
+    };
+    let picture = picture.to_rgba8();
+    if picture.dimensions() != (16, 32) {
+        return false;
+    }
+    let figures = cx.default_global::<Figures>();
+    figures.1 += 1;
+    let number = figures.1;
+    figures
+        .0
+        .insert(name.to_lowercase(), (number, Arc::new(picture)));
+    true
+}
+
+/// A player's whole figure, if their skin is known; and a number that's another one when it
+/// changes.
+pub fn figure(name: &str, cx: &mut App) -> Option<(usize, Arc<RgbaImage>)> {
+    cx.default_global::<Figures>()
+        .0
+        .get(&name.to_lowercase())
+        .cloned()
+}
+
+/// Everyone's figure whose skin is known, by name, and how many were ever given.
+#[derive(Default)]
+struct Figures(HashMap<String, (usize, Arc<RgbaImage>)>, usize);
+
+impl Global for Figures {}
+
 /// A player's face as colours, block by block, row by row from the top; and a number that's
 /// another one when their face is.
 pub fn face_blocks(name: &str, cx: &mut App) -> (usize, [[u8; 3]; 64]) {

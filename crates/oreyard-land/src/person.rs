@@ -1,4 +1,5 @@
-//! The little people who stand on the land: a friend's real face on a small body of our own.
+//! The little people who stand on the land: in their own Minecraft skin, or with their real face
+//! on clothes of our own.
 
 use image::{Rgba, RgbaImage};
 
@@ -46,44 +47,52 @@ pub fn clothes(name: &str) -> ([u8; 3], [u8; 3]) {
     (to_bytes(SHIRTS[shirt]), to_bytes(LEGS[legs]))
 }
 
-/// One person, 8 dots wide and 16 high, see-through around. `face` is read row by row.
-/// `lit_from` is where the fire is: below 0 left, above 0 right, 0 nowhere.
+/// How big a person is in dots: a Minecraft player seen from the front.
+pub const PERSON: (u32, u32) = (16, 32);
+
+/// One person, 16 dots wide and 32 high, see-through around: their real face on clothes of our
+/// own, for somebody whose skin isn't known. `face` is read row by row. `lit_from` is where the
+/// fire is: below 0 left, above 0 right, 0 nowhere.
 pub fn little_person(
     face: &[[u8; 3]; 64],
     shirt: [u8; 3],
     legs: [u8; 3],
     lit_from: i8,
 ) -> RgbaImage {
-    let mut person = Person(RgbaImage::new(8, 16));
+    let mut person = Person(RgbaImage::new(PERSON.0, PERSON.1));
     for (place, color) in (0..).zip(face) {
-        person.rect(place % 8, place / 8, 1, 1, from_bytes(*color));
+        person.rect(4 + place % 8, place / 8, 1, 1, from_bytes(*color));
     }
     let (skin, shirt, legs) = (skin(face), from_bytes(shirt), from_bytes(legs));
-    let darker = |color| mix(color, BLACK, 0.22);
+    let darker = |color, amount| mix(color, BLACK, amount);
 
-    // The shirt, with a shadow under the chin and down the right side.
-    person.rect(2, 8, 4, 4, shirt);
-    person.rect(2, 8, 4, 1, darker(shirt));
-    person.rect(1, 8, 1, 3, mix(shirt, WHITE, 0.14));
-    person.rect(6, 8, 1, 3, darker(shirt));
-    person.rect(5, 9, 1, 3, darker(shirt));
-    // The hands.
-    person.rect(1, 11, 1, 1, skin);
-    person.rect(6, 11, 1, 1, mix(skin, BLACK, 0.12));
-    // The legs and shoes.
-    person.rect(2, 12, 2, 3, legs);
-    person.rect(4, 12, 2, 3, darker(legs));
-    person.rect(3, 12, 1, 1, darker(legs));
-    person.rect(2, 15, 2, 1, mix(legs, BLACK, 0.45));
-    person.rect(4, 15, 2, 1, mix(legs, BLACK, 0.55));
-
-    if lit_from != 0 {
-        // `out` counts in from the side the fire is on.
-        let column = |out| if lit_from < 0 { out } else { 7 - out };
-        for (out, top, height, amount) in [(0, 1, 7, 0.4), (1, 8, 3, 0.4), (2, 13, 2, 0.25)] {
-            person.warm(column(out), top, height, amount);
-        }
+    // The shirt, with a shadow under the chin and down its right side.
+    person.rect(4, 8, 8, 12, shirt);
+    person.rect(4, 8, 8, 1, darker(shirt, 0.22));
+    person.rect(11, 9, 1, 11, darker(shirt, 0.12));
+    person.rect(4, 9, 1, 11, mix(shirt, WHITE, 0.1));
+    // The arms: short sleeves, then the skin; the inner side in the shade.
+    for (x, inner) in [(0, 3), (12, 12)] {
+        person.rect(x, 8, 4, 4, shirt);
+        person.rect(x, 12, 4, 8, skin);
+        person.rect(inner, 8, 1, 4, darker(shirt, 0.18));
+        person.rect(inner, 12, 1, 8, darker(skin, 0.12));
     }
+    // The legs and shoes.
+    person.rect(4, 20, 4, 12, legs);
+    person.rect(8, 20, 4, 12, darker(legs, 0.18));
+    person.rect(7, 20, 2, 1, darker(legs, 0.3));
+    person.rect(4, 30, 4, 2, darker(legs, 0.5));
+    person.rect(8, 30, 4, 2, darker(legs, 0.58));
+    person.lit(lit_from);
+    person.0
+}
+
+/// Somebody in their own skin: `figure` is their whole figure from the front (see the core's
+/// `FIGURE`), with the fire's light on it.
+pub fn dressed(figure: &RgbaImage, lit_from: i8) -> RgbaImage {
+    let mut person = Person(figure.clone());
+    person.lit(lit_from);
     person.0
 }
 
@@ -113,12 +122,28 @@ impl Person {
         }
     }
 
-    /// The fire's light on a few dots below each other.
-    fn warm(&mut self, x: u32, y: u32, height: u32, amount: f32) {
-        for row in y..y + height {
-            let Rgba([red, green, blue, _]) = *self.0.get_pixel(x, row);
-            let warm = mix(from_bytes([red, green, blue]), hex(0xffb45a), amount);
-            self.rect(x, row, 1, 1, warm);
+    /// The fire's light on the side that faces it: the outermost dot of each row, and a little
+    /// on the one next to it.
+    fn lit(&mut self, from: i8) {
+        if from == 0 {
+            return;
+        }
+        let (width, height) = self.0.dimensions();
+        for row in 0..height {
+            let columns: Vec<u32> = match from < 0 {
+                true => (0..width).collect(),
+                false => (0..width).rev().collect(),
+            };
+            let solid: Vec<u32> = columns
+                .into_iter()
+                .filter(|&x| self.0.get_pixel(x, row).0[3] > 0)
+                .collect();
+            for (x, amount) in solid.into_iter().zip([0.38, 0.14]) {
+                let Rgba([red, green, blue, alpha]) = *self.0.get_pixel(x, row);
+                let warm = to_bytes(mix(from_bytes([red, green, blue]), hex(0xffb45a), amount));
+                self.0
+                    .put_pixel(x, row, Rgba([warm[0], warm[1], warm[2], alpha]));
+            }
         }
     }
 }

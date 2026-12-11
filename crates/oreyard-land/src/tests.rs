@@ -124,7 +124,9 @@ fn the_same_name_wears_the_same_clothes() {
 #[test]
 fn a_person_is_see_through_around_the_body() {
     let person = little_person(&[[200, 150, 100]; 64], [1, 2, 3], [4, 5, 6], 1);
-    assert_eq!(person.dimensions(), (8, 16));
-    assert_eq!(person.get_pixel(0, 15).0[3], 0);
-    assert_eq!(person.get_pixel(3, 3).0, [200, 150, 100, 255]);
+    assert_eq!(person.dimensions(), PERSON);
+    // Beside the head, and between the legs and the arms.
+    assert_eq!(person.get_pixel(0, 3).0[3], 0);
+    assert_eq!(person.get_pixel(1, 25).0[3], 0);
+    assert_eq!(person.get_pixel(7, 3).0, [200, 150, 100, 255]);
 }
