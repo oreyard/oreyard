@@ -1,8 +1,11 @@
 //! A clickable button.
 
+use std::time::Duration;
+
 use gpui::{
-    AnimationExt, App, BoxShadow, ClickEvent, ElementId, FontWeight, SharedString, SpringAnimation,
-    Window, black, div, prelude::*, px, relative, transparent_black, white,
+    Animation, AnimationExt, App, BoxShadow, ClickEvent, ElementId, FontWeight, SharedString,
+    SpringAnimation, Window, black, div, ease_in_out, prelude::*, px, relative, transparent_black,
+    white,
 };
 
 use crate::control::{Control, focus_ring};
@@ -11,6 +14,9 @@ use crate::{Icon, IconName, Sky, Theme, blend, tip};
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// How long a busy button takes to fill up once.
+const BUSY: Duration = Duration::from_millis(1500);
+
 /// What a button looks like.
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
@@ -18,6 +24,7 @@ enum Look {
     Primary,
     Danger,
     Ghost,
+    Quiet,
     OnSky(Sky),
 }
 
@@ -47,6 +54,7 @@ pub struct Button {
     full_width: bool,
     disabled: bool,
     progress: Option<f32>,
+    busy: bool,
     on_click: Option<OnClick>,
 }
 
@@ -64,6 +72,7 @@ impl Button {
             full_width: false,
             disabled: false,
             progress: None,
+            busy: false,
             on_click: None,
         }
     }
@@ -94,6 +103,12 @@ impl Button {
     /// Only the words, until the mouse is on it.
     pub fn ghost(mut self) -> Button {
         self.look = Look::Ghost;
+        self
+    }
+
+    /// The same in grey, for one on every row of a list.
+    pub fn quiet(mut self) -> Button {
+        self.look = Look::Quiet;
         self
     }
 
@@ -151,6 +166,12 @@ impl Button {
         self
     }
 
+    /// Fills up again and again while something is going on that can't say how far it is.
+    pub fn busy(mut self, busy: bool) -> Button {
+        self.busy = busy;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -185,6 +206,7 @@ impl RenderOnce for Button {
                 none,
             ),
             Look::Ghost => (none, theme.hover, theme.foreground, none),
+            Look::Quiet => (none, theme.hover, theme.muted_foreground, none),
             Look::OnSky(sky) => (
                 sky.panel,
                 blend(sky.panel, sky.foreground, 0.1),
@@ -201,7 +223,7 @@ impl RenderOnce for Button {
         };
         let solid = matches!(self.look, Look::Primary | Look::Danger);
 
-        if let Some(progress) = self.progress {
+        if self.busy || self.progress.is_some() {
             // Dark behind and the theme's colour over it: the words read well on both.
             let fill = div()
                 .absolute()
@@ -210,12 +232,28 @@ impl RenderOnce for Button {
                 .h_full()
                 .min_w(px(28.))
                 .rounded(round)
-                .bg(theme.primary.opacity(0.4))
-                .with_spring(
-                    (self.id.clone(), "filling"),
-                    SpringAnimation::new(GLIDE).to(progress).with_epsilon(0.002),
-                    |fill, progress: f32| fill.w(relative(progress.clamp(0., 1.))),
-                );
+                .bg(theme.primary.opacity(0.4));
+            let fill = match self.progress {
+                Some(progress) => fill
+                    .with_spring(
+                        (self.id.clone(), "filling"),
+                        SpringAnimation::new(GLIDE).to(progress).with_epsilon(0.002),
+                        |fill, progress: f32| fill.w(relative(progress.clamp(0., 1.))),
+                    )
+                    .into_any_element(),
+                None => fill
+                    .with_animation(
+                        (self.id.clone(), "busy"),
+                        Animation::new(BUSY).repeat(),
+                        |fill, t| {
+                            // Full after two thirds of the time, then it fades to start again.
+                            let filled = ease_in_out((t * 1.5).min(1.));
+                            let faded = (t * 3. - 2.).max(0.);
+                            fill.w(relative(filled)).opacity(1. - faded)
+                        },
+                    )
+                    .into_any_element(),
+            };
             return div()
                 .id(self.id)
                 .relative()
@@ -227,6 +265,8 @@ impl RenderOnce for Button {
                 .px(px(padding))
                 .when(self.full_width, |button| button.w_full())
                 .rounded(round)
+                .border_1()
+                .border_color(theme.border)
                 .bg(theme.sky.panel)
                 .text_color(theme.sky.foreground)
                 .text_size(px(if self.size == Size::Huge { 16. } else { 14. }))
@@ -272,7 +312,14 @@ impl RenderOnce for Button {
         }
         // A button's top edge catches a little light.
         let lit = BoxShadow::new(px(0.), px(1.), white().opacity(0.22)).inset();
-        let button = button.control(&theme).hover(move |style| style.bg(hover));
+        let quiet = self.look == Look::Quiet;
+        let button = button.control(&theme).hover(move |style| {
+            let style = style.bg(hover);
+            match quiet {
+                true => style.text_color(theme.foreground),
+                false => style,
+            }
+        });
         let button = match solid {
             true => {
                 let mut ring = focus_ring(&theme);

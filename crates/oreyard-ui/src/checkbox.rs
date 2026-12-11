@@ -69,8 +69,14 @@ impl RenderOnce for Checkbox {
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(px(6.))
+            // A little room around it for the wash and the ring, with the box still in line
+            // with what's above.
+            .mx(px(-8.))
+            .px_2()
+            .py(px(6.))
+            .rounded(theme.radius_inner)
             .control(&theme)
+            .hover(move |row| row.bg(theme.hover))
             .child(tick)
             .children(self.label);
         match self.on_toggle {

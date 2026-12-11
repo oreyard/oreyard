@@ -1,8 +1,8 @@
-//! A word in a small coloured box, like "Automatic" or "ADMIN".
+//! A word in a small coloured box, like "Owner" or "Admin".
 
 use gpui::{App, FontWeight, Hsla, SharedString, Window, div, prelude::*, px};
 
-/// `Tag::new("Automatic", theme.chart_2)`
+/// `Tag::new("Admin", theme.chart_3)`
 #[derive(IntoElement)]
 pub struct Tag {
     label: SharedString,

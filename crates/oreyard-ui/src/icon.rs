@@ -34,6 +34,8 @@ pub enum IconName {
     Server,
     /// Safe: the world is backed up.
     Shield,
+    /// Not safe yet.
+    ShieldEmpty,
     Star,
     Stop,
     Trash,
@@ -94,6 +96,7 @@ impl IconName {
             IconName::Plus => "icons/plus.svg",
             IconName::Server => "icons/server.svg",
             IconName::Shield => "icons/shield.svg",
+            IconName::ShieldEmpty => "icons/shield-empty.svg",
             IconName::Star => "icons/star.svg",
             IconName::Stop => "icons/stop.svg",
             IconName::Trash => "icons/trash.svg",

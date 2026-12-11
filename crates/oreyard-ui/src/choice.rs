@@ -7,8 +7,8 @@ use crate::control::Control;
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// A card with a round mark, a title and a line under it. The picked one has an orange
-/// border and a filled mark. The caller keeps which one is picked.
+/// A card with a round mark, a title and a line under it. The picked one is grey,
+/// with a filled mark. The caller keeps which one is picked.
 #[derive(IntoElement)]
 pub struct ChoiceCard {
     id: ElementId,
