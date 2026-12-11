@@ -16,8 +16,8 @@ use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
     FriendChange, Java, Link, Live, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
-    ProcessUsage, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, java_to_install,
-    local_address, player_event, with_port,
+    ProcessUsage, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, local_address,
+    player_event, with_port,
 };
 use oreyard_ui::{Console, Tone};
 
@@ -1751,28 +1751,26 @@ fn find_or_install_java(
     needed: u32,
     send: &impl Fn(Update),
 ) -> Result<Java, String> {
-    if let Some(java) = oreyard.find_java(needed) {
-        return Ok(java);
-    }
-    let major = java_to_install(needed);
-    send(Update::Preparing(format!("Finding Java {major}…")));
-    let catalog = Catalog::new();
-    let download = catalog.find_java(major).map_err(|e| e.to_string())?;
-    let total = download.size.max(1);
-    let mut last_percent = u64::MAX;
-    oreyard
-        .install_java(&download, &catalog, |bytes| {
-            let percent = bytes * 100 / total;
-            if percent != last_percent {
-                last_percent = percent;
-                send(Update::Preparing(if bytes >= total {
-                    format!("Unpacking Java {major}…")
-                } else {
-                    format!("Downloading Java {major}… {percent}%")
-                }));
-            }
-        })
-        .map_err(|e| e.to_string())
+    oreyard.java_for(needed, |major| {
+        send(Update::Preparing(format!("Finding Java {major}…")));
+        let catalog = Catalog::new();
+        let download = catalog.find_java(major).map_err(|e| e.to_string())?;
+        let total = download.size.max(1);
+        let mut last_percent = u64::MAX;
+        oreyard
+            .install_java(&download, &catalog, |bytes| {
+                let percent = bytes * 100 / total;
+                if percent != last_percent {
+                    last_percent = percent;
+                    send(Update::Preparing(if bytes >= total {
+                        format!("Unpacking Java {major}…")
+                    } else {
+                        format!("Downloading Java {major}… {percent}%")
+                    }));
+                }
+            })
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// A message from Oreyard itself in the console, in the warning colour.
