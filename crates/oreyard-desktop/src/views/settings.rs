@@ -140,11 +140,13 @@ pub fn render(shell: &mut Shell, width: f32, window: &Window, cx: &mut Context<S
         .min_h_0()
         .flex()
         .gap(px(GAP))
-        .child(div().flex_none().w(px(menu_width)).pt(px(20.)).child(menu(
-            section,
-            world.is_some(),
-            cx,
-        )))
+        .child(
+            div()
+                .flex_none()
+                .w(px(menu_width))
+                .pt_3()
+                .child(menu(section, world.is_some(), cx)),
+        )
         // The menu stays; what's picked in it scrolls when the window is short.
         .child(
             div()
@@ -156,7 +158,7 @@ pub fn render(shell: &mut Shell, width: f32, window: &Window, cx: &mut Context<S
                 // Room for rings and washes, which the edge would cut off.
                 .mx(px(-8.))
                 .px_2()
-                .pt_3()
+                .pt_1()
                 .pb_2()
                 .child(page),
         )

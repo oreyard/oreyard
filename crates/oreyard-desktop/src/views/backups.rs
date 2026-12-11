@@ -86,7 +86,6 @@ pub fn render(
         return div()
             .flex_1()
             .min_h_0()
-            .pt_2()
             .flex()
             .flex_col()
             .child(page.flex_1().min_h_0())
@@ -97,10 +96,8 @@ pub fn render(
         .flex_1()
         .min_h_0()
         // Room for the ring around whatever the keyboard is on.
-        .mx(px(-4.))
-        .px_1()
-        .pt_2()
-        .pb_1()
+        .m(px(-4.))
+        .p_1()
         .overflow_y_scroll()
         .child(page)
         .into_any_element()
@@ -126,7 +123,7 @@ fn none_yet(shell: &Shell, entry: &ServerEntry, cx: &Context<Shell>) -> Div {
                 .color(theme.busy),
         )
         .child(headline("No backup yet").mt_3())
-        .child(back_up_now(shell, entry).mt_5())
+        .child(back_up_now(shell, entry, true).mt_5())
 }
 
 /// What the page says about your world.
@@ -140,7 +137,8 @@ fn headline(words: &'static str) -> Div {
 }
 
 /// The button that makes a backup, as wide whatever it says.
-fn back_up_now(shell: &Shell, entry: &ServerEntry) -> Div {
+/// `solid`: the one thing to do on the page. With the world off that's Start, in the bar.
+fn back_up_now(shell: &Shell, entry: &ServerEntry, solid: bool) -> Div {
     let backing_up = entry.task == Some(Task::BackingUp);
     let words = match backing_up {
         true => "Backing up\u{2026}",
@@ -149,7 +147,7 @@ fn back_up_now(shell: &Shell, entry: &ServerEntry) -> Div {
     let (servers, name) = (shell.servers.clone(), entry.name().to_string());
     div().w(px(128.)).flex_none().child(
         Button::new("backup-now", words)
-            .primary()
+            .when(solid, Button::primary)
             .large()
             .full_width()
             .busy(backing_up)
@@ -198,7 +196,7 @@ fn banner(shell: &Shell, entry: &ServerEntry, narrow: bool, cx: &Context<Shell>)
         .child(Icon::new(IconName::Shield).size(px(32.)).color(theme.live))
         .child(words)
         .child(last_days(&made, narrow, &theme))
-        .child(back_up_now(shell, entry).when(!narrow, |button| button.ml_1()));
+        .child(back_up_now(shell, entry, entry.can_stop()).when(!narrow, |button| button.ml_1()));
     Some(banner)
 }
 
@@ -543,10 +541,10 @@ fn rules(
         .flex()
         .when(beside, |space| space.justify_between())
         .when(!beside, |space| space.flex_col().gap_2())
-        .child(div().text_color(theme.muted_foreground).child("Space used"))
+        .child(div().font_weight(FontWeight::MEDIUM).child("Space used"))
         .child(
             div()
-                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.muted_foreground)
                 // In the middle of the line the controls beside it are on.
                 .when(!beside, |size| size.h(px(38.)).flex().items_center())
                 .child(status::size(total)),

@@ -63,7 +63,10 @@ pub fn render(
         return card
             .child(low_today(entry, &feed, &theme).flex_grow(1.))
             .child(low_world(entry, now, &theme).flex_grow(1.))
-            .child(low_pc(entry, phase, now, &theme, cx));
+            .child(match phase.is_off() {
+                true => low_backup(entry, now, &theme, cx),
+                false => low_pc(entry, phase, now, &theme, cx),
+            });
     }
     let row = row_height(room);
     let said = last_said(entry);
@@ -330,11 +333,7 @@ fn world(
     let size = facts
         .and_then(|facts| facts.size_bytes)
         .map_or("–".to_string(), status::size);
-    let last = entry.backups.first().map(|b| time::timestamp_of(b.created));
-    let (backup, color) = match last {
-        Some(time) => (capitalized(&time::ago_short(time, now)), theme.foreground),
-        None => ("Never".to_string(), theme.busy),
-    };
+    let (backup, color) = backed_up(entry, now, theme);
     let last_backup = line("last-backup", row, theme)
         .justify_between()
         .child(
@@ -359,6 +358,17 @@ fn world(
         fact(row, "Size", size, theme).into_any_element(),
         last_backup.into_any_element(),
     ]
+}
+
+/// "9 h ago", and its colour: never is a worry.
+fn backed_up(entry: &ServerEntry, now: Timestamp, theme: &Theme) -> (String, Hsla) {
+    match entry.backups.first() {
+        Some(backup) => {
+            let made = time::timestamp_of(backup.created);
+            (capitalized(&time::ago_short(made, now)), theme.foreground)
+        }
+        None => ("Never".to_string(), theme.busy),
+    }
 }
 
 /// "137 h", "40 min".
@@ -601,8 +611,6 @@ fn low_pc(
     theme: &Theme,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
-    let wash = theme.hover;
-    let ring = focus_ring(theme);
     let memory = entry
         .usage
         .back()
@@ -615,8 +623,28 @@ fn low_pc(
             None => "–".to_string(),
         })
     });
-    low("This PC", state, theme)
-        .id("this-pc")
+    low_button("this-pc", low("This PC", state, theme), theme)
+        .on_click(cx.listener(|shell, _event, window, cx| pc::open(shell, window, cx)))
+}
+
+/// With the world off this PC has nothing to do, so its place goes to the last backup.
+fn low_backup(
+    entry: &ServerEntry,
+    now: Timestamp,
+    theme: &Theme,
+    cx: &Context<Shell>,
+) -> Stateful<Div> {
+    let (backup, color) = backed_up(entry, now, theme);
+    let backup = div().text_color(color).child(backup);
+    low_button("last-backup", low("Last backup", backup, theme), theme)
+        .on_click(cx.listener(|shell, _event, _window, cx| shell.show(Page::Backups, cx)))
+}
+
+/// The last part of the low shelf, which can be pressed.
+fn low_button(id: &'static str, part: Div, theme: &Theme) -> Stateful<Div> {
+    let wash = theme.hover;
+    let ring = focus_ring(theme);
+    part.id(id)
         .border_l_1()
         .border_color(theme.border)
         .rounded_r(theme.radius)
@@ -624,7 +652,6 @@ fn low_pc(
         .tab_index(0)
         .hover(move |style| style.bg(wash))
         .focus_visible(move |style| style.shadow(ring))
-        .on_click(cx.listener(|shell, _event, window, cx| pc::open(shell, window, cx)))
 }
 
 #[cfg(test)]

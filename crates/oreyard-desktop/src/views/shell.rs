@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FollowMode, FontFeatures, FontWeight, KeyDownEvent,
-    ListAlignment, ListState, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, Corners, Entity, FocusHandle, FollowMode, FontFeatures, FontWeight,
+    KeyDownEvent, ListAlignment, ListState, Subscription, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
 };
 use oreyard_core::{FeedKind, FriendChange, Timestamp};
 use oreyard_ui::{
@@ -86,6 +87,9 @@ pub enum Confirm {
 
 /// How much of the ground doesn't show on the page without a world.
 const GROUND_LEFT_OUT: f32 = 190.;
+
+/// How far a sky that's only behind the bar goes on under it, fading.
+const FADE: f32 = 24.;
 
 pub struct Shell {
     pub(crate) servers: Entity<Servers>,
@@ -398,7 +402,8 @@ impl Shell {
 
     /// For developing only (debug builds): `OREYARD_DEV_START=<server>` starts that server,
     /// `OREYARD_DEV_SELECT=<server>` picks one, and `OREYARD_DEV_PAGE=<tab>` opens a tab (with
-    /// `OREYARD_DEV_SECTION=<part of the settings>`), so screens can be checked without clicking. Release builds leave this out entirely.
+    /// `OREYARD_DEV_SECTION=<part of the settings>`), so screens can be checked without
+    /// clicking. Release builds leave this out entirely.
     #[cfg(debug_assertions)]
     fn dev_start(&mut self, cx: &mut Context<Shell>) {
         if let Ok(name) = std::env::var("OREYARD_DEV_START") {
@@ -839,19 +844,26 @@ impl Shell {
         let content = if self.page == Page::Home {
             home::render(self, room, &sky, window, cx)
         } else {
+            // A strip that's only as high as the bar is sky: it fades away under it.
+            let low = strip < 100.;
+            let fade = if low { FADE } else { 0. };
             let wanted = Wanted {
                 view: View::Strip,
                 paint,
                 width: room.width,
-                height: strip,
+                height: strip + fade,
                 scale: window.scale_factor(),
             };
             let mut scene = std::mem::take(&mut self.strip);
             scene.want(wanted, |shell| &mut shell.strip, cx);
             self.strip = scene;
             let people = home::people_on_the_strip(self, name, room, strip, window, cx);
-            // A strip that's only as high as the bar ends sharply: the page starts a bit below.
-            let top = strip + if strip < 100. { 10. } else { 0. };
+            let top = strip + if low { 12. } else { 4. };
+            let round = Corners {
+                top_left: theme.radius_panel,
+                top_right: theme.radius_panel,
+                ..Corners::default()
+            };
             // The page's own size: what's left under the strip.
             let (width, height) = (
                 room.width - 2. * room.side(),
@@ -868,7 +880,22 @@ impl Shell {
             div()
                 .absolute()
                 .inset_0()
-                .children(self.strip.draw(theme.radius_panel))
+                .children(self.strip.draw(round))
+                .when(low, |page| {
+                    page.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(strip - FADE))
+                            .h(px(2. * FADE + 1.))
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(theme.background.opacity(0.), 0.),
+                                linear_color_stop(theme.background, 1.),
+                            )),
+                    )
+                })
                 .children(people)
                 .child(
                     div()

@@ -85,7 +85,6 @@ pub fn render(
     div()
         .flex_1()
         .min_h_0()
-        .pt_4()
         .flex()
         .flex_col()
         .gap_3()
