@@ -1,34 +1,34 @@
-//! The Backups tab: the world's safety net. One made every time the server stops, more by
-//! hand, and any of them can be put back.
+//! The Backups page: your world is safe, and any evening can be had back.
 
 use chrono::{Days, Local, NaiveDate, NaiveDateTime};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FontWeight, Hsla, IntoElement, SharedString, Window, div,
-    linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, KeyDownEvent, SharedString,
+    Window, div, prelude::*, px,
 };
-use oreyard_core::{AfterStop, Backup, BackupKind, BackupRules, KeepFor};
-use oreyard_ui::{
-    Button, Card, Icon, IconName, IconTile, Segmented, Tag, Theme, section_label, status_dot,
+use oreyard_core::{
+    Activity, AfterStop, Backup, BackupKind, BackupRules, FeedItem, FeedKind, KeepFor, Timestamp,
 };
+use oreyard_ui::{Button, Icon, IconName, Segmented, Theme, fade, tip};
 
-use crate::servers::Task;
+use crate::servers::{ServerEntry, Task};
 use crate::views::shell::{Confirm, Shell};
-use crate::views::{scenery, status, time};
+use crate::views::{people, status, time};
 
 /// The banner shows which of this many last days have a backup.
 const DAYS_SHOWN: usize = 14;
-/// The column next to the list: how wide it is, and how wide the page must be to have room.
-const SIDE_WIDTH: f32 = 340.;
-const SIDE_BY_SIDE: f32 = 800.;
-/// How tall the window must be for the list to scroll by itself, and for the banner to show
-/// everything even when that takes two lines.
-const LIST_SCROLLS: f32 = 660.;
-const TALL: f32 = 860.;
-/// How wide the page must be for the banner to fit on one line.
-const WIDE_BANNER: f32 = 1060.;
+/// A page this wide has room for the rules next to the list, in a column this wide.
+const ROOMY: f32 = 1000.;
+const RULES_WIDTH: f32 = 304.;
+/// On a page narrower than this, everything is a bit tighter.
+const NARROW: f32 = 800.;
+/// On a page lower than this, the whole page scrolls instead of only the list.
+const LOW: f32 = 480.;
+const ROW: f32 = 44.;
+/// At most this many faces on one line.
+const FACES: usize = 4;
 const AFTER_STOP: [(&str, AfterStop); 3] = [
-    ("If someone played", AfterStop::IfPlayed),
-    ("Every time", AfterStop::Always),
+    ("If played", AfterStop::IfPlayed),
+    ("Always", AfterStop::Always),
     ("Never", AfterStop::Never),
 ];
 const KEEP_FOR: [(&str, KeepFor); 3] = [
@@ -36,615 +36,641 @@ const KEEP_FOR: [(&str, KeepFor); 3] = [
     ("2 weeks", KeepFor::TwoWeeks),
     ("1 month", KeepFor::Month),
 ];
-/// The dark green (and, without a backup, dark gold) the banner's landscape fades into.
-const SAFE: u32 = 0x1e2b26;
-const UNSAFE: u32 = 0x2e281d;
 
-/// `width`: how wide the page is. `height`: how tall the whole window is.
+/// `width` and `height`: the page's.
 pub fn render(
     shell: &mut Shell,
     width: f32,
     height: f32,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx).clone();
     let Some(name) = shell.selected_name(cx) else {
         return div().into_any_element();
     };
-    let servers = shell.servers.read(cx);
-    let Some(entry) = servers.entry(&name) else {
+    let Some(entry) = shell.servers.read(cx).entry(&name) else {
         return div().into_any_element();
     };
-    let busy = entry.task.is_some();
-    let running = entry.is_running();
-    let folder = servers.oreyard().map(|oreyard| oreyard.backups_dir(&name));
+    let narrow = width < NARROW;
+    let nothing = entry.backups.is_empty();
+    let beside = width >= ROOMY;
+    let list_scrolls = height >= LOW || nothing;
 
-    let made: Vec<NaiveDateTime> = entry.backups.iter().map(|backup| backup.created).collect();
-    let backing_up = entry.task == Some(Task::BackingUp);
-    let servers_handle = shell.servers.clone();
-    let server = name.clone();
-    let button = Button::new(
-        "backup-now",
-        if backing_up {
-            "Backing up…"
-        } else {
-            "Back up now"
-        },
-    )
-    .primary()
-    .large()
-    .icon(IconName::Shield)
-    .disabled(busy)
-    .on_click(move |_event, _window, cx| {
-        servers_handle.update(cx, |servers, cx| servers.backup_now(&server, cx))
-    });
-    let compact = height < TALL && (SIDE_BY_SIDE..WIDE_BANNER).contains(&width);
-    let banner = banner(&made, button, compact, &theme);
-
-    let today = Local::now().date_naive();
-    let backups = &entry.backups;
-    let rows: Vec<AnyElement> = backups
-        .iter()
-        .enumerate()
-        .map(|(index, backup)| {
-            let day = backup.created.date();
-            let starts_day = index == 0 || backups[index - 1].created.date() != day;
-            let ends_day = backups
-                .get(index + 1)
-                .is_none_or(|next| next.created.date() != day);
-            let when_in_sentence = time::backup_time_in_sentence(backup.created);
-            let (icon, color, why) = kind_look(backup.kind, &theme);
-            let file = backup.file_name.clone();
-            let confirming = shell.confirm == Some(Confirm::Restore(file.clone()));
-            let group = SharedString::from(format!("backup-{file}"));
-            let line = div()
-                .group(group.clone())
-                .relative()
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .rounded(theme.radius)
-                .hover(|row| row.bg(theme.surface_raised))
-                .child(IconTile::new(icon, color, 40.))
-                // A line down to the next one of the same day.
-                .when(!ends_day && !confirming, |row| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .left(px(31.))
-                            .top(px(50.))
-                            .w(px(2.))
-                            .h(px(12.))
-                            .bg(theme.border),
-                    )
-                })
-                .child(
-                    div()
-                        .w(px(52.))
-                        .flex_none()
-                        .text_size(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(backup.created.format("%H:%M").to_string()),
-                )
-                .child(Tag::new(why, color))
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .flex_none()
-                        .text_sm()
-                        .text_color(theme.text_muted)
-                        .child(status::size(backup.size)),
-                )
-                .when(!confirming, |line| {
-                    let file = file.clone();
-                    // Quiet until the mouse is on its row: there's one on every row.
-                    line.child(
-                        div()
-                            .opacity(0.55)
-                            .group_hover(group, |button| button.opacity(1.))
-                            .child(
-                                Button::new(
-                                    SharedString::from(format!("restore-{file}")),
-                                    "Restore",
-                                )
-                                .small()
-                                .icon(IconName::Undo)
-                                .disabled(busy)
-                                .on_click(cx.listener(
-                                    move |shell, _event, _window, cx| {
-                                        shell.confirm = Some(Confirm::Restore(file.clone()));
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    )
-                });
-            // Asking first, right in the row: what happens, and that nothing gets lost.
-            let ask = confirming.then(|| {
-                let servers = shell.servers.clone();
-                let server = name.clone();
-                let file = file.clone();
-                let stops = if running {
-                    " The server restarts."
-                } else {
-                    ""
-                };
-                div()
-                    .p_3()
-                    .rounded(theme.radius_small)
-                    .bg(theme.background)
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(div().text_sm().child(format!(
-                        "Put the world back to {when_in_sentence}? Your world now is backed up first.{stops}"
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                Button::new("restore-yes", "Restore")
-                                    .primary()
-                                    .small()
-                                    .on_click(cx.listener(move |shell, _event, _window, cx| {
-                                        shell.confirm = None;
-                                        let file = file.clone();
-                                        servers.update(cx, |servers, cx| {
-                                            servers.restore(&server, file, cx)
-                                        });
-                                    })),
-                            )
-                            .child(Button::new("restore-no", "Cancel").small().on_click(
-                                cx.listener(|shell, _event, _window, cx| {
-                                    shell.confirm = None;
-                                    cx.notify();
-                                }),
-                            )),
-                    )
-            });
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .when(starts_day, |row| {
-                    row.child(
-                        section_label(time::day_name(day, today), cx)
-                            .px_3()
-                            .when(index > 0, |label| label.pt_3()),
-                    )
-                })
-                .child(line)
-                .children(ask)
-                .into_any_element()
-        })
-        .collect();
-
-    // When the next one comes, at the top: it's where it will show up.
-    let next = match entry.server.config.backups.after_stop {
-        AfterStop::IfPlayed => Some("Next one after someone plays"),
-        AfterStop::Always => Some("Next one when the server stops"),
-        AfterStop::Never => None,
+    let banner = banner(shell, entry, narrow, cx);
+    let rules = rules(shell, entry, beside, narrow, cx);
+    let list = match nothing {
+        true => none_yet(shell, entry, cx).into_any_element(),
+        false => list(shell, entry, list_scrolls, narrow, cx).into_any_element(),
     };
-    let next = next.map(|when| {
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .when(!rows.is_empty(), |row| row.pb_3())
-            .child(
-                div()
-                    .size(px(40.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(theme.text_faint)
-                    .child(
-                        Icon::new(IconName::Clock)
-                            .size(px(20.))
-                            .color(theme.text_faint),
-                    ),
-            )
-            .child(div().text_sm().text_color(theme.text_muted).child(when))
-    });
-    let list = (next.is_some() || !rows.is_empty()).then(|| {
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .children(next)
-            .children(rows)
-    });
-
-    let open_folder = folder.map(|folder| {
-        Button::new("open-backups", "Open folder")
-            .icon(IconName::Folder)
-            .full_width()
-            .on_click(move |_event, _window, cx| {
-                let _ = std::fs::create_dir_all(&folder);
-                cx.open_with_system(&folder)
-            })
-    });
-
-    let rules = rules_card(entry.server.config.backups, cx);
-    let space =
-        (!entry.backups.is_empty()).then(|| space_card(&entry.backups, open_folder, &theme, cx));
-    let side_by_side = width >= SIDE_BY_SIDE;
-
-    // The banner and the cards stay where they are and only the list scrolls, if there's room
-    // for that. In a small window the whole page scrolls instead.
-    let list_scrolls = side_by_side && height >= LIST_SCROLLS;
-    let list = list.map(|rows| {
-        Card::new().p_0().min_h_0().child(
+    let columns = div()
+        .flex()
+        .when(!beside, |columns| columns.flex_col())
+        .when(list_scrolls, |columns| columns.flex_1().min_h_0())
+        .gap(px(if beside { 24. } else { 16. }))
+        .child(
             div()
-                .id("backup-list")
-                .min_h_0()
-                .px_2()
-                .py_4()
+                .when(beside || nothing, |column| column.flex_1())
+                .when(list_scrolls, |column| column.min_h_0())
+                .min_w_0()
                 .flex()
                 .flex_col()
-                .when(list_scrolls, |list| list.overflow_y_scroll())
-                // One child, so that rows keep their height instead of being squeezed.
-                .child(rows),
+                .child(list),
         )
-    });
-    let side = div()
-        .id("backup-side")
-        .flex_none()
+        .child(rules);
+    let page = div()
         .flex()
         .flex_col()
         .gap_4()
-        .map(|side| match side_by_side {
-            true => side.w(px(SIDE_WIDTH)),
-            false => side.w_full(),
-        })
-        // Only when its own cards don't fit.
-        .when(list_scrolls, |side| side.max_h_full().overflow_y_scroll())
-        .child(rules.flex_none())
-        .children(space.map(|space| space.flex_none()));
-
+        .children(banner)
+        .child(columns);
+    if list_scrolls {
+        return div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(page.flex_1().min_h_0())
+            .into_any_element();
+    }
     div()
         .id("backups")
         .flex_1()
         .min_h_0()
-        .when(!list_scrolls, |page| page.overflow_y_scroll())
-        .child(
-            div()
-                .when(list_scrolls, |page| page.h_full())
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(banner)
-                // The list, and next to it (under it in a small window) the rest.
-                .child(
-                    div()
-                        .flex()
-                        .when(!side_by_side, |columns| columns.flex_col())
-                        .when(list_scrolls, |columns| columns.flex_1().min_h_0())
-                        .gap_4()
-                        .child(
-                            div()
-                                .when(side_by_side, |column| column.flex_1())
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .children(list),
-                        )
-                        .child(side),
-                ),
-        )
+        // Room for the ring around whatever the keyboard is on.
+        .m(px(-4.))
+        .p_1()
+        .overflow_y_scroll()
+        .child(page)
         .into_any_element()
 }
 
-/// Every kind of backup, in the order their parts are shown in.
-const KINDS: [BackupKind; 3] = [
-    BackupKind::AfterStop,
-    BackupKind::Manual,
-    BackupKind::BeforeRestore,
-];
-
-/// How a kind of backup looks: its icon, its colour, and why it was made.
-fn kind_look(kind: BackupKind, theme: &Theme) -> (IconName, Hsla, &'static str) {
-    match kind {
-        BackupKind::AfterStop => (IconName::Clock, theme.blue, "Automatic"),
-        BackupKind::Manual => (IconName::Person, theme.accent_hover, "By you"),
-        BackupKind::BeforeRestore => (IconName::Undo, theme.purple, "Before a restore"),
-    }
-}
-
-/// The top of the page: is the world safe, which days have a backup, and the button to make
-/// one now. `made`: when each backup was made, newest first. `compact`: without the days, for
-/// a window with little height to spare.
-fn banner(
-    made: &[NaiveDateTime],
-    button: Button,
-    compact: bool,
-    theme: &Theme,
-) -> impl IntoElement + use<> {
-    let today = Local::now().date_naive();
-    let last = made.first();
-    let (color, shade, icon, title) = match last {
-        Some(_) => (theme.success, SAFE, IconName::Shield, "Your world is safe"),
-        None => (theme.busy, UNSAFE, IconName::Archive, "No backups yet"),
-    };
-    let words = div()
-        .min_w_0()
+/// Instead of all that: no backup yet, and the button that makes one.
+fn none_yet(shell: &Shell, entry: &ServerEntry, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    div()
+        .flex_1()
+        .min_h(px(240.))
         .flex()
         .flex_col()
+        .items_center()
+        .justify_center()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.card)
+        .child(
+            Icon::new(IconName::ShieldEmpty)
+                .size(px(48.))
+                .color(theme.busy),
+        )
+        .child(headline("No backup yet").mt_3())
+        .child(back_up_now(shell, entry, true).mt_5())
+}
+
+/// What the page says about your world.
+fn headline(words: &'static str) -> Div {
+    div()
+        .text_size(px(24.))
+        .line_height(px(32.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(words)
+}
+
+/// The button that makes a backup, as wide whatever it says.
+/// `solid`: the one thing to do on the page. With the world off that's Start, in the bar.
+fn back_up_now(shell: &Shell, entry: &ServerEntry, solid: bool) -> Div {
+    let backing_up = entry.task == Some(Task::BackingUp);
+    let words = match backing_up {
+        true => "Backing up\u{2026}",
+        false => "Back up now",
+    };
+    let (servers, name) = (shell.servers.clone(), entry.name().to_string());
+    div().w(px(128.)).flex_none().child(
+        Button::new("backup-now", words)
+            .when(solid, Button::primary)
+            .large()
+            .full_width()
+            .busy(backing_up)
+            .disabled(entry.task.is_some())
+            .on_click(move |_event, _window, cx| {
+                servers.update(cx, |servers, cx| servers.backup_now(&name, cx))
+            }),
+    )
+}
+
+/// The top of the page: the world is safe, which days have a backup, and the button that
+/// makes one. `None` without any backup.
+fn banner(shell: &Shell, entry: &ServerEntry, narrow: bool, cx: &Context<Shell>) -> Option<Div> {
+    let theme = *Theme::of(cx);
+    let last = entry.backups.first()?;
+    let made: Vec<NaiveDateTime> = entry.backups.iter().map(|backup| backup.created).collect();
+
+    let line = match entry.task {
+        Some(Task::Restoring) => "Putting your world back\u{2026}".to_string(),
+        _ => {
+            let ago = time::ago(time::timestamp_of(last.created), time::now());
+            format!("Backed up {ago}")
+        }
+    };
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .child(headline("Your world is safe"))
         .child(
             div()
-                .text_size(px(26.))
-                .font_weight(FontWeight::BOLD)
-                .child(title),
-        )
-        .children(last.map(|last| {
-            let ago = time::ago(time::timestamp_of(*last), time::now());
+                .truncate()
+                .text_color(theme.muted_foreground)
+                .child(line),
+        );
+    let banner = div()
+        .flex_none()
+        .h(px(88.))
+        .px(px(if narrow { 16. } else { 24. }))
+        .flex()
+        .items_center()
+        .gap(px(if narrow { 12. } else { 20. }))
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.card)
+        .child(Icon::new(IconName::Shield).size(px(32.)).color(theme.live))
+        .child(words)
+        .child(last_days(&made, narrow, &theme))
+        .child(back_up_now(shell, entry, entry.can_stop()).when(!narrow, |button| button.ml_1()));
+    Some(banner)
+}
+
+/// The last two weeks, a square each: green for a day with a backup.
+fn last_days(made: &[NaiveDateTime], narrow: bool, theme: &Theme) -> Div {
+    let today = Local::now().date_naive();
+    let (size, gap) = if narrow { (12., 3.) } else { (16., 4.) };
+    let first = today - Days::new(DAYS_SHOWN as u64 - 1);
+    let squares = days_with_backup(made, today)
+        .into_iter()
+        .zip(first.iter_days())
+        .enumerate()
+        .map(|(index, (count, day))| {
+            let backups = match count {
+                0 => "no backup".to_string(),
+                1 => "1 backup".to_string(),
+                n => format!("{n} backups"),
+            };
+            let color = match count {
+                0 => theme.selected,
+                _ => theme.live,
+            };
             div()
-                .text_size(px(15.))
-                .text_color(theme.text.opacity(0.8))
-                .child(format!("Backed up {ago}"))
-        }));
-    let first_day = today - Days::new(DAYS_SHOWN as u64 - 1);
-    let days = div()
+                .id(("day", index))
+                .size(px(size))
+                .rounded(px(4.))
+                .bg(color)
+                .tooltip(tip(format!("{}, {backups}", time::day_name(day, today))))
+        });
+    div()
         .flex_none()
         .flex()
         .flex_col()
-        .gap_2()
-        .px_4()
-        .pt(px(14.))
-        .pb(px(10.))
-        .rounded(theme.radius)
-        .bg(theme.background.opacity(0.85))
-        .child(
-            div().flex().gap(px(6.)).children(
-                days_with_backup(made, today)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, backed_up)| {
-                        let is_today = index == DAYS_SHOWN - 1;
-                        div()
-                            .size(px(22.))
-                            .rounded(px(6.))
-                            .border_2()
-                            .border_color(match (backed_up, is_today) {
-                                (true, true) => theme.text,
-                                (false, true) => theme.text_muted,
-                                (true, false) => theme.success,
-                                (false, false) => theme.surface_raised,
-                            })
-                            .when(backed_up, |day| day.bg(theme.success))
-                    }),
-            ),
-        )
+        .gap(px(6.))
+        .child(div().flex().gap(px(gap)).children(squares))
         .child(
             div()
                 .flex()
                 .justify_between()
-                .text_xs()
-                .text_color(theme.text.opacity(0.8))
-                .child(first_day.format("%-d %b").to_string())
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(theme.muted_foreground)
+                .child(first.format("%-d %b").to_string())
                 .child("Today"),
-        );
-
-    div()
-        .relative()
-        .flex_none()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .overflow_hidden()
-        .child(div().absolute().inset_0().child(scenery::scenery(
-            &scenery::DAY,
-            19,
-            gpui::Corners::all(theme.radius),
-        )))
-        .child(
-            // Dark on the left, where the words are, and clearer towards the right.
-            div()
-                .relative()
-                .when(!compact, |banner| banner.min_h(px(180.)))
-                .px(px(28.))
-                .py(px(if compact { 20. } else { 28. }))
-                .rounded(theme.radius)
-                .bg(linear_gradient(
-                    100.,
-                    linear_color_stop(rgb(shade), 0.2),
-                    linear_color_stop(theme.background.opacity(0.45), 1.),
-                ))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_6()
-                .child(
-                    div()
-                        .flex_grow(1.)
-                        .flex_shrink(1.)
-                        .flex_basis(px(340.))
-                        .flex()
-                        .items_center()
-                        .gap_6()
-                        .child(
-                            div()
-                                .size(px(72.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(18.))
-                                .bg(color)
-                                .child(Icon::new(icon).size(px(40.)).color(theme.accent_text)),
-                        )
-                        .child(words),
-                )
-                .children((!compact).then_some(days))
-                .child(button),
         )
 }
 
-/// When backups are made by themselves, and for how long they're kept.
-fn rules_card(rules: BackupRules, cx: &Context<Shell>) -> Card {
-    let shell = cx.entity().downgrade();
-    // What a click on a choice does: `change` makes the new rules from the old ones.
-    let set = |change: fn(BackupRules, usize) -> Option<BackupRules>| {
-        let shell = shell.clone();
-        move |index: usize, _: &ClickEvent, _: &mut Window, cx: &mut App| {
-            if let Some(rules) = change(rules, index) {
-                let _ = shell.update(cx, |shell, cx| shell.set_backup_rules(rules, cx));
-            }
-        }
-    };
-    let choice = |label: &'static str, choices: Segmented| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(label),
-            )
-            .child(choices)
-    };
-    Card::new()
-        .p_5()
-        .gap_4()
-        .child(section_label("Automatic backups", cx))
-        .child(choice(
-            "When it stops",
-            Segmented::new(
-                "after-stop",
-                AFTER_STOP.iter().map(|(label, _)| *label),
-                AFTER_STOP.iter().position(|(_, v)| *v == rules.after_stop),
-            )
-            .on_select(set(|rules, index| {
-                let (_, after_stop) = AFTER_STOP.get(index)?;
-                Some(BackupRules {
-                    after_stop: *after_stop,
-                    ..rules
-                })
-            })),
-        ))
-        .child(choice(
-            "Keep for",
-            Segmented::new(
-                "keep-for",
-                KEEP_FOR.iter().map(|(label, _)| *label),
-                KEEP_FOR.iter().position(|(_, v)| *v == rules.keep_for),
-            )
-            .on_select(set(|rules, index| {
-                let (_, keep_for) = KEEP_FOR.get(index)?;
-                Some(BackupRules {
-                    keep_for: *keep_for,
-                    ..rules
-                })
-            })),
-        ))
-}
-
-/// How much room the backups take: all of them, and each kind's part of it.
-fn space_card(
-    backups: &[Backup],
-    open_folder: Option<Button>,
-    theme: &Theme,
-    cx: &Context<Shell>,
-) -> Card {
-    let total: u64 = backups.iter().map(|backup| backup.size).sum();
-    let kinds: Vec<(Hsla, &str, u64)> = KINDS
-        .into_iter()
-        .map(|kind| {
-            let (_, color, why) = kind_look(kind, theme);
-            let of_kind = backups.iter().filter(|backup| backup.kind == kind);
-            (color, why, of_kind.map(|backup| backup.size).sum())
-        })
-        .filter(|(_, _, size)| *size > 0)
-        .collect();
-    let bar = div()
-        .flex()
-        .gap(px(2.))
-        .h(px(12.))
-        .rounded_full()
-        .bg(theme.background)
-        .children(kinds.iter().enumerate().map(|(index, (color, _, size))| {
-            div()
-                .h_full()
-                // Wide enough to see, however little it is.
-                .min_w(px(6.))
-                .flex_shrink(1.)
-                .flex_basis(relative(*size as f32 / total as f32))
-                .bg(*color)
-                .when(index == 0, |part| part.rounded_l_full())
-                .when(index + 1 == kinds.len(), |part| part.rounded_r_full())
-        }));
-    let legend = div()
-        .flex()
-        .flex_wrap()
-        .gap_x_4()
-        .gap_y_1()
-        .text_size(px(13.))
-        .text_color(theme.text_muted)
-        .children(kinds.iter().map(|(color, why, _)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(status_dot(*color))
-                .child(*why)
-        }));
-    Card::new()
-        .p_5()
-        .gap_3()
-        .child(section_label("Space used", cx))
-        .map(|card| {
-            let count = match backups.len() {
-                1 => "1 backup".to_string(),
-                n => format!("{n} backups"),
-            };
-            card.child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(30.))
-                            .line_height(px(36.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(status::size(total)),
-                    )
-                    .child(
-                        div()
-                            .pb(px(4.))
-                            .text_sm()
-                            .text_color(theme.text_muted)
-                            .child(count),
-                    ),
-            )
-            .child(bar)
-            .child(legend)
-        })
-        .children(open_folder)
-}
-
-/// Which of the last days have a backup, oldest first, today last.
-fn days_with_backup(made: &[NaiveDateTime], today: NaiveDate) -> [bool; DAYS_SHOWN] {
-    let mut days = [false; DAYS_SHOWN];
+/// How many backups each of the last days has, oldest first, today last.
+fn days_with_backup(made: &[NaiveDateTime], today: NaiveDate) -> [usize; DAYS_SHOWN] {
+    let mut days = [0; DAYS_SHOWN];
     for backup in made {
         let ago = (today - backup.date()).num_days();
         if let Ok(ago) = usize::try_from(ago)
             && ago < DAYS_SHOWN
         {
-            days[DAYS_SHOWN - 1 - ago] = true;
+            days[DAYS_SHOWN - 1 - ago] += 1;
         }
     }
     days
+}
+
+/// Every backup, newest first, by day.
+fn list(
+    shell: &Shell,
+    entry: &ServerEntry,
+    scrolls: bool,
+    narrow: bool,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let theme = *Theme::of(cx);
+    let today = Local::now().date_naive();
+    let who = who_played_before(&entry.backups, &visits(&entry.activity, time::now()));
+    let rows: Vec<(NaiveDate, AnyElement)> = entry
+        .backups
+        .iter()
+        .zip(who)
+        .map(|(backup, who)| {
+            let confirming = shell.confirm == Some(Confirm::Restore(backup.file_name.clone()));
+            let row = match confirming {
+                true => question(shell, entry, backup, today, cx),
+                false => row(entry, backup, &who, narrow, cx),
+            };
+            (backup.created.date(), row)
+        })
+        .collect();
+    let mut days: Vec<(NaiveDate, Vec<AnyElement>)> = Vec::new();
+    for (day, row) in rows {
+        match days.last_mut() {
+            Some((last, rows)) if *last == day => rows.push(row),
+            _ => days.push((day, vec![row])),
+        }
+    }
+    let days = days.into_iter().enumerate().map(|(index, (day, rows))| {
+        div()
+            .py_1()
+            .when(index > 0, |day| day.border_t_1().border_color(theme.border))
+            .flex()
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(if narrow { 104. } else { 120. }))
+                    .h(px(ROW))
+                    .pl_3()
+                    .flex()
+                    .items_center()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(time::day_name(day, today)),
+            )
+            .child(div().flex_1().min_w_0().flex().flex_col().children(rows))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .when(scrolls, |card| card.min_h_0())
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.card)
+        .child(
+            div()
+                .id("backup-list")
+                .px_2()
+                .when(scrolls, |list| list.min_h_0().overflow_y_scroll())
+                // One child, so that rows keep their height instead of being squeezed.
+                .child(div().flex_none().py_1().flex().flex_col().children(days)),
+        )
+}
+
+/// One backup: when, why, who had played, how big, and the way back to it.
+fn row(
+    entry: &ServerEntry,
+    backup: &Backup,
+    who: &[String],
+    narrow: bool,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let file = backup.file_name.clone();
+    let wash = theme.hover;
+    div()
+        .id(SharedString::from(format!("backup-{file}")))
+        .h(px(ROW))
+        .flex_none()
+        .pl_3()
+        .pr(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(if narrow { 12. } else { 16. }))
+        .rounded(theme.radius_small)
+        .hover(move |row| row.bg(wash))
+        .child(
+            div()
+                .w(px(48.))
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .child(backup.created.format("%H:%M").to_string()),
+        )
+        .child(
+            div()
+                .w(px(128.))
+                .flex_none()
+                .text_color(theme.muted_foreground)
+                .child(why(backup.kind)),
+        )
+        .children(people::faces(who, 24., FACES, &theme))
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme.muted_foreground)
+                .child(status::size(backup.size)),
+        )
+        .child(
+            Button::new(SharedString::from(format!("restore-{file}")), "Restore")
+                .small()
+                .quiet()
+                .disabled(entry.task.is_some())
+                .on_click(cx.listener(move |shell, _event, window, cx| {
+                    shell.confirm = Some(Confirm::Restore(file.clone()));
+                    // For Escape.
+                    window.focus(&shell.dialog_focus, cx);
+                    cx.notify();
+                })),
+        )
+        .into_any_element()
+}
+
+/// What made a backup.
+fn why(kind: BackupKind) -> &'static str {
+    match kind {
+        BackupKind::AfterStop => "When it stopped",
+        BackupKind::Manual => "By you",
+        BackupKind::BeforeRestore => "Before going back",
+    }
+}
+
+/// The same row, asking first. Cancel is where the button was that asked: somebody who
+/// clicks twice doesn't lose an evening.
+fn question(
+    shell: &Shell,
+    entry: &ServerEntry,
+    backup: &Backup,
+    today: NaiveDate,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let what_happens = match entry.is_running() {
+        true => "What you have now is saved first, then your world restarts.",
+        false => "What you have now is saved first.",
+    };
+    let (servers, name) = (shell.servers.clone(), entry.name().to_string());
+    let file = backup.file_name.clone();
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .gap_x_2()
+        .child(div().font_weight(FontWeight::MEDIUM).child(format!(
+            "Go back to {}?",
+            day_and_time(backup.created, today)
+        )))
+        .child(div().text_color(theme.muted_foreground).child(what_happens));
+    let cancel = Button::new("restore-no", "Cancel")
+        .small()
+        .ghost()
+        .on_click(cx.listener(|shell, _event, _window, cx| {
+            shell.confirm = None;
+            cx.notify();
+        }));
+    let restore = Button::new("restore-yes", "Restore")
+        .small()
+        .on_click(cx.listener(move |shell, _event, _window, cx| {
+            shell.confirm = None;
+            let file = file.clone();
+            servers.update(cx, |servers, cx| servers.restore(&name, file, cx));
+        }));
+    let row = div()
+        .min_h(px(ROW))
+        .py_1()
+        .flex_none()
+        .pl_3()
+        .pr(px(6.))
+        .flex()
+        .items_center()
+        .gap_4()
+        .rounded(theme.radius_small)
+        .bg(theme.selected)
+        .track_focus(&shell.dialog_focus)
+        .on_key_down(cx.listener(|shell, event: &KeyDownEvent, _window, cx| {
+            if event.keystroke.key == "escape" {
+                shell.confirm = None;
+                cx.notify();
+            }
+        }))
+        .child(words)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .gap_1()
+                .child(restore)
+                .child(cancel),
+        );
+    fade(format!("question-{}", backup.file_name), row).into_any_element()
+}
+
+/// "today, 12:59", "Wednesday, 23:06", "2 Dec, 20:31", inside a sentence.
+fn day_and_time(made: NaiveDateTime, today: NaiveDate) -> String {
+    let day = match (today - made.date()).num_days() {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        _ => time::day_name(made.date(), today),
+    };
+    format!("{day}, {}", made.format("%H:%M"))
+}
+
+/// When backups are made by themselves, how long they're kept, and how much room they take.
+fn rules(
+    shell: &Shell,
+    entry: &ServerEntry,
+    beside: bool,
+    narrow: bool,
+    cx: &Context<Shell>,
+) -> Div {
+    let theme = *Theme::of(cx);
+    let rules: BackupRules = entry.server.config.backups;
+    let this = cx.entity().downgrade();
+    // What a click on a choice does: `change` makes the new rules from the old ones.
+    let set = |change: fn(BackupRules, usize) -> Option<BackupRules>| {
+        let this = this.clone();
+        move |index: usize, _: &ClickEvent, _: &mut Window, cx: &mut App| {
+            if let Some(rules) = change(rules, index) {
+                let _ = this.update(cx, |shell, cx| shell.set_backup_rules(rules, cx));
+            }
+        }
+    };
+    let rule = |label: &'static str, choices: Segmented| {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(!beside, |rule| {
+                rule.flex_none().w(px(if narrow { 236. } else { 264. }))
+            })
+            .child(div().font_weight(FontWeight::MEDIUM).child(label))
+            .child(choices)
+    };
+    let when = rule(
+        "Back up when it stops",
+        Segmented::new(
+            "after-stop",
+            AFTER_STOP.iter().map(|(label, _)| *label),
+            AFTER_STOP.iter().position(|(_, v)| *v == rules.after_stop),
+        )
+        .on_select(set(|rules, index| {
+            let (_, after_stop) = AFTER_STOP.get(index)?;
+            Some(BackupRules {
+                after_stop: *after_stop,
+                ..rules
+            })
+        })),
+    );
+    let keep = rule(
+        "Keep for",
+        Segmented::new(
+            "keep-for",
+            KEEP_FOR.iter().map(|(label, _)| *label),
+            KEEP_FOR.iter().position(|(_, v)| *v == rules.keep_for),
+        )
+        .on_select(set(|rules, index| {
+            let (_, keep_for) = KEEP_FOR.get(index)?;
+            Some(BackupRules {
+                keep_for: *keep_for,
+                ..rules
+            })
+        })),
+    );
+    let nothing = entry.backups.is_empty();
+    let total: u64 = entry.backups.iter().map(|backup| backup.size).sum();
+    let space = div()
+        .flex()
+        .when(beside, |space| space.justify_between())
+        .when(!beside, |space| space.flex_col().gap_2())
+        .child(div().font_weight(FontWeight::MEDIUM).child("Space used"))
+        .child(
+            div()
+                .text_color(theme.muted_foreground)
+                // In the middle of the line the controls beside it are on.
+                .when(!beside, |size| size.h(px(38.)).flex().items_center())
+                .child(status::size(total)),
+        );
+    let folder = shell
+        .servers
+        .read(cx)
+        .oreyard()
+        .map(|oreyard| oreyard.backups_dir(entry.name()))
+        .map(|folder| {
+            let button = match narrow {
+                true => Button::only_icon("open-backups", IconName::Folder, "Open folder"),
+                false => Button::new("open-backups", "Open folder").icon(IconName::Folder),
+            };
+            let button = if beside { button.full_width() } else { button };
+            button.on_click(move |_event, _window, cx| {
+                let _ = std::fs::create_dir_all(&folder);
+                cx.open_with_system(&folder)
+            })
+        });
+    if beside {
+        return div()
+            .w(px(RULES_WIDTH))
+            .flex_none()
+            .pt_1()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(when)
+            .child(keep)
+            .when(!nothing, |column| {
+                column.child(div().h(px(1.)).bg(theme.border)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(space)
+                        .children(folder),
+                )
+            });
+    }
+    div()
+        .flex_none()
+        .w_full()
+        .flex()
+        .items_end()
+        .gap(px(if narrow { 12. } else { 24. }))
+        .child(when)
+        .child(keep)
+        .child(div().flex_1())
+        .when(!nothing, |bar| bar.child(space).children(folder))
+}
+
+/// Somebody who was on, from when to when.
+struct Visit {
+    player: String,
+    from: Timestamp,
+    to: Timestamp,
+}
+
+/// Every visit that's still known.
+fn visits(activity: &Activity, now: Timestamp) -> Vec<Visit> {
+    let mut feed: Vec<&FeedItem> = activity.feed_since(0).collect();
+    feed.reverse();
+    visits_in(&feed, &activity.online(), now)
+}
+
+/// `feed`: oldest first. `online`: who is on now, and since when.
+fn visits_in(feed: &[&FeedItem], online: &[(String, Timestamp)], now: Timestamp) -> Vec<Visit> {
+    let mut visits: Vec<Visit> = online
+        .iter()
+        .map(|(player, since)| Visit {
+            player: player.clone(),
+            from: *since,
+            to: now,
+        })
+        .collect();
+    for (index, item) in feed.iter().enumerate() {
+        let of_this_player = |other: &&&FeedItem| other.player == item.player;
+        let came = |other: &FeedItem| matches!(other.kind, FeedKind::Joined | FeedKind::FirstJoin);
+        if item.kind == FeedKind::Left {
+            // Too long ago to remember when they came: at least since the oldest thing known.
+            let from = feed[..index]
+                .iter()
+                .filter(of_this_player)
+                .rfind(|other| came(other))
+                .map_or(feed[0].time, |other| other.time);
+            visits.push(Visit {
+                player: item.player.clone(),
+                from,
+                to: item.time,
+            });
+        }
+    }
+    visits
+}
+
+/// Who played in the time before each backup, since the one before it: whoever played
+/// longest comes first. `backups`: newest first.
+fn who_played_before(backups: &[Backup], visits: &[Visit]) -> Vec<Vec<String>> {
+    let made = |backup: &Backup| time::timestamp_of(backup.created);
+    (0..backups.len())
+        .map(|index| {
+            let since = backups.get(index + 1).map_or(0, made);
+            who_played(visits, since, made(&backups[index]))
+        })
+        .collect()
+}
+
+fn who_played(visits: &[Visit], since: Timestamp, until: Timestamp) -> Vec<String> {
+    let mut players: Vec<(Timestamp, &str)> = Vec::new();
+    for visit in visits {
+        let played = visit.to.min(until) - visit.from.max(since);
+        if played <= 0 {
+            continue;
+        }
+        match players.iter_mut().find(|(_, name)| *name == visit.player) {
+            Some((total, _)) => *total += played,
+            None => players.push((played, &visit.player)),
+        }
+    }
+    players.sort_by_key(|(played, name)| (std::cmp::Reverse(*played), *name));
+    players
+        .into_iter()
+        .map(|(_, name)| name.to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -657,7 +683,47 @@ mod tests {
         let at = |d| day(d).and_hms_opt(21, 0, 0).unwrap();
         // Today twice, two days ago, and one that's too long ago to show.
         let days = days_with_backup(&[at(20), at(20), at(18), at(2)], day(20));
-        assert!(days[13] && !days[12] && days[11]);
-        assert_eq!(days.iter().filter(|day| **day).count(), 2);
+        assert_eq!((days[13], days[12], days[11]), (2, 0, 1));
+        assert_eq!(days.iter().sum::<usize>(), 3);
+    }
+
+    #[test]
+    fn a_time_inside_a_sentence() {
+        let day = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+        let text = |d| day_and_time(day(d).and_hms_opt(23, 6, 0).unwrap(), day(11));
+        assert_eq!(text(11), "today, 23:06");
+        assert_eq!(text(10), "yesterday, 23:06");
+        assert_eq!(text(9), "Wednesday, 23:06");
+        assert_eq!(text(2), "2 Dec, 23:06");
+    }
+
+    fn item(time: Timestamp, player: &str, kind: FeedKind) -> FeedItem {
+        FeedItem {
+            time,
+            player: player.into(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn who_played_is_whoever_was_on_between_two_backups() {
+        let feed = [
+            item(100, "Riya", FeedKind::Joined),
+            // Somebody who came before the oldest thing that's still known.
+            item(150, "Max", FeedKind::Left),
+            item(200, "Kabir", FeedKind::FirstJoin),
+            item(220, "Kabir", FeedKind::Chat("hi".into())),
+            item(300, "Riya", FeedKind::Left),
+            item(400, "Kabir", FeedKind::Left),
+        ];
+        let feed: Vec<&FeedItem> = feed.iter().collect();
+        let visits = visits_in(&feed, &[("You".into(), 500)], 600);
+        let who = |since, until| who_played(&visits, since, until);
+        assert_eq!(who(0, 250), ["Riya", "Kabir", "Max"]);
+        // Still on from before the first of the two backups.
+        assert_eq!(who(250, 450), ["Kabir", "Riya"]);
+        assert_eq!(who(450, 600), ["You"]);
+        // Before anything that's known: nobody, rather than a guess.
+        assert!(who(0, 90).is_empty());
     }
 }

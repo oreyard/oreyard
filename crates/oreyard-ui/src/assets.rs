@@ -12,6 +12,44 @@ const JETBRAINS_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono.ttf"
 
 /// `include_bytes!` copies each file into the program when it's compiled.
 const FILES: &[(&str, &[u8])] = &[
+    ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
+    ("icons/chat.svg", include_bytes!("../assets/icons/chat.svg")),
+    ("icons/moon.svg", include_bytes!("../assets/icons/moon.svg")),
+    ("icons/sun.svg", include_bytes!("../assets/icons/sun.svg")),
+    ("icons/down.svg", include_bytes!("../assets/icons/down.svg")),
+    ("icons/dots.svg", include_bytes!("../assets/icons/dots.svg")),
+    (
+        "icons/enter.svg",
+        include_bytes!("../assets/icons/enter.svg"),
+    ),
+    ("icons/home.svg", include_bytes!("../assets/icons/home.svg")),
+    ("icons/left.svg", include_bytes!("../assets/icons/left.svg")),
+    (
+        "icons/palette.svg",
+        include_bytes!("../assets/icons/palette.svg"),
+    ),
+    (
+        "icons/people.svg",
+        include_bytes!("../assets/icons/people.svg"),
+    ),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    (
+        "icons/right.svg",
+        include_bytes!("../assets/icons/right.svg"),
+    ),
+    ("icons/send.svg", include_bytes!("../assets/icons/send.svg")),
+    (
+        "icons/sliders.svg",
+        include_bytes!("../assets/icons/sliders.svg"),
+    ),
+    (
+        "icons/terminal.svg",
+        include_bytes!("../assets/icons/terminal.svg"),
+    ),
+    ("icons/wifi.svg", include_bytes!("../assets/icons/wifi.svg")),
     (
         "icons/check.svg",
         include_bytes!("../assets/icons/check.svg"),
@@ -51,6 +89,10 @@ const FILES: &[(&str, &[u8])] = &[
     (
         "icons/shield.svg",
         include_bytes!("../assets/icons/shield.svg"),
+    ),
+    (
+        "icons/shield-empty.svg",
+        include_bytes!("../assets/icons/shield-empty.svg"),
     ),
     (
         "icons/cross.svg",

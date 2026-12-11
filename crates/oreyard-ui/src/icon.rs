@@ -34,11 +34,44 @@ pub enum IconName {
     Server,
     /// Safe: the world is backed up.
     Shield,
+    /// Not safe yet.
+    ShieldEmpty,
     Star,
     Stop,
     Trash,
     /// Back to how it was.
     Undo,
+    /// Notifications.
+    Bell,
+    /// What people say.
+    Chat,
+    Down,
+    /// More.
+    Dots,
+    /// The Enter key.
+    Enter,
+    Home,
+    /// Back.
+    Left,
+    /// How Oreyard looks.
+    Palette,
+    /// Friends.
+    People,
+    /// Again.
+    Refresh,
+    /// Opens something.
+    Right,
+    Send,
+    /// Settings.
+    Sliders,
+    /// The world is on: day in the game.
+    Sun,
+    /// The world is off: night.
+    Moon,
+    /// The console.
+    Terminal,
+    /// Only the people at home can reach it.
+    Wifi,
 }
 
 impl IconName {
@@ -67,10 +100,28 @@ impl IconName {
             IconName::Plus => "icons/plus.svg",
             IconName::Server => "icons/server.svg",
             IconName::Shield => "icons/shield.svg",
+            IconName::ShieldEmpty => "icons/shield-empty.svg",
             IconName::Star => "icons/star.svg",
             IconName::Stop => "icons/stop.svg",
             IconName::Trash => "icons/trash.svg",
             IconName::Undo => "icons/undo.svg",
+            IconName::Bell => "icons/bell.svg",
+            IconName::Chat => "icons/chat.svg",
+            IconName::Down => "icons/down.svg",
+            IconName::Dots => "icons/dots.svg",
+            IconName::Enter => "icons/enter.svg",
+            IconName::Home => "icons/home.svg",
+            IconName::Left => "icons/left.svg",
+            IconName::Palette => "icons/palette.svg",
+            IconName::People => "icons/people.svg",
+            IconName::Refresh => "icons/refresh.svg",
+            IconName::Right => "icons/right.svg",
+            IconName::Send => "icons/send.svg",
+            IconName::Sliders => "icons/sliders.svg",
+            IconName::Terminal => "icons/terminal.svg",
+            IconName::Wifi => "icons/wifi.svg",
+            IconName::Sun => "icons/sun.svg",
+            IconName::Moon => "icons/moon.svg",
         }
     }
 }

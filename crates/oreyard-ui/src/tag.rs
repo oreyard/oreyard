@@ -1,8 +1,8 @@
-//! A word in a small coloured box, like "Automatic" or "ADMIN".
+//! A word in a small coloured box, like "Owner" or "Admin".
 
 use gpui::{App, FontWeight, Hsla, SharedString, Window, div, prelude::*, px};
 
-/// `Tag::new("Automatic", theme.blue)`
+/// `Tag::new("Admin", theme.chart_3)`
 #[derive(IntoElement)]
 pub struct Tag {
     label: SharedString,
@@ -24,11 +24,11 @@ impl RenderOnce for Tag {
             .flex_none()
             .px(px(8.))
             .py(px(2.))
-            .rounded(px(6.))
+            .rounded(px(8.))
             .bg(self.color.opacity(0.15))
-            .text_size(px(11.))
-            .line_height(px(17.))
-            .font_weight(FontWeight::BOLD)
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(self.color)
             .child(self.label)
     }

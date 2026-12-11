@@ -187,7 +187,7 @@ fn open_window(cx: &mut App) {
     let opened = cx.open_window(options, |window, cx| {
         cx.new(|cx| {
             #[cfg(windows)]
-            title_bar::make_dark(window, cx);
+            title_bar::follow_theme(window, cx);
             Shell::new(servers, window, cx)
         })
     });

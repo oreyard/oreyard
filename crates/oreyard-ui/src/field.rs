@@ -48,7 +48,7 @@ impl RenderOnce for Field {
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap_2()
             .child(
                 div()
                     .flex()
@@ -58,15 +58,23 @@ impl RenderOnce for Field {
                         div()
                             .flex()
                             .justify_between()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title)
-                            .children(self.value),
+                            .gap_3()
+                            .text_size(px(14.))
+                            .line_height(px(20.))
+                            .child(div().font_weight(FontWeight::MEDIUM).child(self.title))
+                            .children(self.value.map(|value| {
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(theme.muted_foreground)
+                                    .child(value)
+                            })),
                     )
                     .children(self.note.map(|note| {
                         div()
-                            .text_size(px(13.))
-                            .text_color(theme.text_muted)
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(theme.muted_foreground)
                             .child(note)
                     })),
             )

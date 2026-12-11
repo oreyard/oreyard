@@ -4,11 +4,14 @@
 use std::path::PathBuf;
 use std::thread;
 
-use gpui::{AnyElement, ClickEvent, Context, PathPromptOptions, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, FontWeight, PathPromptOptions, SharedString, div, prelude::*,
+    px,
+};
 use oreyard_core::World;
-use oreyard_ui::{Button, ChoiceCard, Field, IconName, Link, Theme};
+use oreyard_ui::{Button, Icon, IconName, Link, Segmented, Theme, focus_ring, status_dot};
 
-use super::{Setup, VersionFrom, error_text};
+use super::{Setup, VersionFrom};
 use crate::servers::sentence;
 use crate::views::people::picture;
 use crate::views::time;
@@ -181,33 +184,35 @@ impl Setup {
     }
 
     /// A new world or one they have, and which one.
-    pub(super) fn bring_section(&self, theme: &Theme, cx: &mut Context<Setup>) -> AnyElement {
-        let on = self.bring.on;
-        let section = Field::new("World").child(
-            div()
-                .flex()
-                .gap_3()
-                .child(
-                    ChoiceCard::new("new-world", "A new world")
-                        .text("A fresh start.")
-                        .selected(!on)
-                        .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
-                            setup.pick_new_world(cx);
-                        })),
-                )
-                .child(
-                    ChoiceCard::new("own-world", "A world you have")
-                        .text("From single player or another server.")
-                        .selected(on)
-                        .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
-                            setup.pick_own_world(cx);
-                        })),
-                ),
-        );
-        if !on {
-            return section.into_any_element();
-        }
+    pub(super) fn bring_section(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Setup>,
+    ) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let which = Segmented::new(
+            "which-world",
+            ["A new world", "A world you have"],
+            Some(usize::from(self.bring.on)),
+        )
+        .on_select(move |index, _, _, cx| {
+            let _ = this.update(cx, |setup, cx| match index {
+                0 => setup.pick_new_world(cx),
+                _ => setup.pick_own_world(cx),
+            });
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(which)
+            .when(self.bring.on, |section| {
+                section.child(self.worlds(theme, cx))
+            })
+    }
 
+    /// The worlds found on this PC, and buttons to find one that isn't among them.
+    fn worlds(&self, theme: &Theme, cx: &mut Context<Setup>) -> impl IntoElement + use<> {
         let count = self.bring.worlds.len();
         let shown = if self.bring.all_shown {
             count
@@ -223,63 +228,79 @@ impl Setup {
             } else {
                 format!("Show all {count}")
             };
-            Link::new("all-worlds", label).on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
-                setup.bring.all_shown = !setup.bring.all_shown;
-                cx.notify();
-            }))
+            div()
+                .px_2()
+                .flex()
+                .child(Link::new("all-worlds", label).quiet().on_click(cx.listener(
+                    |setup, _: &ClickEvent, _, cx| {
+                        setup.bring.all_shown = !setup.bring.all_shown;
+                        cx.notify();
+                    },
+                )))
         });
+        let find = |id: &'static str, label: &'static str, icon: IconName, folder: bool| {
+            Button::new(id, label)
+                .icon(icon)
+                .disabled(self.bring.opening)
+                .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
+                    setup.choose_world(folder, cx);
+                }))
+        };
         let buttons = div()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap_2()
-            .child(
-                Button::new("world-folder", "Choose a folder")
-                    .small()
-                    .icon(IconName::Folder)
-                    .disabled(self.bring.opening)
-                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
-                        setup.choose_world(true, cx);
-                    })),
-            )
-            .child(
-                Button::new("world-zip", "Choose a zip")
-                    .small()
-                    .icon(IconName::Archive)
-                    .disabled(self.bring.opening)
-                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
-                        setup.choose_world(false, cx);
-                    })),
-            );
+            .child(find(
+                "world-folder",
+                "Choose a folder",
+                IconName::Folder,
+                true,
+            ))
+            .child(find("world-zip", "Choose a zip", IconName::Archive, false))
+            .when(self.bring.opening, |row| {
+                row.child(div().text_color(theme.muted_foreground).child("Opening…"))
+            });
         let mods = self.world_to_bring().and_then(|world| world.mods);
-        section
-            .child(
-                div()
-                    .mt(px(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .children(rows)
-                    .children(more.map(|link| div().flex().child(link)))
-                    .child(buttons)
-                    .children(mods.map(|mods| {
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme.text_muted)
-                            .child(format!("Played with {mods}: things from mods stay behind."))
-                    }))
-                    .children(
-                        self.bring
-                            .error
-                            .clone()
-                            .map(|error| error_text(error, theme)),
-                    ),
+        let note = |color, words: String| {
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(div().pt(px(6.)).child(status_dot(color)))
+                .child(div().flex_1().min_w_0().child(words))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(!rows.is_empty(), |section| {
+                section.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(rows)
+                        .children(more),
+                )
+            })
+            .children(mods.map(|mods| {
+                note(
+                    theme.busy,
+                    format!("Played with {mods}: things from mods stay behind."),
+                )
+            }))
+            .child(buttons)
+            .children(
+                self.bring
+                    .error
+                    .clone()
+                    .map(|error| note(theme.danger, error)),
             )
-            .into_any_element()
     }
 
     fn world_row(&self, index: usize, theme: &Theme, cx: &mut Context<Setup>) -> AnyElement {
         let world = &self.bring.worlds[index];
+        let picked = self.bring.picked == Some(index);
         let mut about = Vec::new();
         about.extend(world.version.clone());
         about.extend(
@@ -290,26 +311,55 @@ impl Setup {
         let icon = picture(
             world.icon.clone().map(Into::into),
             &world.title,
-            40.,
-            px(8.),
+            36.,
+            theme.radius_inner,
             theme,
         );
+        let (wash, ring) = (theme.hover, focus_ring(theme));
         div()
+            .id(SharedString::from(format!("world-{index}")))
+            .h(px(52.))
+            .flex_none()
+            .px_2()
             .flex()
+            .items_center()
+            .gap_3()
+            .rounded(theme.radius_small)
+            .cursor_pointer()
+            .tab_index(0)
+            .focus_visible(move |style| style.shadow(ring))
+            .map(|row| match picked {
+                true => row.bg(theme.selected),
+                false => row.hover(move |style| style.bg(wash)),
+            })
+            .child(icon)
             .child(
-                ChoiceCard::new(
-                    SharedString::from(format!("world-{index}")),
-                    world.title.clone(),
-                )
-                .text(about.join(" · "))
-                .picture(icon)
-                .selected(self.bring.picked == Some(index))
-                .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
-                    if setup.bring.picked != Some(index) {
-                        setup.pick_world(index, cx);
-                    }
-                })),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(world.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(theme.muted_foreground)
+                            .child(about.join(" · ")),
+                    ),
             )
+            .when(picked, |row| {
+                row.child(Icon::new(IconName::Check).color(theme.foreground))
+            })
+            .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
+                if setup.bring.picked != Some(index) {
+                    setup.pick_world(index, cx);
+                }
+            }))
             .into_any_element()
     }
 }

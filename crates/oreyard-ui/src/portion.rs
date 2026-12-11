@@ -5,21 +5,24 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ElementId, MouseButton, Pixels, Window, canvas, div, linear_color_stop,
-    linear_gradient, prelude::*, px, relative,
+    AnimationExt, App, Bounds, BoxShadow, ElementId, EmptyView, MouseButton, Pixels,
+    SpringAnimation, Window, canvas, div, prelude::*, px, relative,
 };
 
 use crate::Theme;
+use crate::motion::SNAP;
 
 type OnChange = Rc<dyn Fn(f32, &mut Window, &mut App) + 'static>;
 
-const HEIGHT: f32 = 36.;
-const HANDLE_WIDTH: f32 = 14.;
-const HANDLE_HEIGHT: f32 = 46.;
-const ROUND: f32 = 10.;
+const HEIGHT: f32 = 28.;
+const HANDLE_WIDTH: f32 = 8.;
+const HANDLE_HEIGHT: f32 = 40.;
 
-/// A thick bar: grey for what's taken, orange for this part, and the rest empty, with a
-/// handle to drag at the end of the orange. Both are shares of the whole bar, from 0 to 1.
+/// What's being dragged: which slider's handle.
+struct Dragged(ElementId);
+
+/// A thick bar: grey for what's taken, coloured for this part, and the rest empty, with a
+/// handle to drag at its end. Both are shares of the whole bar, from 0 to 1.
 /// `on_change` gets the share the mouse asks for; the caller rounds it and keeps it.
 #[derive(IntoElement)]
 pub struct PortionSlider {
@@ -59,80 +62,87 @@ fn portion_at(x: Pixels, bounds: Bounds<Pixels>, taken: f32) -> f32 {
 
 impl RenderOnce for PortionSlider {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let (taken, portion) = (self.taken, self.portion);
         // Where the bar is on screen, written down when it's laid out (see `Slider`).
         let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
-        let full = taken + portion > 0.995;
+        let round = theme.radius_inner;
+        let moving = |to: f32| SpringAnimation::new(SNAP).to(to).with_epsilon(0.0005);
 
+        // Each lies over the next, with round ends: so the corners are right however much
+        // each takes.
+        let part = || div().absolute().top_0().bottom_0().left_0().rounded(round);
         let bar = div()
             .absolute()
             .top(px((HANDLE_HEIGHT - HEIGHT) / 2.))
             .w_full()
             .h(px(HEIGHT))
-            .rounded(px(ROUND))
-            .bg(theme.background)
-            .flex()
+            .rounded(round)
+            .bg(theme.selected)
             .child({
                 let bounds = bounds.clone();
                 canvas(move |area, _window, _cx| bounds.set(area), |_, _, _, _| {})
                     .absolute()
                     .size_full()
             })
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(taken))
-                    .rounded_l(px(ROUND))
-                    .bg(theme.border),
-            )
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(portion))
-                    .when(taken == 0., |part| part.rounded_l(px(ROUND)))
-                    .when(full, |part| part.rounded_r(px(ROUND)))
-                    .bg(linear_gradient(
-                        90.,
-                        linear_color_stop(theme.accent, 0.),
-                        linear_color_stop(theme.accent_hover, 1.),
-                    )),
-            );
+            .child(part().bg(theme.primary).with_spring(
+                (self.id.clone(), "portion"),
+                moving(taken + portion),
+                |part, share: f32| part.w(relative(share.clamp(0., 1.))),
+            ))
+            .child(part().rounded_r_none().w(relative(taken)).bg(theme.taken()));
+        let halo = vec![BoxShadow::new(px(0.), px(0.), theme.selected).spread_radius(px(5.))];
+        let group = format!("portion-{:?}", self.id);
         let handle = div()
             .absolute()
             .top_0()
-            .left(relative(taken + portion))
             .ml(px(-HANDLE_WIDTH / 2.))
-            .w(px(HANDLE_WIDTH))
-            .h(px(HANDLE_HEIGHT))
-            .rounded_full()
-            .bg(theme.text)
-            .shadow_md();
-        let mut slider = div()
-            .id(self.id)
+            .child(
+                div()
+                    .w(px(HANDLE_WIDTH))
+                    .h(px(HANDLE_HEIGHT))
+                    .rounded_full()
+                    .bg(theme.foreground)
+                    // A gap, so that it's seen on the colour too.
+                    .border_2()
+                    .border_color(theme.background)
+                    .group_hover(group.clone(), move |style| style.shadow(halo)),
+            )
+            .with_spring(
+                (self.id.clone(), "handle"),
+                moving(taken + portion),
+                |handle, share: f32| handle.left(relative(share)),
+            );
+        let slider = div()
+            .id(self.id.clone())
+            .group(group)
             .relative()
             .w_full()
             .h(px(HANDLE_HEIGHT))
             .child(bar)
             .child(handle);
-
-        if let Some(on_change) = self.on_change {
-            let pick = Rc::new(move |x: Pixels, window: &mut Window, cx: &mut App| {
-                on_change(portion_at(x, bounds.get(), taken), window, cx)
-            });
-            let on_down = pick.clone();
-            slider = slider
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    on_down(event.position.x, window, cx)
-                })
-                .on_mouse_move(move |event, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        pick(event.position.x, window, cx)
-                    }
-                });
-        }
+        let Some(on_change) = self.on_change else {
+            return slider;
+        };
+        let pick = Rc::new(move |x: Pixels, window: &mut Window, cx: &mut App| {
+            on_change(portion_at(x, bounds.get(), taken), window, cx)
+        });
+        let on_down = pick.clone();
+        let id = self.id;
         slider
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                on_down(event.position.x, window, cx)
+            })
+            // Dragging keeps working when the mouse leaves the bar.
+            .on_drag(Dragged(id.clone()), |_, _, _window, cx| {
+                cx.new(|_| EmptyView)
+            })
+            .on_drag_move::<Dragged>(move |event, window, cx| {
+                if event.drag(cx).0 == id {
+                    pick(event.event.position.x, window, cx)
+                }
+            })
     }
 }
 

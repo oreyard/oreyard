@@ -15,8 +15,6 @@ pub use linux::start;
 #[cfg(windows)]
 pub use windows::{show_if_open, start};
 
-use oreyard_ui::Theme;
-
 use crate::AppAction;
 use crate::servers::Servers;
 use crate::views::{Page, status};
@@ -47,7 +45,7 @@ pub struct TrayServer {
 
 impl TrayState {
     pub fn of(servers: &Servers) -> TrayState {
-        let theme = Theme::dark();
+        let theme = oreyard_ui::ThemeId::default().theme();
         let servers_shown = servers
             .entries
             .iter()
@@ -91,7 +89,7 @@ impl TrayState {
             .map(|server| format!("{}: {}", server.title, server.status))
             .collect();
         if on.is_empty() {
-            "No server is on".into()
+            "No world is on".into()
         } else {
             on.join("\n")
         }
@@ -109,7 +107,7 @@ impl TrayState {
                 "Open",
                 AppAction::Open {
                     server: name(),
-                    page: Page::Overview,
+                    page: Page::Home,
                 },
             )];
             if server.has_address {

@@ -4,7 +4,7 @@ use gpui::{App, Hsla, Window, div, prelude::*, px};
 
 use crate::{Icon, IconName};
 
-/// `IconTile::new(IconName::Clock, theme.blue, 40.)`
+/// `IconTile::new(IconName::Clock, theme.chart_2, 40.)`
 #[derive(IntoElement)]
 pub struct IconTile {
     icon: IconName,

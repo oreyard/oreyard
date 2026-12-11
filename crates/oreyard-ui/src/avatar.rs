@@ -149,6 +149,67 @@ pub fn set_face(name: &str, png: &[u8], cx: &mut App) -> bool {
     true
 }
 
+/// Gives a player's whole figure from the front (a PNG of 16 by 32), to stand on the land in
+/// their own skin. Gives back whether it's one.
+pub fn set_figure(name: &str, png: &[u8], cx: &mut App) -> bool {
+    let Ok(picture) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
+        return false;
+    };
+    let picture = picture.to_rgba8();
+    if picture.dimensions() != (16, 32) {
+        return false;
+    }
+    let figures = cx.default_global::<Figures>();
+    figures.1 += 1;
+    let number = figures.1;
+    figures
+        .0
+        .insert(name.to_lowercase(), (number, Arc::new(picture)));
+    true
+}
+
+/// A player's whole figure, if their skin is known; and a number that's another one when it
+/// changes.
+pub fn figure(name: &str, cx: &mut App) -> Option<(usize, Arc<RgbaImage>)> {
+    cx.default_global::<Figures>()
+        .0
+        .get(&name.to_lowercase())
+        .cloned()
+}
+
+/// Everyone's figure whose skin is known, by name, and how many were ever given.
+#[derive(Default)]
+struct Figures(HashMap<String, (usize, Arc<RgbaImage>)>, usize);
+
+impl Global for Figures {}
+
+/// A player's face as colours, block by block, row by row from the top; and a number that's
+/// another one when their face is.
+pub fn face_blocks(name: &str, cx: &mut App) -> (usize, [[u8; 3]; 64]) {
+    let face = face(name, cx);
+    let size = face.size(0).width.0 as usize;
+    let bytes = face.as_bytes(0).unwrap_or_default();
+    let blocks = std::array::from_fn(|block| {
+        // The middle of the block, whatever size the picture is.
+        let middle = |at: usize| (at * 2 + 1) * size / 16;
+        let start = (middle(block / 8) * size + middle(block % 8)) * 4;
+        match bytes.get(start..start + 3) {
+            Some(&[blue, green, red]) => [red, green, blue],
+            _ => [0; 3],
+        }
+    });
+    (face.id.0, blocks)
+}
+
+/// A player's face: the one they were given, or else the drawn one.
+fn face(name: &str, cx: &mut App) -> Arc<RenderImage> {
+    let faces = &mut cx.default_global::<Faces>().0;
+    faces
+        .entry(name.to_lowercase())
+        .or_insert_with_key(|name| Arc::new(draw(name)))
+        .clone()
+}
+
 /// Everyone's face, by name: each is drawn once, and then may get replaced by the real one.
 #[derive(Default)]
 struct Faces(HashMap<String, Arc<RenderImage>>);
@@ -174,18 +235,12 @@ impl Avatar {
 impl RenderOnce for Avatar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
-        let name = self.name.to_lowercase();
-        let faces = &mut cx.default_global::<Faces>().0;
-        let face = faces
-            .entry(name)
-            .or_insert_with_key(|name| Arc::new(draw(name)))
-            .clone();
-        img(face)
+        img(face(&self.name, cx))
             .size(px(size))
             .flex_none()
             // Rounded like a Minecraft block, not a circle: 8 pixels at the usual 36.
             .rounded(px((size * 0.22).round()))
-            .bg(Theme::of(cx).surface_raised)
+            .bg(Theme::of(cx).secondary)
     }
 }
 

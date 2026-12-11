@@ -5,11 +5,12 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::control::Control;
 use crate::{Icon, IconName, Theme};
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// Text that does something when clicked. Orange by default; `.quiet()` is grey, for the way
+/// Text that does something when clicked. Bright by default; `.quiet()` is grey, for the way
 /// back. Layout methods (`.pt_2()`, …) work as on a `div`.
 #[derive(IntoElement)]
 pub struct Link {
@@ -75,19 +76,20 @@ impl Styled for Link {
 
 impl RenderOnce for Link {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+        let theme = *Theme::of(cx);
         let (color, hover) = match (self.disabled, self.quiet) {
-            (true, _) => (theme.text_muted, theme.text_muted),
-            (false, true) => (theme.text_muted, theme.text),
-            (false, false) => (theme.accent_hover, theme.busy),
+            (true, _) => (theme.muted_foreground, theme.muted_foreground),
+            (false, true) => (theme.muted_foreground, theme.foreground),
+            (false, false) => (theme.foreground, theme.muted_foreground),
         };
         let link = self
             .base
             .flex()
             .items_center()
             .gap(px(8.))
-            .text_size(px(if self.small { 13. } else { 14. }))
-            .when(!self.quiet, |link| link.font_weight(FontWeight::SEMIBOLD))
+            .text_size(px(if self.small { 12. } else { 14. }))
+            .font_weight(FontWeight::MEDIUM)
+            .rounded(px(6.))
             .text_color(color)
             .children(
                 self.icon
@@ -96,7 +98,7 @@ impl RenderOnce for Link {
             .child(self.label);
         match self.on_click {
             Some(on_click) if !self.disabled => link
-                .cursor_pointer()
+                .control(&theme)
                 .hover(move |style| style.text_color(hover))
                 .on_click(on_click),
             _ => link,

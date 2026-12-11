@@ -1,14 +1,20 @@
 //! The live server console: thousands of lines, only the visible ones drawn.
 
 use std::collections::VecDeque;
-use std::ops::Range;
 
 use gpui::{
-    App, Context, Hsla, ScrollWheelEvent, SharedString, UniformListScrollHandle, Window, div,
-    prelude::*, px, uniform_list,
+    Context, Div, FollowMode, FontWeight, Hsla, ListAlignment, ListState, SharedString, Window,
+    div, list, prelude::*, px, transparent_black,
 };
 
-use crate::Theme;
+use crate::{Button, Icon, IconName, Theme, blend, fade};
+
+/// How wide the times are: eight letters.
+const TIMES: f32 = 64.;
+/// The soft edges where lines scroll out of sight.
+const SOFT: f32 = 16.;
+/// How much beyond the edges is kept ready, for scrolling.
+const READY: f32 = 400.;
 
 /// What kind of line it is, which sets its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,12 +36,22 @@ pub enum Tone {
 impl Tone {
     pub fn color(self, theme: &Theme) -> Hsla {
         match self {
-            Tone::Normal => theme.text,
-            Tone::Muted => theme.text_muted,
-            Tone::Good => theme.success,
+            Tone::Normal | Tone::Command => theme.foreground,
+            // A little brighter than the times before it.
+            Tone::Muted => blend(theme.muted_foreground, theme.foreground, 0.35),
+            Tone::Good => theme.live,
             Tone::Warn => theme.busy,
             Tone::Bad => theme.danger,
-            Tone::Command => theme.accent_hover,
+        }
+    }
+
+    /// Behind the line: what went wrong and what you typed are easy to find again.
+    fn background(self, theme: &Theme) -> Hsla {
+        match self {
+            Tone::Warn => theme.busy.opacity(0.08),
+            Tone::Bad => theme.danger.opacity(0.08),
+            Tone::Command => theme.hover,
+            Tone::Normal | Tone::Muted | Tone::Good => transparent_black(),
         }
     }
 }
@@ -66,48 +82,22 @@ impl From<String> for ConsoleLine {
 pub struct Console {
     lines: VecDeque<ConsoleLine>,
     max_lines: usize,
-    scroll: UniformListScrollHandle,
-    /// Keep showing the newest line? Kept here rather than worked out from the scroll position,
-    /// because the same console can be drawn in places of different heights (a card on the
-    /// Overview, the Console tab), and a window can be resized: "the bottom" moves, but the
-    /// wish to follow doesn't.
-    following: bool,
-    /// The mouse wheel turned: check at the next draw whether it left the view at the end.
-    recheck: bool,
-    /// Shown while there are no lines yet.
-    placeholder: SharedString,
+    /// Where it's scrolled to, and how high each line is (a long one wraps).
+    list: ListState,
+    /// There are new lines below, out of sight.
+    new_below: bool,
 }
 
 impl Console {
     pub fn new(max_lines: usize) -> Console {
+        let list = ListState::new(0, ListAlignment::Top, px(READY));
+        list.set_follow_mode(FollowMode::Tail);
         Console {
             lines: VecDeque::with_capacity(max_lines),
             max_lines,
-            scroll: UniformListScrollHandle::new(),
-            following: true,
-            recheck: false,
-            placeholder: "Nothing here yet.".into(),
+            list,
+            new_below: false,
         }
-    }
-
-    /// The sentence shown while the console is empty.
-    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Console {
-        self.placeholder = text.into();
-        self
-    }
-
-    /// Is the view at the bottom?
-    ///
-    /// GPUI's own check compares exact positions, and a jump to the bottom can land a fraction
-    /// of a pixel short. So this allows a few pixels, and counts a jump to the bottom that
-    /// hasn't happened yet as being there.
-    fn at_bottom(&self) -> bool {
-        let state = self.scroll.0.borrow();
-        if state.deferred_scroll_to_item.is_some() {
-            return true;
-        }
-        let max = state.base_handle.max_offset().y;
-        max <= px(0.) || -state.base_handle.offset().y >= max - px(4.)
     }
 
     /// Adds lines at the bottom. Adding a batch at once redraws once, not once per line.
@@ -116,12 +106,15 @@ impl Console {
         lines: impl IntoIterator<Item = L>,
         cx: &mut Context<Console>,
     ) {
-        for line in lines {
-            if self.lines.len() == self.max_lines {
-                self.lines.pop_front();
-            }
-            self.lines.push_back(line.into());
-        }
+        let before = self.lines.len();
+        self.lines.extend(lines.into_iter().map(Into::into));
+        let added = self.lines.len() - before;
+        let forgotten = self.lines.len().saturating_sub(self.max_lines);
+        self.lines.drain(..forgotten);
+        // The list is told the same: so many more at the end, so many fewer at the start.
+        self.list.splice(before..before, added);
+        self.list.splice(0..forgotten, 0);
+        self.new_below |= added > 0;
         // Tells GPUI this view changed and must be drawn again; drawing scrolls to the new
         // lines if the console is following.
         cx.notify();
@@ -137,21 +130,35 @@ impl Console {
     }
 }
 
-/// Draws one line: the time in faint grey, then the text in its tone's colour.
-pub fn console_row(line: &ConsoleLine, cx: &App) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx);
+/// Draws one line: the time, then the text in its tone's colour. Lines without a time (what
+/// you typed, the rest of an error) have their text in the same place.
+fn console_row(line: &ConsoleLine, theme: &Theme) -> Div {
+    let before = match (&line.time, line.tone) {
+        (Some(time), _) => div().text_color(theme.muted_foreground).child(time.clone()),
+        // What you typed has a mark instead.
+        (None, Tone::Command) => div().flex().justify_end().pt(px(3.)).child(
+            Icon::new(IconName::Right)
+                .size(px(14.))
+                .color(theme.muted_foreground),
+        ),
+        (None, _) => div(),
+    };
     div()
+        .w_full()
+        .px_4()
+        .py(px(1.))
         .flex()
-        .gap_3()
-        .whitespace_nowrap()
-        .children(
-            line.time
-                .clone()
-                .map(|time| div().flex_none().text_color(theme.text_faint).child(time)),
-        )
+        .gap_4()
+        .bg(line.tone.background(theme))
+        .child(before.w(px(TIMES)).flex_none())
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .text_color(line.tone.color(theme))
+                .when(line.tone == Tone::Command, |text| {
+                    text.font_weight(FontWeight::MEDIUM)
+                })
                 .child(line.text.clone()),
         )
 }
@@ -159,64 +166,74 @@ pub fn console_row(line: &ConsoleLine, cx: &App) -> impl IntoElement + use<> {
 // `Render`: the console is a view with state (its lines), drawn again after `cx.notify()`.
 impl Render for Console {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Console>) -> impl IntoElement {
-        // The wheel moved the view since the last draw: follow again only if it's at the end.
-        if self.recheck {
-            self.recheck = false;
-            self.following = self.at_bottom();
-        }
-        // Asks for the jump at the next layout, when the height of this place is known. Cheap:
-        // it only sets a note for the list, and draws nothing extra.
-        if self.following {
-            self.scroll.scroll_to_bottom();
-        }
-        let theme = Theme::of(cx);
-        if self.lines.is_empty() {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.surface)
-                .bg(theme.console)
-                .text_sm()
-                .text_color(theme.text_muted)
-                .child(self.placeholder.clone());
-        }
-        div()
+        let theme = *Theme::of(cx);
+        let screen = div()
+            .relative()
             .size_full()
-            .px_4()
-            .py_3()
             .rounded(theme.radius)
             .border_1()
-            .border_color(theme.surface)
-            .bg(theme.console)
-            .font_family(theme.mono_font.clone())
-            .text_size(px(12.5))
-            .line_height(px(19.))
-            .child(
-                // A list whose rows are all the same height. GPUI only builds the rows that
-                // are visible, so 5,000 lines cost about as much as 40.
-                uniform_list(
-                    "console-lines",
-                    self.lines.len(),
-                    cx.processor(|console, visible: Range<usize>, _window, cx| {
-                        visible
-                            .map(|ix| console_row(&console.lines[ix], cx))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .size_full(),
+            .border_color(theme.border)
+            .bg(theme.console);
+        if self.lines.is_empty() {
+            return screen
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .text_color(theme.muted_foreground)
+                .child(Icon::new(IconName::Terminal).size(px(24.)))
+                .child("Nothing here yet");
+        }
+        if self.list.is_following_tail() {
+            self.new_below = false;
+        }
+        // Only the lines in sight are built, so 5,000 cost about as much as 40.
+        let rows = list(
+            self.list.clone(),
+            cx.processor(|console, index: usize, _window, cx| {
+                let last = console.lines.len().saturating_sub(1);
+                let Some(line) = console.lines.get(index) else {
+                    return div().into_any_element();
+                };
+                div()
+                    .w_full()
+                    .when(index == 0, |row| row.pt(px(SOFT)))
+                    .when(index == last, |row| row.pb(px(SOFT)))
+                    .child(console_row(line, Theme::of(cx)))
+                    .into_any_element()
+            }),
+        )
+        .size_full();
+        let jump = self.new_below.then(|| {
+            fade(
+                "new-lines",
+                div()
+                    .absolute()
+                    .bottom_2()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .font_family(theme.font)
+                    .child(
+                        div().rounded(theme.radius_inner).shadow_lg().child(
+                            Button::new("new-lines", "New lines")
+                                .icon(IconName::Down)
+                                .small()
+                                .on_click(cx.listener(|console, _event, _window, cx| {
+                                    console.list.set_follow_mode(FollowMode::Tail);
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
             )
-            // The list scrolls itself; this only notes that the wheel moved, so the next draw
-            // can tell whether the view was left at the end.
-            .on_scroll_wheel(
-                cx.listener(|console, _event: &ScrollWheelEvent, _window, cx| {
-                    console.recheck = true;
-                    cx.notify();
-                }),
-            )
+        });
+        screen
+            .font_family(theme.mono_font)
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .child(div().size_full().fade_edges(px(SOFT), px(SOFT)).child(rows))
+            .children(jump)
     }
 }

@@ -1,8 +1,13 @@
 //! An on/off switch, like "Admin" next to a friend.
 
-use gpui::{App, ClickEvent, ElementId, Window, div, prelude::*, px};
+use gpui::{
+    AnimationExt, AnimationPhase, App, ClickEvent, ElementId, SpringAnimation, Window, div,
+    prelude::*, px, white,
+};
 
-use crate::Theme;
+use crate::control::Control;
+use crate::motion::SNAP;
+use crate::{Theme, blend};
 
 type OnToggle = Box<dyn Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -42,36 +47,40 @@ impl Switch {
 
 impl RenderOnce for Switch {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
-        let (track, knob_left) = if self.on {
-            (theme.accent, px(18.))
-        } else {
-            (theme.border, px(2.))
+        let theme = *Theme::of(cx);
+        let (track, hover) = match self.on {
+            true => (theme.primary, theme.primary_hover),
+            false => (theme.input, blend(theme.input, theme.foreground, 0.1)),
         };
+        let knob = div()
+            .absolute()
+            .top(px(2.))
+            .size(px(16.))
+            .rounded_full()
+            .bg(white())
+            .shadow_sm()
+            .with_spring(
+                (self.id.clone(), "knob"),
+                SpringAnimation::new(SNAP).to(self.on).with_epsilon(0.005),
+                |knob, on: AnimationPhase| knob.left(on.interpolate(px(2.), px(18.))),
+            );
         let switch = div()
             .id(self.id)
             .relative()
             .flex_none()
-            .w(px(38.))
-            .h(px(22.))
+            .w(px(36.))
+            .h(px(20.))
             .rounded_full()
             .bg(track)
-            .child(
-                div()
-                    .absolute()
-                    .top(px(2.))
-                    .left(knob_left)
-                    .size(px(18.))
-                    .rounded_full()
-                    .bg(theme.text),
-            );
+            .child(knob);
         if self.disabled {
-            return switch.opacity(0.45);
+            return switch.opacity(0.5);
         }
         let on = self.on;
         match self.on_toggle {
             Some(on_toggle) => switch
-                .cursor_pointer()
+                .control(&theme)
+                .hover(move |style| style.bg(hover))
                 .on_click(move |event, window, cx| on_toggle(!on, event, window, cx)),
             None => switch,
         }

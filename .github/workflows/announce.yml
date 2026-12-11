@@ -67,7 +67,7 @@ jobs:
                     $notes
                   end
                 ),
-                color: 15758635
+                color: 6276693
               }],
               allowed_mentions: {parse: []}
             }' |

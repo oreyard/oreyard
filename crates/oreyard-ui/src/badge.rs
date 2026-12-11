@@ -4,7 +4,7 @@ use gpui::{App, Hsla, SharedString, Window, div, prelude::*, px};
 
 use crate::Theme;
 
-/// A status label with a coloured dot: `Badge::new("Running", theme.success)`.
+/// A status label with a coloured dot: `Badge::new("Running", theme.live)`.
 #[derive(IntoElement)]
 pub struct Badge {
     label: SharedString,
@@ -32,7 +32,7 @@ impl RenderOnce for Badge {
             .rounded_full()
             .bg(theme.background)
             .text_xs()
-            .text_color(theme.text)
+            .text_color(theme.foreground)
             .child(div().size(px(8.)).rounded_full().bg(self.color))
             .child(self.label)
     }

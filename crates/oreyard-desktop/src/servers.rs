@@ -19,7 +19,7 @@ use oreyard_core::{
     ProcessUsage, Reach, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, TurnedAway,
     local_address, player_event, with_port,
 };
-use oreyard_ui::{Console, Tone};
+use oreyard_ui::{Console, ThemeId, Tone};
 
 use crate::console_lines;
 use crate::door::Door;
@@ -113,6 +113,8 @@ pub struct ServerEntry {
     pub properties: BTreeMap<String, String>,
     /// Friends being added right now: on the list at once, marked "Adding…".
     pub adding: Vec<String>,
+    /// Until when its chat has been seen.
+    pub chat_seen: i64,
     /// Who tried to join and couldn't.
     pub door: Door,
     /// Whether friends can reach it, the last time Oreyard tried. `None`: it hasn't yet.
@@ -181,6 +183,22 @@ impl ServerEntry {
         }
     }
 
+    /// Is it on its way up?
+    pub fn is_waking(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Preparing(_) | Status::Live(ServerState::Starting)
+        )
+    }
+
+    /// Can friends join it right now?
+    pub fn is_up(&self) -> bool {
+        matches!(
+            self.status,
+            Status::RunningElsewhere { .. } | Status::Live(ServerState::Running)
+        )
+    }
+
     /// Is it up and taking commands (started by the app, and not stopping)?
     pub fn takes_commands(&self) -> bool {
         self.can_stop()
@@ -232,6 +250,10 @@ pub struct Servers {
     pub notifications: bool,
     /// Anonymous numbers about how Oreyard is used are shared (from `profile.toml`).
     pub sharing: bool,
+    /// The theme the owner picked (from `profile.toml`).
+    pub theme: ThemeId,
+    /// Fewer moving things (from `profile.toml`).
+    pub less_motion: bool,
     /// Shares them, and what it was last told is going on.
     stats: Option<Stats>,
     shared: Option<Live>,
@@ -327,6 +349,8 @@ impl Servers {
             newer: None,
             notifications: true,
             sharing: false,
+            theme: ThemeId::default(),
+            less_motion: false,
             stats: None,
             shared: None,
             announced: HashMap::new(),
@@ -335,13 +359,19 @@ impl Servers {
         if let Some(oreyard) = &servers.oreyard {
             servers.notifications = oreyard.notifications_on();
             servers.sharing = oreyard.stats_on();
+            servers.less_motion = oreyard.less_motion().unwrap_or(false);
             servers.stats = crate::numbers::start(oreyard);
             let playit = oreyard.playit();
             servers.internet.linked = playit.is_linked();
             servers.internet.addresses = playit.addresses();
         }
+        cx.set_reduce_motion(servers.less_motion);
+        // Before the first window opens, so it never shows in another theme first.
+        servers.theme = servers.saved_theme();
+        cx.set_global(servers.theme.theme());
         servers.start_tunnels(cx);
         crate::updates::watch(cx);
+        crate::faces::show_kept(&servers, cx);
         crate::faces::watch(cx);
         crate::numbers::watch(cx);
         servers
@@ -509,6 +539,40 @@ impl Servers {
         cx.notify();
     }
 
+    /// The theme the owner picked; the first one until they do.
+    fn saved_theme(&self) -> ThemeId {
+        let saved = self.oreyard.as_ref().and_then(Oreyard::theme);
+        #[cfg(debug_assertions)]
+        let saved = std::env::var("OREYARD_DEV_THEME").ok().or(saved);
+        saved
+            .and_then(|id| ThemeId::from_id(&id))
+            .unwrap_or_default()
+    }
+
+    /// Puts a theme on the app, and remembers it.
+    pub fn set_theme(&mut self, theme: ThemeId, cx: &mut Context<Servers>) {
+        self.theme = theme;
+        oreyard_ui::wear(theme, cx);
+        if let Some(oreyard) = &self.oreyard
+            && let Err(error) = oreyard.set_theme(theme.id())
+        {
+            eprintln!("Couldn't save the theme: {error}");
+        }
+        cx.notify();
+    }
+
+    /// Moves fewer things, or everything again, and remembers it.
+    pub fn set_less_motion(&mut self, less: bool, cx: &mut Context<Servers>) {
+        self.less_motion = less;
+        cx.set_reduce_motion(less);
+        if let Some(oreyard) = &self.oreyard
+            && let Err(error) = oreyard.set_less_motion(less)
+        {
+            eprintln!("Couldn't save the motion setting: {error}");
+        }
+        cx.notify();
+    }
+
     /// Turns sharing anonymous numbers on or off, and remembers it.
     pub fn set_sharing(&mut self, on: bool, cx: &mut Context<Servers>) {
         self.sharing = on;
@@ -527,6 +591,13 @@ impl Servers {
     pub fn count(&self, event: &'static str) {
         if let Some(stats) = &self.stats {
             stats.count(event);
+        }
+    }
+
+    /// Its chat is on the screen right now. Called while drawing, so nothing is redrawn.
+    pub fn chat_seen(&mut self, name: &str, now: i64) {
+        if let Some(entry) = self.entry_mut(name) {
+            entry.chat_seen = now;
         }
     }
 
@@ -635,10 +706,7 @@ impl Servers {
                     server,
                     status: Status::Stopped,
                     console: None,
-                    output: cx.new(|_cx| {
-                        Console::new(MAX_LINES)
-                            .placeholder("Start the server and everything it says shows up here.")
-                    }),
+                    output: cx.new(|_cx| Console::new(MAX_LINES)),
                     friends: Vec::new(),
                     whitelist_on: false,
                     backups: Vec::new(),
@@ -654,6 +722,7 @@ impl Servers {
                     icon: None,
                     properties: BTreeMap::new(),
                     adding: Vec::new(),
+                    chat_seen: chrono::Utc::now().timestamp(),
                     door: Door::default(),
                     reach: None,
                     long_address: None,
@@ -801,10 +870,10 @@ impl Servers {
                 };
                 match sent {
                     Ok(()) => console_lines::command(command),
-                    Err(_) => notice("The server is shutting down; it can't take commands now."),
+                    Err(_) => notice("Your world is shutting down; it can't take commands now."),
                 }
             }
-            None => notice("Start the server first, then type commands here."),
+            None => notice("Start your world first, then type commands here."),
         };
         entry
             .output
@@ -926,7 +995,7 @@ impl Servers {
         } else if matches!(entry.status, Status::RunningElsewhere { .. }) {
             Some("It was started from a terminal. Stop it there first.")
         } else if entry.is_ours() && !entry.takes_commands() {
-            Some("Wait until the server is running or stopped, then try again.")
+            Some("Wait until your world is on or off, then try again.")
         } else {
             None
         }
@@ -1189,7 +1258,7 @@ impl Servers {
                         servers.send_all(&name, &["save-on".into()], cx);
                         servers.say(
                             &name,
-                            "The server didn't finish saving, so no backup was made.",
+                            "Your world didn't finish saving, so no backup was made.",
                             false,
                             cx,
                         );
@@ -1230,7 +1299,7 @@ impl Servers {
         if entry.takes_commands() {
             entry.next = Some(Next::Restore(file_name));
             self.stop(name, cx);
-            return self.say(name, "Stopping the server to put the world back…", true, cx);
+            return self.say(name, "Stopping your world to put it back…", true, cx);
         }
         self.restore_now(name, file_name, false, cx);
     }
@@ -1254,7 +1323,7 @@ impl Servers {
                         servers.say(
                             name,
                             format!(
-                                "Your world is back to {}. The world from before was backed up first.",
+                                "Your world is back to {}.",
                                 time::backup_time_in_sentence(restored.backup.created)
                             ),
                             true,
@@ -1292,7 +1361,7 @@ impl Servers {
                 "gamemode" => self.send(name, &format!("defaultgamemode {value}"), cx),
                 _ => self.say(
                     name,
-                    "Saved. It applies the next time the server starts.",
+                    "Saved. It applies the next time your world starts.",
                     true,
                     cx,
                 ),
@@ -1300,7 +1369,7 @@ impl Servers {
         } else if entry.is_running() {
             self.say(
                 name,
-                "Saved. It applies the next time the server starts.",
+                "Saved. It applies the next time your world starts.",
                 true,
                 cx,
             );
@@ -1368,7 +1437,7 @@ impl Servers {
         {
             entry.next = Some(Next::Delete(with_backups));
             self.stop(name, cx);
-            return self.say(name, "Stopping the server to delete it…", true, cx);
+            return self.say(name, "Stopping your world to delete it…", true, cx);
         }
         let owned_name = name.to_string();
         self.run_task(
@@ -1562,7 +1631,7 @@ impl Servers {
                                 let_in: false,
                             });
                             lines.push(oreyard_line(
-                                "The server stopped on its own. The lines above usually say why.",
+                                "Your world stopped on its own. The lines above usually say why.",
                                 Tone::Bad,
                             ));
                         }
@@ -1603,7 +1672,7 @@ impl Servers {
                     None => String::new(),
                 },
                 server: name.to_string(),
-                page: Page::Overview,
+                page: Page::Home,
                 player: None,
                 let_in: false,
             });
@@ -1932,7 +2001,7 @@ fn player_notice(
                     format!("{player} joined")
                 },
                 format!("{title} · {playing} playing"),
-                Page::Overview,
+                Page::Home,
                 player,
                 false,
             )

@@ -4,10 +4,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ElementId, MouseButton, Pixels, Window, canvas, div, prelude::*, px, relative,
+    AnimationExt, App, Bounds, BoxShadow, ElementId, EmptyView, MouseButton, Pixels,
+    SpringAnimation, Window, canvas, div, prelude::*, px, relative, white,
 };
 
 use crate::Theme;
+use crate::control::focus_ring;
+use crate::motion::SNAP;
 
 type OnChange = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
@@ -52,84 +55,136 @@ fn step_at(x: Pixels, bounds: Bounds<Pixels>, steps: usize) -> usize {
     (share * (steps - 1) as f32).round() as usize
 }
 
+/// The knob's size; half of it sticks out at both ends of the groove.
+const KNOB: f32 = 16.;
+
+/// What's being dragged: which slider's knob.
+struct Dragged(ElementId);
+
 impl RenderOnce for Slider {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
-        let fraction = self.value as f32 / (self.steps - 1) as f32;
-        // Where the bar is on screen. GPUI only knows that once it has laid the page out, so a
-        // `canvas` (which runs then) writes it here for the mouse handlers to read.
-        let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
-        let steps = self.steps;
+        let theme = *Theme::of(cx);
+        let last = self.steps - 1;
         let current = self.value;
-        let accent = if self.disabled {
-            theme.text_faint
-        } else {
-            theme.accent
-        };
+        let fraction = current as f32 / last as f32;
+        // Where the groove is on screen. GPUI only knows that once it has laid the page out, so
+        // a `canvas` (which runs then) writes it here for the mouse handlers to read.
+        let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
+        // Two springs for one value: the filled part gets longer, the knob goes along.
+        let moving = || SpringAnimation::new(SNAP).to(fraction).with_epsilon(0.002);
 
-        let mut slider = div()
-            .id(self.id)
-            .relative()
-            .h(px(20.))
-            .w_full()
-            .flex()
-            .items_center()
+        // As wide as the whole slider; the knob goes from half of itself to half of itself.
+        let groove = div()
+            .absolute()
+            .top(px(7.))
+            .left_0()
+            .right_0()
+            .h(px(6.))
+            .rounded_full()
+            .bg(theme.input)
+            .child(div().w(px(KNOB)).h_full().rounded_full().bg(theme.primary));
+        let filled = div()
+            .absolute()
+            .top(px(7.))
+            .left(px(KNOB / 2.))
+            .right(px(KNOB / 2.))
+            .h(px(6.))
             .child({
                 let bounds = bounds.clone();
                 canvas(move |area, _window, _cx| bounds.set(area), |_, _, _, _| {})
                     .absolute()
                     .size_full()
             })
-            // The groove, and the filled part up to the thumb.
-            .child(
-                div()
-                    .w_full()
-                    .h(px(6.))
-                    .rounded_full()
-                    .bg(theme.border)
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(fraction))
-                            .rounded_full()
-                            .bg(accent),
-                    ),
-            )
-            // The thumb: a round knob centred on the picked step.
+            .child(div().h_full().rounded_full().bg(theme.primary).with_spring(
+                (self.id.clone(), "fill"),
+                moving(),
+                |fill, share: f32| fill.w(relative(share.clamp(0., 1.))),
+            ));
+        let halo = vec![BoxShadow::new(px(0.), px(0.), theme.hover).spread_radius(px(5.))];
+        let group = format!("slider-{:?}", self.id);
+        let knob = div()
+            .absolute()
+            .left(px(KNOB / 2.))
+            .right(px(KNOB / 2.))
+            .top(px(2.))
             .child(
                 div()
                     .absolute()
-                    .top(px(2.))
-                    .left(relative(fraction))
-                    .ml(px(-8.))
-                    .size(px(16.))
-                    .rounded_full()
-                    .bg(theme.text)
-                    .border_2()
-                    .border_color(accent),
+                    .ml(px(-KNOB / 2.))
+                    .child(
+                        div()
+                            .size(px(KNOB))
+                            .rounded_full()
+                            .bg(white())
+                            .border_1()
+                            .border_color(theme.input)
+                            .when(!self.disabled, |knob| {
+                                knob.group_hover(group.clone(), move |style| style.shadow(halo))
+                            }),
+                    )
+                    .with_spring((self.id.clone(), "knob"), moving(), |knob, share: f32| {
+                        knob.left(relative(share))
+                    }),
             );
-
-        if let Some(on_change) = self.on_change.filter(|_| !self.disabled) {
-            let pick = move |x: Pixels, window: &mut Window, cx: &mut App| {
-                let step = step_at(x, bounds.get(), steps);
-                if step != current {
-                    on_change(step, window, cx);
-                }
-            };
-            let pick = Rc::new(pick);
-            let on_down = pick.clone();
-            slider = slider
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    on_down(event.position.x, window, cx)
-                })
-                .on_mouse_move(move |event, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        pick(event.position.x, window, cx)
-                    }
-                });
+        let slider = div()
+            .id(self.id.clone())
+            .relative()
+            .h(px(20.))
+            .w_full()
+            .rounded_full()
+            .child(groove)
+            .child(filled)
+            .child(knob);
+        if self.disabled {
+            return slider.opacity(0.5);
         }
+        let Some(on_change) = self.on_change else {
+            return slider;
+        };
+
+        let go = Rc::new(move |step: usize, window: &mut Window, cx: &mut App| {
+            if step != current {
+                on_change(step, window, cx);
+            }
+        });
+        let steps = self.steps;
+        let pick = {
+            let go = go.clone();
+            Rc::new(move |x: Pixels, window: &mut Window, cx: &mut App| {
+                go(step_at(x, bounds.get(), steps), window, cx)
+            })
+        };
+        let on_down = pick.clone();
+        let id = self.id;
+        let ring = focus_ring(&theme);
         slider
+            .group(group)
+            .cursor_pointer()
+            .tab_index(0)
+            .focus_visible(move |style| style.shadow(ring))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                on_down(event.position.x, window, cx)
+            })
+            // Dragging keeps working when the mouse leaves the bar.
+            .on_drag(Dragged(id.clone()), |_, _, _window, cx| {
+                cx.new(|_| EmptyView)
+            })
+            .on_drag_move::<Dragged>(move |event, window, cx| {
+                if event.drag(cx).0 == id {
+                    pick(event.event.position.x, window, cx)
+                }
+            })
+            .on_key_down(move |event, window, cx| {
+                let step = match event.keystroke.key.as_str() {
+                    "left" | "down" => current.saturating_sub(1),
+                    "right" | "up" => (current + 1).min(last),
+                    "home" => 0,
+                    "end" => last,
+                    _ => return,
+                };
+                go(step, window, cx);
+                cx.stop_propagation();
+            })
     }
 }
 
