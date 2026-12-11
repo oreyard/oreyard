@@ -89,7 +89,7 @@ impl TrayState {
             .map(|server| format!("{}: {}", server.title, server.status))
             .collect();
         if on.is_empty() {
-            "No server is on".into()
+            "No world is on".into()
         } else {
             on.join("\n")
         }

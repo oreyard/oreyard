@@ -860,10 +860,10 @@ impl Servers {
                 };
                 match sent {
                     Ok(()) => console_lines::command(command),
-                    Err(_) => notice("The server is shutting down; it can't take commands now."),
+                    Err(_) => notice("Your world is shutting down; it can't take commands now."),
                 }
             }
-            None => notice("Start the server first, then type commands here."),
+            None => notice("Start your world first, then type commands here."),
         };
         entry
             .output
@@ -985,7 +985,7 @@ impl Servers {
         } else if matches!(entry.status, Status::RunningElsewhere { .. }) {
             Some("It was started from a terminal. Stop it there first.")
         } else if entry.is_ours() && !entry.takes_commands() {
-            Some("Wait until the server is running or stopped, then try again.")
+            Some("Wait until your world is on or off, then try again.")
         } else {
             None
         }
@@ -1351,7 +1351,7 @@ impl Servers {
                 "gamemode" => self.send(name, &format!("defaultgamemode {value}"), cx),
                 _ => self.say(
                     name,
-                    "Saved. It applies the next time the server starts.",
+                    "Saved. It applies the next time your world starts.",
                     true,
                     cx,
                 ),
@@ -1359,7 +1359,7 @@ impl Servers {
         } else if entry.is_running() {
             self.say(
                 name,
-                "Saved. It applies the next time the server starts.",
+                "Saved. It applies the next time your world starts.",
                 true,
                 cx,
             );
@@ -1621,7 +1621,7 @@ impl Servers {
                                 let_in: false,
                             });
                             lines.push(oreyard_line(
-                                "The server stopped on its own. The lines above usually say why.",
+                                "Your world stopped on its own. The lines above usually say why.",
                                 Tone::Bad,
                             ));
                         }
