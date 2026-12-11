@@ -9,6 +9,14 @@ style.
 
 - "A world you have" when making a server: pick one of your single-player worlds, or a folder or
   .zip from another server. The server gets a copy, and in a single-player world you keep your items.
+- Friends says who tried to join and couldn't, and why, with the fix right there.
+- "Friend can't join?" checks your world and its address, and knows what to try about what your friend
+  sees.
+
+### Fixed
+
+- Friends without a bought account couldn't join a Vanilla world if they were added while it was
+  running.
 
 ## [0.1.5] - 2026-12-11
 

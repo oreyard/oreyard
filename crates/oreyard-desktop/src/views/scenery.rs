@@ -36,6 +36,15 @@ pub const EVENING: Scene = Scene {
     ground: 0x3a2a50,
 };
 
+/// Someone's landscape while they can't get in.
+pub const NIGHT: Scene = Scene {
+    sky_top: 0x10142b,
+    sky_low: 0x333a5e,
+    sun: 0xd9deef,
+    hills: 0x2b3250,
+    ground: 0x1c2138,
+};
+
 /// A landscape that fills the box it's put in, whose corners are as round as `corners`. The
 /// same `seed` always gives the same one.
 pub fn scenery(scene: &'static Scene, seed: u32, corners: Corners<Pixels>) -> impl IntoElement {
