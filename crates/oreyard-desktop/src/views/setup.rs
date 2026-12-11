@@ -15,8 +15,7 @@ use gpui::{
 };
 use oreyard_core::{
     Catalog, DEFAULT_PORT, FriendChange, GameVersion, Launcher, MIN_MEMORY_MB, NewServerOptions,
-    Oreyard, ServerKind, ServerState, java_to_install, max_server_memory_mb, valid_player_name,
-    with_port,
+    Oreyard, ServerKind, ServerState, max_server_memory_mb, valid_player_name, with_port,
 };
 use oreyard_ui::{
     Avatar, Button, Card, Checkbox, ChoiceCard, Field, Icon, IconName, InputEvent, Link, Pill,
@@ -642,10 +641,8 @@ impl Build {
             .map_err(|e| e.to_string())?
             .config
             .java;
-        if self.oreyard.find_java(needed).is_none() {
-            let download = catalog
-                .find_java(java_to_install(needed))
-                .map_err(|e| e.to_string())?;
+        self.oreyard.java_for(needed, |major| {
+            let download = catalog.find_java(major).map_err(|e| e.to_string())?;
             let total = download.size.max(1);
             let mut last = u8::MAX;
             self.oreyard
@@ -656,8 +653,8 @@ impl Build {
                         step(Step::Java, StepState::Doing(Some(percent)));
                     }
                 })
-                .map_err(|e| e.to_string())?;
-        }
+                .map_err(|e| e.to_string())
+        })?;
         step(Step::Java, StepState::Done);
 
         if self.cancel.load(Ordering::Relaxed) {
