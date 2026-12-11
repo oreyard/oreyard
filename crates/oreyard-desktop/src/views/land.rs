@@ -1,0 +1,331 @@
+//! The land behind the pages, and the little people on it.
+//!
+//! `oreyard-land` paints it, one dot per pixel. Here the picture is made in the background
+//! whenever the window, the theme or the world changes, blown up (three pixels a dot) and
+//! shown; until it's ready, the one before stays.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, App, Context, Div, ElementId, Global, Hsla, ObjectFit, Pixels,
+    RenderImage, Rgba, Task, Window, div, ease_out_quint, img, prelude::*, px,
+};
+use image::{Frame, RgbaImage};
+use oreyard_land::{Land, Paint, Place};
+use oreyard_ui::{Theme, ThemeId, face_blocks};
+
+use crate::servers::ServerEntry;
+use crate::views::Shell;
+use crate::views::time;
+
+/// How many pixels wide a dot of the land is.
+pub const DOT: f32 = 3.;
+/// How tall someone is on the Home page, and on the strip over the other pages.
+pub const TALL: f32 = 96.;
+pub const SHORT: f32 = 48.;
+
+/// Waking up takes this long…
+const DAWN: Duration = Duration::from_millis(900);
+/// …and any other change this long.
+const CHANGE: Duration = Duration::from_millis(220);
+
+/// Which part of the land.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum View {
+    /// The whole of it. `under`: how much of it lies under the grass, in pixels.
+    Home { under: f32 },
+    /// A strip of it, over a page.
+    Strip,
+    /// Empty land, for making a world.
+    Field,
+}
+
+/// What a picture of the land shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wanted {
+    pub view: View,
+    pub paint: Paint,
+    /// Its size on the page, and how many real pixels one of those is.
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+}
+
+/// A painted picture.
+pub struct Painted {
+    wanted: Wanted,
+    image: Arc<RenderImage>,
+    /// How many pixels on the page a dot is.
+    dot: f32,
+    fire: (u32, u32),
+    ground: Vec<u32>,
+    /// It comes in slowly (a change worth seeing), or it's there at once (another size).
+    comes_in: Option<Duration>,
+}
+
+impl Painted {
+    /// Where the fire is, from the top left of the picture.
+    pub fn fire(&self) -> f32 {
+        self.fire.0 as f32 * self.dot
+    }
+
+    /// Where the grass is at this many pixels from the left.
+    pub fn ground(&self, x: f32) -> f32 {
+        let column = (x / self.dot).clamp(0., self.ground.len() as f32 - 1.) as usize;
+        self.ground[column] as f32 * self.dot
+    }
+}
+
+/// One place where the land is shown.
+#[derive(Default)]
+pub struct Scene {
+    wanted: Option<Wanted>,
+    painted: Option<Painted>,
+    /// Still showing behind the new one while that comes in.
+    before: Option<Arc<RenderImage>>,
+    _painting: Option<Task<()>>,
+}
+
+impl Scene {
+    pub fn painted(&self) -> Option<&Painted> {
+        self.painted.as_ref()
+    }
+
+    /// Asks for this picture. `scene`: where the shell keeps this scene. Costs nothing when
+    /// it's already there.
+    pub fn want(
+        &mut self,
+        wanted: Wanted,
+        scene: fn(&mut Shell) -> &mut Scene,
+        cx: &mut Context<Shell>,
+    ) {
+        if self.wanted == Some(wanted) || wanted.width < 1. || wanted.height < 1. {
+            return;
+        }
+        self.wanted = Some(wanted);
+        let painting = cx.background_executor().spawn(async move { paint(wanted) });
+        // Asking again drops this one, so only the newest is ever shown.
+        self._painting = Some(cx.spawn(async move |shell, cx| {
+            let mut painted = painting.await;
+            let Ok(wait) = shell.update(cx, |shell, cx| {
+                let scene = scene(shell);
+                let old = scene.painted.take();
+                let woke = old
+                    .as_ref()
+                    .is_some_and(|old| old.wanted.paint.asleep != wanted.paint.asleep);
+                let changed = old
+                    .as_ref()
+                    .is_none_or(|old| old.wanted.paint != wanted.paint);
+                painted.comes_in = changed.then_some(if woke { DAWN } else { CHANGE });
+                let wait = painted.comes_in.unwrap_or_default();
+                scene.painted = Some(painted);
+                let gone = match (old, changed) {
+                    (Some(old), true) => scene.before.replace(old.image),
+                    (old, _) => old.map(|old| old.image),
+                };
+                // A picture that's no longer shown gives its room on the graphics card back.
+                if let Some(gone) = gone {
+                    cx.drop_image(gone, None);
+                }
+                cx.notify();
+                wait
+            }) else {
+                return;
+            };
+            cx.background_executor().timer(wait + CHANGE).await;
+            let _ = shell.update(cx, |shell, cx| {
+                if let Some(gone) = scene(shell).before.take() {
+                    cx.drop_image(gone, None);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// The picture, for the top left of the panel. `round`: its corners there.
+    pub fn draw(&self, round: Pixels) -> Option<Div> {
+        let painted = self.painted.as_ref()?;
+        let Wanted { width, height, .. } = painted.wanted;
+        let picture = |image: Arc<RenderImage>| {
+            img(image)
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(width))
+                .h(px(height))
+                .object_fit(ObjectFit::Fill)
+                .rounded(round)
+        };
+        let now = picture(painted.image.clone());
+        let now = match painted.comes_in {
+            Some(takes) => now
+                .with_animation(
+                    ElementId::from(("land", painted.image.id.0)),
+                    Animation::new(takes).with_easing(ease_out_quint()),
+                    |picture, t| picture.opacity(t),
+                )
+                .into_any_element(),
+            None => now.into_any_element(),
+        };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .children(self.before.clone().map(picture))
+                .child(now),
+        )
+    }
+}
+
+/// How a world's land looks in this theme.
+pub fn paint_for(entry: &ServerEntry, theme: &Theme) -> Paint {
+    let awake = entry.is_running() && !entry.is_waking();
+    Paint {
+        asleep: !awake,
+        built: built(entry.activity.total_play_secs(time::now())),
+        ..bare_land(theme)
+    }
+}
+
+/// The land with nothing on it.
+pub fn bare_land(theme: &Theme) -> Paint {
+    Paint {
+        place: match theme.id {
+            ThemeId::Emerald => Place::Emerald,
+            ThemeId::Diamond => Place::Diamond,
+            ThemeId::Amethyst => Place::Amethyst,
+            ThemeId::Copper => Place::Copper,
+            ThemeId::Quartz => Place::Quartz,
+        },
+        asleep: false,
+        built: 0,
+        // Asked of the finished theme: while colours flow from one to another, every moment's
+        // would be a picture of its own.
+        stone: bytes(theme.id.theme().background),
+        ore: bytes(theme.id.theme().primary),
+        rock: rock(theme),
+    }
+}
+
+/// The stone in the ground: the page's colour, with some light in it (or shade, if it's light).
+fn rock(theme: &Theme) -> [u8; 3] {
+    let theme = theme.id.theme();
+    bytes(oreyard_ui::blend(
+        theme.background,
+        theme.foreground,
+        if theme.light { 0.24 } else { 0.14 },
+    ))
+}
+
+fn bytes(color: Hsla) -> [u8; 3] {
+    let color = Rgba::from(color);
+    [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8)
+}
+
+/// What's been built, from how long everyone has played here: a cabin, a tower, a castle.
+fn built(play_secs: u64) -> u8 {
+    match play_secs / 3600 {
+        0..3 => 0,
+        3..20 => 1,
+        20..60 => 2,
+        _ => 3,
+    }
+}
+
+fn paint(wanted: Wanted) -> Painted {
+    // A dot is a whole number of real pixels, or it would be blurry.
+    let dot = (DOT * wanted.scale).round().max(1.) as u32;
+    let real = |length: f32| ((length * wanted.scale).round() as u32).max(1);
+    let dots = |length: f32| real(length).div_ceil(dot);
+    let (width, height) = (real(wanted.width), real(wanted.height));
+    let (w, h) = (dots(wanted.width), dots(wanted.height));
+    let Land {
+        picture,
+        fire,
+        ground,
+    } = match wanted.view {
+        View::Home { under } => oreyard_land::home(&wanted.paint, w, h, dots(under)),
+        View::Strip => oreyard_land::strip(&wanted.paint, w, h),
+        View::Field => oreyard_land::field(&wanted.paint, w, h),
+    };
+    Painted {
+        wanted,
+        image: blown_up(&picture, dot, width, height),
+        dot: dot as f32 / wanted.scale,
+        fire,
+        ground,
+        comes_in: None,
+    }
+}
+
+/// The picture with every dot `dot` pixels wide, cut to this size; blue first, as GPUI wants.
+fn blown_up(picture: &RgbaImage, dot: u32, width: u32, height: u32) -> Arc<RenderImage> {
+    let mut big = RgbaImage::new(width, height);
+    for (y, row) in big.rows_mut().enumerate() {
+        for (x, pixel) in row.enumerate() {
+            let [red, green, blue, alpha] = picture.get_pixel(x as u32 / dot, y as u32 / dot).0;
+            pixel.0 = [blue, green, red, alpha];
+        }
+    }
+    Arc::new(RenderImage::new([Frame::new(big)]))
+}
+
+/// The little people drawn so far, by face, by which side the fire is on, and by size.
+#[derive(Default)]
+struct People(HashMap<(usize, i8, u32), Arc<RenderImage>>);
+
+impl Global for People {}
+
+/// Somebody, `tall` pixels high. `lit`: the fire is on their left (-1), right (1) or nowhere.
+pub fn little_person(name: &str, tall: f32, lit: i8, window: &Window, cx: &mut App) -> Div {
+    let dot = ((tall / 16.) * window.scale_factor()).round().max(1.) as u32;
+    let (face_id, face) = face_blocks(name, cx);
+    let image = cx
+        .default_global::<People>()
+        .0
+        .entry((face_id, lit, dot))
+        .or_insert_with(|| {
+            let (shirt, legs) = oreyard_land::clothes(name);
+            let picture = oreyard_land::little_person(&face, shirt, legs, lit);
+            blown_up(&picture, dot, 8 * dot, 16 * dot)
+        })
+        .clone();
+    div()
+        .w(px(tall / 2.))
+        .h(px(tall))
+        .child(img(image).size_full().object_fit(ObjectFit::Fill))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_land_grows_with_the_hours() {
+        let hours = [0, 2, 3, 19, 20, 59, 60, 5000];
+        let built: Vec<u8> = hours.iter().map(|hours| built(hours * 3600)).collect();
+        assert_eq!(built, [0, 0, 1, 1, 2, 2, 3, 3]);
+    }
+
+    #[test]
+    fn a_picture_is_exactly_as_big_as_its_place() {
+        let theme = ThemeId::Emerald.theme();
+        for scale in [1., 1.25, 1.5, 2.] {
+            let painted = paint(Wanted {
+                view: View::Home { under: 300. },
+                paint: bare_land(&theme),
+                width: 1021.,
+                height: 703.,
+                scale,
+            });
+            let size = painted.image.size(0);
+            assert_eq!(size.width.0, (1021. * scale).round() as i32);
+            assert_eq!(size.height.0, (703. * scale).round() as i32);
+            // Every place on the page has ground under it.
+            assert!(painted.ground(0.) > 0. && painted.ground(1021.) > 0.);
+        }
+    }
+}

@@ -19,7 +19,7 @@ use oreyard_core::{
     ProcessUsage, Reach, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, TurnedAway,
     local_address, player_event, with_port,
 };
-use oreyard_ui::{Console, Tone};
+use oreyard_ui::{Console, ThemeId, Tone};
 
 use crate::console_lines;
 use crate::door::Door;
@@ -181,6 +181,22 @@ impl ServerEntry {
         }
     }
 
+    /// Is it on its way up?
+    pub fn is_waking(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Preparing(_) | Status::Live(ServerState::Starting)
+        )
+    }
+
+    /// Can friends join it right now?
+    pub fn is_up(&self) -> bool {
+        matches!(
+            self.status,
+            Status::RunningElsewhere { .. } | Status::Live(ServerState::Running)
+        )
+    }
+
     /// Is it up and taking commands (started by the app, and not stopping)?
     pub fn takes_commands(&self) -> bool {
         self.can_stop()
@@ -232,6 +248,8 @@ pub struct Servers {
     pub notifications: bool,
     /// Anonymous numbers about how Oreyard is used are shared (from `profile.toml`).
     pub sharing: bool,
+    /// Fewer moving things (from `profile.toml`).
+    pub less_motion: bool,
     /// Shares them, and what it was last told is going on.
     stats: Option<Stats>,
     shared: Option<Live>,
@@ -327,6 +345,7 @@ impl Servers {
             newer: None,
             notifications: true,
             sharing: false,
+            less_motion: false,
             stats: None,
             shared: None,
             announced: HashMap::new(),
@@ -335,11 +354,15 @@ impl Servers {
         if let Some(oreyard) = &servers.oreyard {
             servers.notifications = oreyard.notifications_on();
             servers.sharing = oreyard.stats_on();
+            servers.less_motion = oreyard.less_motion().unwrap_or(false);
             servers.stats = crate::numbers::start(oreyard);
             let playit = oreyard.playit();
             servers.internet.linked = playit.is_linked();
             servers.internet.addresses = playit.addresses();
         }
+        cx.set_reduce_motion(servers.less_motion);
+        // Before the first window opens, so it never shows in another theme first.
+        cx.set_global(servers.saved_theme().theme());
         servers.start_tunnels(cx);
         crate::updates::watch(cx);
         crate::faces::watch(cx);
@@ -505,6 +528,39 @@ impl Servers {
             && let Err(error) = oreyard.set_notifications(on)
         {
             eprintln!("Couldn't save the notification setting: {error}");
+        }
+        cx.notify();
+    }
+
+    /// The theme the owner picked; the first one until they do.
+    fn saved_theme(&self) -> ThemeId {
+        let saved = self.oreyard.as_ref().and_then(Oreyard::theme);
+        #[cfg(debug_assertions)]
+        let saved = std::env::var("OREYARD_DEV_THEME").ok().or(saved);
+        saved
+            .and_then(|id| ThemeId::from_id(&id))
+            .unwrap_or_default()
+    }
+
+    /// Puts a theme on the app, and remembers it.
+    pub fn set_theme(&mut self, theme: ThemeId, cx: &mut Context<Servers>) {
+        oreyard_ui::wear(theme, cx);
+        if let Some(oreyard) = &self.oreyard
+            && let Err(error) = oreyard.set_theme(theme.id())
+        {
+            eprintln!("Couldn't save the theme: {error}");
+        }
+        cx.notify();
+    }
+
+    /// Moves fewer things, or everything again, and remembers it.
+    pub fn set_less_motion(&mut self, less: bool, cx: &mut Context<Servers>) {
+        self.less_motion = less;
+        cx.set_reduce_motion(less);
+        if let Some(oreyard) = &self.oreyard
+            && let Err(error) = oreyard.set_less_motion(less)
+        {
+            eprintln!("Couldn't save the motion setting: {error}");
         }
         cx.notify();
     }
@@ -1603,7 +1659,7 @@ impl Servers {
                     None => String::new(),
                 },
                 server: name.to_string(),
-                page: Page::Overview,
+                page: Page::Home,
                 player: None,
                 let_in: false,
             });
@@ -1932,7 +1988,7 @@ fn player_notice(
                     format!("{player} joined")
                 },
                 format!("{title} · {playing} playing"),
-                Page::Overview,
+                Page::Home,
                 player,
                 false,
             )

@@ -1,33 +1,32 @@
-//! The window's frame: the server list on the left, and for the chosen server its header and
-//! tabs, with the chosen tab below.
+//! The window: what it shows and remembers. Around the pages is `frame`; each page draws
+//! itself.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, ElementId, Entity, FocusHandle, FollowMode, FontWeight, KeyDownEvent,
-    ListAlignment, ListState, SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, Entity, FocusHandle, FollowMode, FontFeatures, FontWeight, KeyDownEvent,
+    ListAlignment, ListState, Subscription, Window, div, prelude::*, px,
 };
-use oreyard_core::FriendChange;
-use oreyard_ui::{
-    Avatar, Button, Icon, IconName, InputEvent, InputKey, Link, Tab, TextInput, Theme, dialog,
-    fade, status_dot,
-};
+use oreyard_core::{FeedKind, FriendChange, Timestamp};
+use oreyard_ui::{Button, IconName, InputEvent, InputKey, Link, TextInput, Theme, Toast, dialog};
 
 use crate::commands::{self, Suggestion};
-
-use crate::servers::{ServerEntry, Servers, Status};
+use crate::servers::{ServerEntry, Servers};
+use crate::views::frame::{self, Room};
 use crate::views::join_check::JoinCheck;
-use crate::views::people::server_icon;
+use crate::views::land::{self, Scene, View, Wanted};
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{
-    backups, chat_page, console_page, delete_dialog, friends, home, oreyard_dialog, settings,
-    status,
+    backups, chat_page, console_page, delete_dialog, friends, home, oreyard_dialog, pc, settings,
+    time,
 };
 
-/// The tabs of a server.
+/// The pages of a world.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    Overview,
+    Home,
     Chat,
     Console,
     Friends,
@@ -36,18 +35,18 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
-        Page::Overview,
-        Page::Chat,
-        Page::Console,
+    pub const ALL: [Page; 6] = [
+        Page::Home,
         Page::Friends,
+        Page::Chat,
         Page::Backups,
         Page::Settings,
+        Page::Console,
     ];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Page::Overview => "Overview",
+            Page::Home => "Home",
             Page::Chat => "Chat",
             Page::Console => "Console",
             Page::Friends => "Friends",
@@ -56,10 +55,10 @@ impl Page {
         }
     }
 
-    /// What opening it is called in the anonymous numbers. Everyone sees the Overview.
+    /// What opening it is called in the anonymous numbers. Everyone sees Home.
     fn used(self) -> Option<&'static str> {
         match self {
-            Page::Overview => None,
+            Page::Home => None,
             Page::Chat => Some("chat"),
             Page::Console => Some("console"),
             Page::Friends => Some("friends"),
@@ -89,6 +88,16 @@ pub struct Shell {
     pub(crate) command: Entity<TextInput>,
     /// The Chat tab's message box, its list of messages, and what that list is showing.
     pub(crate) chat: Entity<TextInput>,
+    /// The same on Home, over your own head.
+    pub(crate) say: Entity<TextInput>,
+    /// Until when each world's chat has been seen, and since when Oreyard is open.
+    chat_seen: HashMap<String, Timestamp>,
+    opened_at: Timestamp,
+    /// The land on Home, and on the strip over the other pages.
+    pub(crate) land: Scene,
+    pub(crate) strip: Scene,
+    /// The PC's charts are open.
+    pub(crate) pc_open: bool,
     pub(crate) chat_list: ListState,
     pub(crate) chat_shown: Option<chat_page::Shown>,
     /// The Friends tab's name box.
@@ -133,6 +142,7 @@ impl Shell {
     pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
         let command = cx.new(|cx| TextInput::new("Type a command", cx));
         let chat = cx.new(|cx| TextInput::new("Message everyone", cx));
+        let say = cx.new(|cx| TextInput::new("Say something\u{2026}", cx).bare());
         let friend_name = cx.new(|cx| TextInput::new("Minecraft name", cx));
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let subscriptions = vec![
@@ -154,6 +164,14 @@ impl Shell {
                     return;
                 };
                 // Enter empties the box; put the message back if it couldn't go.
+                if !shell.send_chat_text(text, cx) {
+                    input.update(cx, |input, cx| input.set_text(text.clone(), cx));
+                }
+            }),
+            cx.subscribe(&say, |shell, input, event: &InputEvent, cx| {
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
                 if !shell.send_chat_text(text, cx) {
                     input.update(cx, |input, cx| input.set_text(text.clone(), cx));
                 }
@@ -197,9 +215,15 @@ impl Shell {
         let mut shell = Shell {
             servers,
             selected: None,
-            page: Page::Overview,
+            page: Page::Home,
             command,
             chat,
+            say,
+            chat_seen: HashMap::new(),
+            opened_at: time::now(),
+            land: Scene::default(),
+            strip: Scene::default(),
+            pc_open: false,
             chat_list: {
                 // Like a messenger: starts at the newest, and follows new ones while at the
                 // bottom.
@@ -285,7 +309,7 @@ impl Shell {
             .collect();
         let title = match on.as_slice() {
             [entry] => format!("{} is still on", entry.server.title()),
-            _ => format!("{} servers are still on", on.len()),
+            _ => format!("{} worlds are still on", on.len()),
         };
         let playing: usize = on.iter().map(|entry| entry.activity.online().len()).sum();
         let playing = match playing {
@@ -349,15 +373,14 @@ impl Shell {
             );
         dialog(420., body, cx)
             .track_focus(&self.dialog_focus)
-            .on_key_down(
-                cx.listener(move |shell, event: &KeyDownEvent, _window, cx| {
-                    match event.keystroke.key.as_str() {
-                        "enter" => stop(shell, cx),
-                        "escape" => cancel(shell, cx),
-                        _ => {}
-                    }
-                }),
-            )
+            .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    // With the keyboard on a button, Enter presses that one.
+                    "enter" if shell.dialog_focus.is_focused(window) => stop(shell, cx),
+                    "escape" => cancel(shell, cx),
+                    _ => {}
+                }
+            }))
     }
 
     /// Opens the setup: at Welcome (`welcome`), or at "Make your world" for another server.
@@ -373,7 +396,7 @@ impl Shell {
             let SetupEvent::Done(server) = event;
             if let Some(name) = server {
                 shell.selected = Some(name.clone());
-                shell.page = Page::Overview;
+                shell.page = Page::Home;
             }
             shell.setup = None;
             cx.notify();
@@ -562,6 +585,31 @@ impl Shell {
         }
     }
 
+    /// Opens a world.
+    pub(crate) fn select(&mut self, name: String, cx: &mut Context<Shell>) {
+        self.selected = Some(name);
+        self.confirm = None;
+        cx.notify();
+    }
+
+    /// How many messages from others there are that haven't been seen yet.
+    pub(crate) fn unread(&self, entry: &ServerEntry, owner: Option<&str>) -> usize {
+        let seen = self.chat_seen.get(entry.name()).copied();
+        entry
+            .activity
+            .feed_since(seen.unwrap_or(self.opened_at) + 1)
+            .filter(|item| matches!(item.kind, FeedKind::Chat(_)))
+            .filter(|item| !owner.is_some_and(|owner| item.player.eq_ignore_ascii_case(owner)))
+            .count()
+    }
+
+    /// Opens what there is to know about somebody.
+    pub(crate) fn open_friend(&mut self, name: String, cx: &mut Context<Shell>) {
+        self.friend = Some(name);
+        self.join_check = None;
+        self.show(Page::Friends, cx);
+    }
+
     pub(crate) fn show(&mut self, page: Page, cx: &mut Context<Shell>) {
         self.page = page;
         if let Some(part) = page.used() {
@@ -576,6 +624,14 @@ impl Shell {
         let text = self.chat.update(cx, |input, cx| input.take(cx));
         if !self.send_chat_text(&text, cx) {
             self.chat.update(cx, |input, cx| input.set_text(text, cx));
+        }
+    }
+
+    /// The same for the box over your own head on Home.
+    pub(crate) fn say_it(&mut self, cx: &mut Context<Shell>) {
+        let text = self.say.update(cx, |input, cx| input.take(cx));
+        if !self.send_chat_text(&text, cx) {
+            self.say.update(cx, |input, cx| input.set_text(text, cx));
         }
     }
 
@@ -679,365 +735,6 @@ impl Shell {
         })
         .detach();
     }
-
-    fn sidebar(&self, selected: Option<&str>, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-        let theme = *Theme::of(cx);
-        let servers = self.servers.read(cx);
-        let owner = servers.owner().map(str::to_string);
-        let newer = servers.newer.clone();
-        let items: Vec<AnyElement> = servers
-            .entries
-            .iter()
-            .map(|entry| {
-                let name = entry.server.name.clone();
-                let is_selected = selected == Some(name.as_str());
-                let (word, color) = status::entry_label(entry, &theme);
-                let running = color == theme.live || color == theme.busy;
-                // The status sits on the icon's corner: green, yellow or red; none when off.
-                let badge = (running || color == theme.danger).then(|| {
-                    let state = format!("side-badge-{name}-{word}");
-                    fade(
-                        state,
-                        div()
-                            .absolute()
-                            .right(px(-3.))
-                            .bottom(px(-3.))
-                            .size(px(12.))
-                            .rounded_full()
-                            .border_2()
-                            .border_color(if is_selected { theme.card } else { theme.rail })
-                            .bg(color),
-                    )
-                });
-                // The dot on the icon tells the state; words only when friends are on, which is
-                // worth a look. (A "Starting" here squeezed the name, then let it go again.)
-                let on = entry.activity.online().len();
-                let friends_on = (on > 0).then(|| format!("{on} on"));
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("side-{name}"))))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px_2()
-                    .py(px(7.))
-                    .rounded(theme.radius_small)
-                    .text_sm()
-                    .cursor_pointer()
-                    .when(is_selected, |item| {
-                        item.bg(theme.card).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!is_selected, |item| {
-                        item.hover(|style| style.bg(theme.background))
-                    })
-                    .child(
-                        div()
-                            .relative()
-                            .flex_none()
-                            .child(server_icon(entry, 28., px(6.), &theme))
-                            .children(badge),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(entry.server.title().to_string()),
-                    )
-                    .children(friends_on.map(|friends_on| {
-                        fade(
-                            format!("side-on-{name}"),
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(friends_on),
-                        )
-                    }))
-                    .on_click(cx.listener(move |shell, _event, _window, cx| {
-                        shell.selected = Some(name.clone());
-                        shell.confirm = None;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-
-        div()
-            .w(px(232.))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_3()
-            .py_5()
-            .bg(theme.rail)
-            .border_r_1()
-            .border_color(theme.card)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px_3()
-                    .pb_5()
-                    .child(logo(&theme))
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .child("Oreyard"),
-                    ),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .pb(px(6.))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.muted_foreground)
-                    .child("YOUR SERVERS"),
-            )
-            .children(items)
-            .child(
-                Link::new("new-server", "New server")
-                    .icon(IconName::Plus)
-                    .mt_1()
-                    .px_3()
-                    .py(px(10.))
-                    .on_click(
-                        cx.listener(|shell, _event, window, cx| {
-                            shell.open_setup(false, window, cx)
-                        }),
-                    ),
-            )
-            .child(div().flex_1())
-            .children(newer.map(|newer| {
-                fade(
-                    format!("update-{}", newer.version),
-                    div().child(
-                        Link::new("update", format!("Update to {}", newer.version))
-                            .icon(IconName::Download)
-                            .px_3()
-                            .py(px(10.))
-                            .on_click(move |_event, _window, cx| {
-                                cx.open_url(&crate::updates::page(&newer));
-                            }),
-                    ),
-                )
-            }))
-            // You, at the bottom: click for your name and Oreyard's own settings.
-            .children(owner.map(|owner| {
-                div()
-                    .id("owner")
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px_3()
-                    .py(px(8.))
-                    .rounded(theme.radius_small)
-                    .text_size(px(13.))
-                    .text_color(theme.muted_foreground)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.background))
-                    .child(Avatar::new(&owner, 28.))
-                    .child(div().min_w_0().truncate().child(owner))
-                    .on_click(cx.listener(|shell, _event, window, cx| {
-                        shell.oreyard_open = true;
-                        window.focus(&shell.dialog_focus, cx);
-                        cx.notify();
-                    }))
-            }))
-    }
-
-    fn header(&self, entry: &ServerEntry, cx: &Context<Shell>) -> impl IntoElement + use<> {
-        let theme = *Theme::of(cx);
-        let config = &entry.server.config;
-        let name = entry.server.name.clone();
-        let (word, color) = status::entry_label(entry, &theme);
-        let servers = self.servers.clone();
-
-        // While it runs: where friends join, with a button to copy it. When it's off: one
-        // big Start, the only thing to do.
-        let state = self.servers.read(cx);
-        let internet = &state.internet;
-        let invite = entry.is_running().then(|| {
-            let address = state.address_for_friends(entry);
-            let to_copy = address.clone();
-            let anywhere = state.internet_address(entry).is_some();
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .p_1()
-                .pl(px(14.))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.card)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        // The globe: this address works from any network, not just this Wi-Fi.
-                        .when(anywhere, |label| {
-                            label.child(Icon::new(IconName::Globe).size(px(13.)).color(theme.live))
-                        })
-                        .child("Join at"),
-                )
-                .child(fade(
-                    format!("address-{address}"),
-                    div()
-                        .font_family(theme.mono_font)
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(address.clone()),
-                ))
-                .child(
-                    Button::new("copy-address", if self.copied { "Copied" } else { "Copy" })
-                        .primary()
-                        .small()
-                        .icon(if self.copied {
-                            IconName::Check
-                        } else {
-                            IconName::Copy
-                        })
-                        .on_click(cx.listener(move |shell, _event, _window, cx| {
-                            shell.copy(to_copy.clone(), cx)
-                        })),
-                )
-        });
-        // Not set up for friends elsewhere yet: one button does it (approved on playit.gg).
-        let from_anywhere = (entry.is_ours() && !internet.linked).then(|| {
-            let servers = self.servers.clone();
-            let name = name.clone();
-            match internet.linking.clone() {
-                Some((url, _)) => div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        Button::new("approve-playit", "Approve on playit.gg")
-                            .small()
-                            .icon(IconName::Globe)
-                            .on_click(move |_event, _window, cx| cx.open_url(&url)),
-                    )
-                    .child(
-                        Link::new("cancel-playit", "Cancel")
-                            .small()
-                            .quiet()
-                            .on_click(move |_event, _window, cx| {
-                                servers.update(cx, |servers, cx| servers.cancel_link(cx))
-                            }),
-                    )
-                    .into_any_element(),
-                None => Button::new("from-anywhere", "From anywhere")
-                    .small()
-                    .icon(IconName::Globe)
-                    .on_click(move |_event, _window, cx| {
-                        let url = servers.update(cx, |servers, cx| servers.link_playit(&name, cx));
-                        if let Some(url) = url {
-                            cx.open_url(&url);
-                        }
-                    })
-                    .into_any_element(),
-            }
-        });
-        let button = if entry.can_stop() {
-            Button::new("stop", "Stop")
-                .icon(IconName::Stop)
-                .on_click(move |_event, _window, cx| servers.update(cx, |s, cx| s.stop(&name, cx)))
-                .into_any_element()
-        } else if entry.can_start() {
-            Button::new("start", "Start")
-                .primary()
-                .large()
-                .icon(IconName::Play)
-                .on_click(move |_event, _window, cx| servers.update(cx, |s, cx| s.start(&name, cx)))
-                .into_any_element()
-        } else {
-            let busy = if entry.is_ours() { "Stop" } else { "Start" };
-            Button::new("busy", busy).disabled(true).into_any_element()
-        };
-
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_4()
-            .child(
-                div()
-                    .size(px(56.))
-                    .flex_none()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .overflow_hidden()
-                    .child(server_icon(entry, 54., px(11.), &theme)),
-            )
-            .child(
-                div()
-                    .flex_grow(1.)
-                    .flex_shrink(1.)
-                    .flex_basis(px(240.))
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(entry.server.title().to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(status_dot(color))
-                            .child(fade(
-                                format!("status-{word}"),
-                                div()
-                                    .flex_none()
-                                    .text_color(color)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(word),
-                            ))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(format!("·  Minecraft {}", config.version)),
-                            ),
-                    ),
-            )
-            // The address and the buttons move under the name together, and take a second row
-            // themselves in a small window. Start turning into the address and Stop fades,
-            // rather than jumping.
-            .child(fade(
-                format!("actions-{}", entry.is_running()),
-                div()
-                    .max_w_full()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .children(invite)
-                    .children(from_anywhere)
-                    .child(button),
-            ))
-    }
-}
-
-/// The Oreyard logo, next to the name in the sidebar.
-pub fn logo(_theme: &Theme) -> impl IntoElement + use<> {
-    crate::logo::mark(26.)
 }
 
 impl Render for Shell {
@@ -1058,162 +755,159 @@ impl Render for Shell {
             _ => None,
         };
         let oreyard = self.oreyard_open.then(|| oreyard_dialog::render(self, cx));
-        let narrow = window.viewport_size().width < px(1000.);
+        let pc = self.pc_open.then(|| pc::render(self, window, cx));
+        let room = Room::of(window);
         let selected = self.selected_name(cx);
-        let sidebar = self.sidebar(selected.as_deref(), cx);
-
-        let servers = self.servers.read(cx);
-        let quitting = servers.quitting;
-        let error = servers.error.clone();
-        let main: AnyElement = match selected.as_deref().and_then(|name| servers.entry(name)) {
-            Some(entry) => {
-                let header = self.header(entry, cx).into_any_element();
-                // Only for states that last (a crash, a server started from a terminal). Getting
-                // ready to start takes a moment: a bar for it pushed the page down and back up,
-                // so its steps show in the Performance tile instead.
-                let preparing = matches!(entry.status, Status::Preparing(_));
-                let detail = status::detail(&entry.status)
-                    .filter(|_| !preparing)
-                    .map(|text| {
-                        let border = if status::is_problem(&entry.status) {
-                            theme.danger
-                        } else {
-                            theme.border
-                        };
-                        div()
-                            .px_4()
-                            .py_3()
-                            .rounded(theme.radius_small)
-                            .border_1()
-                            .border_color(border)
-                            .text_sm()
-                            .child(text)
-                    });
-                // Messages ("Riya can join now.") float over the bottom of the page instead
-                // of pushing it down: nothing moves under the pointer when they come and go.
-                let message = entry.message.clone().map(|message| {
-                    let color = if message.good {
-                        theme.live
-                    } else {
-                        theme.danger
-                    };
-                    div()
-                        .absolute()
-                        .bottom_4()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .max_w(px(560.))
-                                .px_4()
-                                .py_3()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .rounded(theme.radius)
-                                .border_1()
-                                .border_color(color)
-                                .bg(theme.secondary)
-                                .shadow_lg()
-                                .text_sm()
-                                .child(status_dot(color))
-                                .child(message.text),
-                        )
-                });
-                let page = self.page;
-                // Someone can't get in: a red dot on the tab that says who.
-                let knocking = (!entry.door.visitors().is_empty()).then_some(theme.danger);
-                let tabs: Vec<AnyElement> = Page::ALL
-                    .into_iter()
-                    .map(|tab| {
-                        Tab::new(
-                            SharedString::from(format!("tab-{}", tab.label())),
-                            tab.label(),
-                            tab == page,
-                        )
-                        .dot(knocking.filter(|_| tab == Page::Friends && tab != page))
-                        .on_click(cx.listener(move |shell, _e, _w, cx| shell.show(tab, cx)))
-                        .into_any_element()
-                    })
-                    .collect();
-                // The page's width: the window less the sidebar and the page's margins.
-                let width = f32::from(window.viewport_size().width) - 232. - 56.;
-                let height = f32::from(window.viewport_size().height);
-                let content = match self.page {
-                    Page::Overview => home::render(self, width, cx).into_any_element(),
-                    Page::Chat => chat_page::render(self, cx).into_any_element(),
-                    Page::Console => console_page::render(self, cx).into_any_element(),
-                    Page::Friends => friends::render(self, width, height, cx).into_any_element(),
-                    Page::Backups => backups::render(self, width, height, cx).into_any_element(),
-                    Page::Settings => settings::render(self, narrow, cx).into_any_element(),
-                };
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .px(px(28.))
-                    .py_6()
-                    .child(header)
-                    .child(
-                        div()
-                            .flex()
-                            .gap_6()
-                            .border_b_1()
-                            .border_color(theme.card)
-                            .children(tabs),
-                    )
-                    .children(detail)
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(content)
-                            .children(message),
-                    )
-                    .into_any_element()
+        let rail = frame::rail(self, selected.as_deref(), &room, cx);
+        let quitting = self.servers.read(cx).quitting;
+        let panel = match &selected {
+            Some(name) => self.panel(name, &room, window, cx),
+            None => {
+                let error = self.servers.read(cx).error.clone();
+                empty_state(error, &theme, cx).into_any_element()
             }
-            None => empty_state(error, &theme, cx).into_any_element(),
         };
 
         div()
             .relative()
             .size_full()
             .flex()
-            .bg(theme.background)
+            .bg(theme.rail)
             .text_color(theme.foreground)
             .font_family(theme.font)
-            .child(sidebar)
+            .font_features(equal_digits())
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .child(rail)
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .relative()
+                    .flex_none()
+                    .w(px(room.width))
+                    .h(px(room.height))
+                    .mt(px(frame::EDGE))
+                    .rounded(theme.radius_panel)
+                    .bg(theme.background)
                     .flex()
                     .flex_col()
-                    .when(quitting, |main| {
-                        main.child(
-                            div()
-                                .px_6()
-                                .py_3()
-                                .bg(theme.card)
-                                .border_b_1()
-                                .border_color(theme.busy)
-                                .text_sm()
-                                .child("Stopping your servers and saving their worlds before Oreyard quits…"),
-                        )
-                    })
-                    .child(main),
+                    .child(panel)
+                    .children(quitting.then(|| {
+                        div()
+                            .absolute()
+                            .bottom_6()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(Toast::new("Saving your worlds\u{2026}", true))
+                    }))
+                    // The panel's edge, over the land.
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(theme.radius_panel)
+                            .border_1()
+                            .border_color(theme.border),
+                    ),
             )
-            .children(closing.or(deleting).or(oreyard))
+            .children(closing.or(deleting).or(oreyard).or(pc))
     }
+}
+
+impl Shell {
+    /// A world: the land, the bar over it, and the page that's open.
+    fn panel(
+        &mut self,
+        name: &str,
+        room: &Room,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> AnyElement {
+        let theme = *Theme::of(cx);
+        let Some(entry) = self.servers.read(cx).entry(name) else {
+            return div().into_any_element();
+        };
+        let paint = land::paint_for(entry, &theme);
+        let sky = theme.sky;
+        // Messages ("Riya can join now.") float over the bottom of the page instead of pushing
+        // it: nothing moves under the pointer when they come and go.
+        let message = entry.message.clone().map(|message| {
+            div()
+                .absolute()
+                .bottom_6()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(Toast::new(message.text, message.good))
+        });
+        let strip = room.strip(!paint.asleep);
+        if self.page == Page::Chat {
+            self.chat_seen.insert(name.to_string(), time::now());
+        }
+        let content = if self.page == Page::Home {
+            home::render(self, room, &sky, window, cx)
+        } else {
+            let wanted = Wanted {
+                view: View::Strip,
+                paint,
+                width: room.width,
+                height: strip,
+                scale: window.scale_factor(),
+            };
+            let mut scene = std::mem::take(&mut self.strip);
+            scene.want(wanted, |shell| &mut shell.strip, cx);
+            self.strip = scene;
+            let people = home::people_on_the_strip(self, name, room, strip, window, cx);
+            // The page's own size: what's left under the strip.
+            let (width, height) = (
+                room.width - 2. * room.side(),
+                room.height - strip - room.side(),
+            );
+            let page = match self.page {
+                Page::Home => unreachable!("drawn above"),
+                Page::Chat => chat_page::render(self, cx).into_any_element(),
+                Page::Console => console_page::render(self, cx).into_any_element(),
+                Page::Friends => friends::render(self, width, height, cx).into_any_element(),
+                Page::Backups => backups::render(self, width, height, cx).into_any_element(),
+                Page::Settings => settings::render(self, width < 860., cx).into_any_element(),
+            };
+            div()
+                .absolute()
+                .inset_0()
+                .children(self.strip.draw(theme.radius_panel))
+                .children(people)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(room.side()))
+                        .right(px(room.side()))
+                        .top(px(strip))
+                        .bottom(px(room.side()))
+                        .flex()
+                        .flex_col()
+                        .child(page),
+                )
+                .into_any_element()
+        };
+        let Some(entry) = self.servers.read(cx).entry(name) else {
+            return content;
+        };
+        let bar = frame::bar(self, entry, room, &sky, cx).into_any_element();
+        div()
+            .absolute()
+            .inset_0()
+            .child(content)
+            .child(bar)
+            .children(message)
+            .into_any_element()
+    }
+}
+
+/// Digits that are all equally wide, so numbers that change don't wobble.
+fn equal_digits() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 fn empty_state(
@@ -1223,8 +917,8 @@ fn empty_state(
 ) -> impl IntoElement + use<> {
     let can_make = error.is_none();
     let (title, text) = match error {
-        Some(error) => ("Couldn't read your servers".to_string(), Some(error)),
-        None => ("You don't have a server yet".to_string(), None),
+        Some(error) => ("Couldn't read your worlds".to_string(), Some(error)),
+        None => ("You don't have a world yet".to_string(), None),
     };
     div().flex_1().flex().items_center().justify_center().child(
         div()

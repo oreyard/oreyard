@@ -189,8 +189,6 @@ impl ThemeId {
             } else {
                 Sky::dark(row.sky_panel)
             },
-            // While a world sleeps its sky is dark in every theme.
-            night: Sky::dark(if row.light { 0x10191b } else { row.sky_panel }),
             font: "Inter",
             mono_font: "JetBrains Mono",
             radius_panel: px(16.),
@@ -252,9 +250,8 @@ pub struct Theme {
     pub chart_3: Hsla,
     /// Behind the console's text.
     pub console: Hsla,
-    /// What lies on the land's sky, when the world is on and when it sleeps.
+    /// What lies on the land's sky.
     pub sky: Sky,
-    pub night: Sky,
     /// The font for everything except the console (Inter, packed into the app).
     pub font: &'static str,
     /// The font for addresses, commands and logs (JetBrains Mono, packed into the app).
@@ -372,7 +369,6 @@ impl Theme {
             chart_3: mix(self.chart_3, to.chart_3),
             console: mix(self.console, to.console),
             sky: self.sky.toward(&to.sky, t),
-            night: self.night.toward(&to.night, t),
             ..*to
         }
     }
@@ -486,10 +482,9 @@ mod tests {
                 4.5,
             );
             check("red button", theme.danger_foreground, theme.danger, 4.5);
-            for sky in [theme.sky, theme.night] {
-                check("text in the bar", sky.foreground, sky.panel, 7.);
-                check("speech", sky.bubble_foreground, sky.bubble, 7.);
-            }
+            let sky = theme.sky;
+            check("text in the bar", sky.foreground, sky.panel, 7.);
+            check("speech", sky.bubble_foreground, sky.bubble, 7.);
         }
     }
 

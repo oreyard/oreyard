@@ -201,7 +201,7 @@ fn fake_line(n: usize) -> String {
 
 impl Render for Gate {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Gate>) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let kept = self.console.read(cx).len();
         let streaming = self.streaming_since.is_some();
 

@@ -107,7 +107,7 @@ impl TrayState {
                 "Open",
                 AppAction::Open {
                     server: name(),
-                    page: Page::Overview,
+                    page: Page::Home,
                 },
             )];
             if server.has_address {

@@ -72,7 +72,7 @@ pub fn render(shell: &Shell, everything: bool, cx: &mut Context<Shell>) -> Optio
             .on_click(cx.listener(move |shell, _event, _window, cx| {
                 shell.confirm = None;
                 // Land somewhere calm: what's left to do there, or the next server.
-                shell.page = Page::Overview;
+                shell.page = Page::Home;
                 servers.update(cx, |servers, cx| servers.delete(&name, everything, cx));
             })),
         );

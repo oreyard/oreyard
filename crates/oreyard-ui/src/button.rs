@@ -27,6 +27,7 @@ enum Size {
     Normal,
     Large,
     Huge,
+    Bar,
 }
 
 /// A button with a label and maybe an icon. Plain by default; [`Button::primary`] gives it the
@@ -125,6 +126,12 @@ impl Button {
         self
     }
 
+    /// As high as the bar over a page.
+    pub fn bar(mut self) -> Button {
+        self.size = Size::Bar;
+        self
+    }
+
     /// As wide as the space it's in.
     pub fn full_width(mut self) -> Button {
         self.full_width = true;
@@ -189,6 +196,7 @@ impl RenderOnce for Button {
             Size::Small => (32., 12., 14., theme.radius_inner),
             Size::Normal => (36., 14., 16., theme.radius_small),
             Size::Large => (40., 16., 16., theme.radius_small),
+            Size::Bar => (48., 16., 16., theme.radius),
             Size::Huge => (56., 24., 18., theme.radius),
         };
         let solid = matches!(self.look, Look::Primary | Look::Danger);
@@ -219,8 +227,8 @@ impl RenderOnce for Button {
                 .px(px(padding))
                 .when(self.full_width, |button| button.w_full())
                 .rounded(round)
-                .bg(theme.night.panel)
-                .text_color(white())
+                .bg(theme.sky.panel)
+                .text_color(theme.sky.foreground)
                 .text_size(px(if self.size == Size::Huge { 16. } else { 14. }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()

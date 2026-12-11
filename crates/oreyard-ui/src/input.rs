@@ -123,6 +123,11 @@ impl TextInput {
         }
     }
 
+    /// Is the keyboard in it?
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
+    }
+
     /// Only the text, without a box: whoever uses it draws one around it.
     pub fn bare(mut self) -> TextInput {
         self.bare = true;

@@ -1,18 +1,17 @@
 //! How each status is put into words and colours.
 
-use gpui::Hsla;
+use gpui::{Div, Hsla, div, prelude::*, px};
 use oreyard_core::ServerState;
 use oreyard_ui::Theme;
 
 use crate::servers::{ServerEntry, Status, Task};
+use crate::views::time;
 
 /// The short word for a status, and its colour.
 pub fn label(status: &Status, theme: &Theme) -> (&'static str, Hsla) {
     match status {
         Status::Stopped | Status::Live(ServerState::Stopped) => ("Off", theme.muted_foreground),
-        Status::RunningElsewhere { .. } | Status::Live(ServerState::Running) => {
-            ("Running", theme.live)
-        }
+        Status::RunningElsewhere { .. } | Status::Live(ServerState::Running) => ("On", theme.live),
         Status::Preparing(_) => ("Getting ready", theme.busy),
         Status::Live(ServerState::Starting) => ("Starting", theme.busy),
         Status::Live(ServerState::Stopping) => ("Stopping", theme.busy),
@@ -28,6 +27,23 @@ pub fn entry_label(entry: &ServerEntry, theme: &Theme) -> (&'static str, Hsla) {
         Some(Task::Restoring) => ("Putting the world back", theme.busy),
         Some(Task::Saving) if !entry.is_running() => ("Saving", theme.busy),
         _ => label(&entry.status, theme),
+    }
+}
+
+/// "On for 1 h 20 min", for a world that's on and whose start Oreyard saw.
+pub fn since(entry: &ServerEntry) -> Option<String> {
+    let started = entry.activity.started().filter(|_| entry.is_up())?;
+    Some(format!("On for {}", time::duration(time::now() - started)))
+}
+
+/// The dot before the word: a full one when something's going on, an empty one when it's off,
+/// so the two can be told apart without colours too.
+pub fn mark(entry: &ServerEntry, color: Hsla, off: Hsla) -> Div {
+    let shows = entry.is_running() || is_problem(&entry.status);
+    let dot = div().size(px(8.)).flex_none().rounded_full();
+    match shows {
+        true => dot.bg(color),
+        false => dot.border_1().border_color(off),
     }
 }
 

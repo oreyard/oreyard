@@ -1,6 +1,6 @@
 //! Settings for Oreyard itself, not one server. They open from your name in the sidebar.
 
-use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, Window, div, prelude::*, px};
 use oreyard_ui::{Avatar, Button, Link, Switch, Theme, dialog};
 
 use crate::numbers;
@@ -98,11 +98,18 @@ pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     dialog(WIDTH, body, cx)
         .track_focus(&shell.dialog_focus)
         .on_key_down(cx.listener(|shell, event: &KeyDownEvent, _window, cx| {
-            if matches!(event.keystroke.key.as_str(), "escape" | "enter") {
+            if event.keystroke.key == "escape" {
                 close(shell, cx);
             }
         }))
         .into_any_element()
+}
+
+/// Opens it.
+pub fn open(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    shell.oreyard_open = true;
+    window.focus(&shell.dialog_focus, cx);
+    cx.notify();
 }
 
 fn close(shell: &mut Shell, cx: &mut Context<Shell>) {
