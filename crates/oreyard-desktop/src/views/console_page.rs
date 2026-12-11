@@ -1,14 +1,15 @@
-//! The Console tab: everything the server says, quick buttons for common commands, and a box
+//! The Console page: everything the server says, quick buttons for common commands, and a box
 //! to type any command, with suggestions as you type.
 
 use gpui::{
-    AnyElement, Context, Entity, Focusable, FontWeight, IntoElement, SharedString, div, prelude::*,
-    px,
+    AnyElement, ClickEvent, Context, Entity, Focusable, FontWeight, IntoElement, SharedString,
+    Window, div, prelude::*, px,
 };
-use oreyard_ui::{Button, TextInput, Theme};
+use oreyard_ui::{Button, IconName, TextInput, Theme};
 
 use crate::commands::Suggestion;
 use crate::views::shell::Shell;
+use crate::views::type_box;
 
 /// Common commands, in words a kid would use.
 const QUICK: &[(&str, &str)] = &[
@@ -18,7 +19,11 @@ const QUICK: &[(&str, &str)] = &[
     ("Who's online?", "list"),
 ];
 
-pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+pub fn render(
+    shell: &mut Shell,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
     let theme = *Theme::of(cx);
     let Some(name) = shell.selected_name(cx) else {
         return div();
@@ -26,12 +31,12 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + 
     let suggestions = shell.suggestions(cx);
     let pick = shell.pick;
     let typed = shell.command.read(cx).text().to_string();
-    let servers = shell.servers.read(cx);
-    let Some(entry) = servers.entry(&name) else {
+    let Some(entry) = shell.servers.read(cx).entry(&name) else {
         return div();
     };
     let can_type = entry.can_stop();
     let output = entry.output.clone();
+    let asleep = (!can_type).then(|| type_box::asleep(entry, &shell.servers, &theme));
 
     // The rest of the picked suggestion, faint, right after what's typed.
     let ghost = suggestions
@@ -44,56 +49,49 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + 
     let quick = div()
         .flex()
         .flex_wrap()
-        .items_center()
         .gap_2()
-        .child(
-            div()
-                .text_size(px(13.))
-                .text_color(theme.muted_foreground)
-                .mr_1()
-                .child("Quick:"),
-        )
         .children(QUICK.iter().enumerate().map(|(index, (label, command))| {
             Button::new(("quick", index), *label)
                 .small()
                 .disabled(!can_type)
-                .on_click(cx.listener(move |shell, _event, _window, cx| shell.send(command, cx)))
+                .on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
+                    shell.send(command, cx);
+                    // Back to the box, to go on typing (unless the keyboard brought you here).
+                    if !event.is_keyboard() {
+                        window.focus(&shell.command.read(cx).focus_handle(cx), cx);
+                    }
+                }))
         }));
-
-    let input = shell.command.clone();
-    let send_from = shell.command.clone();
-    let command_row = div()
-        .relative()
-        .flex()
-        .gap_2()
-        .child(div().flex_1().font_family(theme.mono_font).child(input))
-        .child(Button::new("send", "Send").primary().on_click(cx.listener(
-            move |shell, _event, _window, cx| {
-                let text = send_from.update(cx, |input, cx| input.take(cx));
-                shell.send(&text, cx);
-            },
-        )))
-        .when(!suggestions.is_empty(), |row| {
-            let command = shell.command.clone();
-            row.child(suggestion_list(
-                &suggestions,
-                pick,
-                &typed,
-                command,
-                &theme,
-                cx,
-            ))
-        });
+    let field = match asleep {
+        Some(asleep) => asleep,
+        None => {
+            type_box::take_keyboard("console", &shell.command, &shell.dialog_focus, window, cx);
+            type_box::open(&shell.command, (IconName::Enter, "Send"), window, cx)
+                .font_family(theme.mono_font)
+                .text_size(px(13.))
+        }
+    };
+    let list = (can_type && !suggestions.is_empty()).then(|| {
+        suggestion_list(
+            &suggestions,
+            pick,
+            &typed,
+            shell.command.clone(),
+            &theme,
+            cx,
+        )
+    });
 
     div()
         .flex_1()
         .min_h_0()
+        .pt_4()
         .flex()
         .flex_col()
         .gap_3()
-        .child(quick)
         .child(div().flex_1().min_h_0().child(output))
-        .child(command_row)
+        .child(quick)
+        .child(div().relative().child(field).children(list))
 }
 
 /// What's still to come after `typed`, if the suggestion carries on from it.
@@ -135,27 +133,28 @@ fn suggestion_list(
         .map(|(index, suggestion)| {
             let picked = index == pick;
             let fills = suggestion.fills(typed);
-            let hover = theme.secondary;
+            let wash = theme.hover;
             let take = suggestion.clone();
             let focus = command.clone();
             div()
                 .id(("suggestion", index))
+                .h(px(36.))
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap_4()
                 .px_3()
-                .py(px(7.))
                 .rounded(theme.radius_small)
-                .when(picked, |row| row.bg(theme.secondary))
-                .when(fills, |row| {
-                    row.cursor_pointer().hover(move |style| style.bg(hover))
+                .when(picked, |row| row.bg(theme.selected))
+                .when(fills, |row| row.cursor_pointer())
+                .when(fills && !picked, |row| {
+                    row.hover(move |style| style.bg(wash))
                 })
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .gap(px(8.))
+                        .gap_2()
                         .font_family(theme.mono_font)
                         .text_size(px(13.))
                         .whitespace_nowrap()
@@ -175,7 +174,6 @@ fn suggestion_list(
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(13.))
                         .text_color(theme.muted_foreground)
                         .child(suggestion.about),
                 )
@@ -194,27 +192,50 @@ fn suggestion_list(
     div()
         .id("suggestions")
         .absolute()
-        .bottom(px(52.))
+        .bottom(px(type_box::HEIGHT + 8.))
         .left_0()
-        .right(px(84.))
+        .right_0()
         .flex()
         .flex_col()
-        .p_1()
         .rounded(theme.radius)
         .border_1()
         .border_color(theme.border)
-        .bg(theme.card)
+        .bg(theme.popover)
         .shadow_lg()
         .occlude()
-        .children(rows)
+        .child(div().p_1().flex().flex_col().children(rows))
         .child(
             div()
-                .px_3()
-                .pt_1()
-                .pb(px(4.))
+                .px_4()
+                .py_2()
+                .flex()
+                .gap_4()
+                .border_t_1()
+                .border_color(theme.border)
                 .text_size(px(12.))
+                .line_height(px(16.))
                 .text_color(theme.muted_foreground)
-                .child("Tab to fill in  ·  ↑ ↓ to choose  ·  Esc to hide"),
+                .child(key("Tab", "Fill in", theme))
+                .child(key("↑ ↓", "Choose", theme))
+                .child(key("Esc", "Hide", theme)),
         )
         .into_any_element()
+}
+
+/// A key on the keyboard, and what it does.
+fn key(name: &'static str, does: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .px(px(6.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.input)
+                .text_color(theme.foreground)
+                .child(name),
+        )
+        .child(does)
 }

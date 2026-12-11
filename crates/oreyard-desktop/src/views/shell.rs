@@ -145,8 +145,8 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(servers: Entity<Servers>, window: &mut Window, cx: &mut Context<Shell>) -> Shell {
-        let command = cx.new(|cx| TextInput::new("Type a command", cx));
-        let chat = cx.new(|cx| TextInput::new("Message everyone", cx));
+        let command = cx.new(|cx| TextInput::new("Type a command", cx).bare());
+        let chat = cx.new(|cx| TextInput::new("Message everyone", cx).bare());
         let say = cx.new(|cx| TextInput::new("Say something\u{2026}", cx).bare());
         let friend_name = cx.new(|cx| TextInput::new("Minecraft name", cx).bare());
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
@@ -626,15 +626,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The Send button: sends what's in the chat box, or leaves it there if it can't go.
-    pub(crate) fn send_chat(&mut self, cx: &mut Context<Shell>) {
-        let text = self.chat.update(cx, |input, cx| input.take(cx));
-        if !self.send_chat_text(&text, cx) {
-            self.chat.update(cx, |input, cx| input.set_text(text, cx));
-        }
-    }
-
-    /// The same for the box over your own head on Home.
+    /// Says what's in the box over your own head on Home, or leaves it there if it can't go.
     pub(crate) fn say_it(&mut self, cx: &mut Context<Shell>) {
         let text = self.say.update(cx, |input, cx| input.take(cx));
         if !self.send_chat_text(&text, cx) {
@@ -839,10 +831,12 @@ impl Shell {
         let sky = theme.sky;
         // Messages ("Riya can join now.") float over the bottom of the page instead of pushing
         // it: nothing moves under the pointer when they come and go.
+        // Over the box to type in, on the pages that have one.
+        let types = matches!(self.page, Page::Chat | Page::Console);
         let message = entry.message.clone().map(|message| {
             div()
                 .absolute()
-                .bottom_6()
+                .bottom(px(if types { 84. } else { 24. }))
                 .left_0()
                 .right_0()
                 .flex()
@@ -876,8 +870,8 @@ impl Shell {
             );
             let page = match self.page {
                 Page::Home => unreachable!("drawn above"),
-                Page::Chat => chat_page::render(self, cx).into_any_element(),
-                Page::Console => console_page::render(self, cx).into_any_element(),
+                Page::Chat => chat_page::render(self, width, window, cx).into_any_element(),
+                Page::Console => console_page::render(self, window, cx).into_any_element(),
                 Page::Friends => friends::render(self, width, height, window, cx),
                 Page::Backups => backups::render(self, width, height, cx).into_any_element(),
                 Page::Settings => settings::render(self, width < 860., cx).into_any_element(),

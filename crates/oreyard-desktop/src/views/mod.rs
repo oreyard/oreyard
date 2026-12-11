@@ -22,6 +22,7 @@ mod shelf;
 mod shell;
 pub(crate) mod status;
 pub mod time;
+mod type_box;
 mod usage_chart;
 
 pub use shell::{Page, Shell};
