@@ -86,3 +86,13 @@ jobs:
           prerelease=""
           case "$tag" in *-*) prerelease="--prerelease" ;; esac
           gh release create "$tag" dist/* --verify-tag --title "Oreyard ${tag#v}" --notes-file notes.md $prerelease
+
+  # The release, as a card with its changelog section, in the Discord #releases channel.
+  announce:
+    name: post it on Discord
+    needs: publish
+    uses: ./.github/workflows/announce.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
