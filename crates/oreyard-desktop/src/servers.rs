@@ -1243,7 +1243,7 @@ impl Servers {
                         servers.send_all(&name, &["save-on".into()], cx);
                         servers.say(
                             &name,
-                            "The server didn't finish saving, so no backup was made.",
+                            "Your world didn't finish saving, so no backup was made.",
                             false,
                             cx,
                         );
@@ -1284,7 +1284,7 @@ impl Servers {
         if entry.takes_commands() {
             entry.next = Some(Next::Restore(file_name));
             self.stop(name, cx);
-            return self.say(name, "Stopping the server to put the world back…", true, cx);
+            return self.say(name, "Stopping your world to put it back…", true, cx);
         }
         self.restore_now(name, file_name, false, cx);
     }
@@ -1308,7 +1308,7 @@ impl Servers {
                         servers.say(
                             name,
                             format!(
-                                "Your world is back to {}. The world from before was backed up first.",
+                                "Your world is back to {}.",
                                 time::backup_time_in_sentence(restored.backup.created)
                             ),
                             true,
@@ -1422,7 +1422,7 @@ impl Servers {
         {
             entry.next = Some(Next::Delete(with_backups));
             self.stop(name, cx);
-            return self.say(name, "Stopping the server to delete it…", true, cx);
+            return self.say(name, "Stopping your world to delete it…", true, cx);
         }
         let owned_name = name.to_string();
         self.run_task(

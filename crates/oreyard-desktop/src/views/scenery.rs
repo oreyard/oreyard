@@ -20,14 +20,6 @@ pub struct Scene {
     ground: u32,
 }
 
-pub const DAY: Scene = Scene {
-    sky_top: 0x4e93db,
-    sky_low: 0xb5dbf5,
-    sun: 0xfff3b0,
-    hills: 0x63a355,
-    ground: 0x3f7d3c,
-};
-
 pub const EVENING: Scene = Scene {
     sky_top: 0x5a3f86,
     sky_low: 0xf58b4c,
