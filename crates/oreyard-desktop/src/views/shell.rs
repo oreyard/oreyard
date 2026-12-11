@@ -908,7 +908,7 @@ impl Shell {
         let theme = *Theme::of(cx);
         let sky = theme.sky;
         let wanted = Wanted {
-            view: View::Field,
+            view: View::Field { camp: false },
             paint: land::bare_land(&theme),
             width: room.width,
             // Taller than the page: a lot of this picture is ground, and nothing lies on that here.

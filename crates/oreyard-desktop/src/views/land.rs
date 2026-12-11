@@ -18,7 +18,6 @@ use oreyard_land::{Land, Paint, Place};
 use oreyard_ui::{Theme, ThemeId, face_blocks};
 
 use crate::servers::ServerEntry;
-use crate::views::Shell;
 use crate::views::time;
 
 /// How many pixels wide a dot of the land is.
@@ -39,8 +38,8 @@ pub enum View {
     Home { under: f32 },
     /// A strip of it, over a page.
     Strip,
-    /// Empty land, for making a world.
-    Field,
+    /// Land where nobody has lived yet, for making a world. `camp`: somebody does now.
+    Field { camp: bool },
     /// A fire, a closed gate, and room for somebody outside it.
     Gate,
     /// Home's land, small: a dot is only one pixel.
@@ -87,6 +86,10 @@ impl Painted {
         self.fire.0 as f32 * self.dot
     }
 
+    pub fn image(&self) -> Arc<RenderImage> {
+        self.image.clone()
+    }
+
     /// Where the grass is at this many pixels from the left.
     pub fn ground(&self, x: f32) -> f32 {
         let column = (x / self.dot).clamp(0., self.ground.len() as f32 - 1.) as usize;
@@ -114,13 +117,13 @@ impl Scene {
         self.painted.as_ref()
     }
 
-    /// Asks for this picture. `scene`: where the shell keeps this scene. Costs nothing when
+    /// Asks for this picture. `scene`: where the view keeps this scene. Costs nothing when
     /// it's already there.
-    pub fn want(
+    pub fn want<V: 'static>(
         &mut self,
         wanted: Wanted,
-        scene: impl Fn(&mut Shell) -> &mut Scene + 'static,
-        cx: &mut Context<Shell>,
+        scene: impl Fn(&mut V) -> &mut Scene + 'static,
+        cx: &mut Context<V>,
     ) {
         if self.wanted == Some(wanted) || wanted.width < 1. || wanted.height < 1. {
             return;
@@ -128,17 +131,20 @@ impl Scene {
         self.wanted = Some(wanted);
         let painting = cx.background_executor().spawn(async move { paint(wanted) });
         // Asking again drops this one, so only the newest is ever shown.
-        self._painting = Some(cx.spawn(async move |shell, cx| {
+        self._painting = Some(cx.spawn(async move |view, cx| {
             let mut painted = painting.await;
-            let Ok(wait) = shell.update(cx, |shell, cx| {
-                let scene = scene(shell);
+            let Ok(wait) = view.update(cx, |view, cx| {
+                let scene = scene(view);
                 let old = scene.painted.take();
-                let woke = old
-                    .as_ref()
-                    .is_some_and(|old| old.wanted.paint.asleep != wanted.paint.asleep);
-                let changed = old
-                    .as_ref()
-                    .is_none_or(|old| old.wanted.paint != wanted.paint);
+                let camp = |view| matches!(view, View::Field { camp: true });
+                let woke = old.as_ref().is_some_and(|old| {
+                    old.wanted.paint.asleep != wanted.paint.asleep
+                        || camp(old.wanted.view) != camp(wanted.view)
+                });
+                let changed = woke
+                    || old
+                        .as_ref()
+                        .is_none_or(|old| old.wanted.paint != wanted.paint);
                 painted.comes_in = changed.then_some(if woke { DAWN } else { CHANGE });
                 let wait = painted.comes_in.unwrap_or_default();
                 scene.painted = Some(painted);
@@ -156,13 +162,21 @@ impl Scene {
                 return;
             };
             cx.background_executor().timer(wait + CHANGE).await;
-            let _ = shell.update(cx, |shell, cx| {
-                if let Some(gone) = scene(shell).before.take() {
+            let _ = view.update(cx, |view, cx| {
+                if let Some(gone) = scene(view).before.take() {
                     cx.drop_image(gone, None);
                     cx.notify();
                 }
             });
         }));
+    }
+
+    /// Gives the room on the graphics card back, when the land won't be shown any more.
+    pub fn let_go(&mut self, cx: &mut App) {
+        let shown = self.painted.take().map(|painted| painted.image);
+        for image in shown.into_iter().chain(self.before.take()) {
+            cx.drop_image(image, None);
+        }
     }
 
     /// The picture, for the top left of where it belongs. `round`: its corners there.
@@ -296,7 +310,7 @@ fn paint(wanted: Wanted) -> Painted {
             no_gate(oreyard_land::home(&wanted.paint, w, h, dots(under)))
         }
         View::Strip => no_gate(oreyard_land::strip(&wanted.paint, w, h)),
-        View::Field => no_gate(oreyard_land::field(&wanted.paint, w, h)),
+        View::Field { camp } => no_gate(oreyard_land::field(&wanted.paint, w, h, camp)),
         View::Gate => oreyard_land::gate(&wanted.paint, w, h),
     };
     let Land {

@@ -47,13 +47,25 @@ fn people_around_the_fire_stand_on_flat_ground() {
 }
 
 #[test]
+fn the_middle_of_the_field_is_flat() {
+    for (width, height, _) in SIZES {
+        for asleep in [false, true] {
+            let land = field(&order(Place::Emerald, asleep, 0), width, height, false);
+            let (x, y) = (width / 2, land.fire.1);
+            let around = x.saturating_sub(90)..(x + 90).min(width);
+            assert!(around.into_iter().all(|x| land.ground[x as usize] == y));
+        }
+    }
+}
+
+#[test]
 fn every_picture_has_the_size_that_was_asked_for() {
     for (width, height, under) in [(60, 20, 8), (246, 181, 56), (900, 420, 115)] {
         for (place, asleep) in [(Place::Emerald, true), (Place::Quartz, false)] {
             let paint = order(place, asleep, 3);
             let lands = [
                 home(&paint, width, height, under),
-                field(&paint, width, height),
+                field(&paint, width, height, true),
                 strip(&paint, width, height),
                 gate(&paint, width, height).0,
             ];

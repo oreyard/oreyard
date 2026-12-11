@@ -78,9 +78,7 @@ pub fn home(paint: &Paint, width: u32, height: u32, under: u32) -> Land {
     }
     let mut scene = home_scene(paint, palette, &view);
     if paint.asleep {
-        scene.sun_x = 299;
-        // Low enough to be seen under the buttons at the top.
-        scene.sun_y = Some((view.horizon * 36 / 100).max(34));
+        hang_the_moon(&mut scene);
     }
     if has_castle {
         scene.hill = castle + 33;
@@ -95,11 +93,8 @@ pub fn home(paint: &Paint, width: u32, height: u32, under: u32) -> Land {
         trees: &trees,
         cabin: has_cabin.then_some(HOME_CABIN + cabin_move),
         fences: &[(-128, 4), (352, 5), (618, 4)],
-        lanterns: &[140, 320],
-        fire: Some(CampFire {
-            x: HOME_FIRE,
-            small: false,
-        }),
+        lanterns: &HOME_LANTERNS,
+        fire: Some(HOME_CAMP_FIRE),
         birds: !paint.asleep,
         sparks: true,
         ..scene
@@ -107,15 +102,35 @@ pub fn home(paint: &Paint, width: u32, height: u32, under: u32) -> Land {
     finish(&scene, HOME_FIRE, scene.paint())
 }
 
-/// The land for the first start: Home's land early in the morning, before anybody lived there.
-pub fn field(paint: &Paint, width: u32, height: u32) -> Land {
-    let view = View::home(width, height, (height * 2 / 5).min(115));
+/// The land for making a world: Home's land before anybody lived there, the sun in the middle. Early in the morning; or at night, asleep. `camp`: there's a fire on it now, and it's
+/// as bright as Home.
+pub fn field(paint: &Paint, width: u32, height: u32, camp: bool) -> Land {
+    let view = View {
+        left: HOME_SUN - width as i32 / 2,
+        ..View::home(width, height, (height * 3 / 10).clamp(66, 115))
+    };
+    let palette = match camp || paint.asleep {
+        true => Palette::of(paint),
+        false => Palette::dawn(paint.place),
+    };
     let mut trees = HOME_TREES.to_vec();
     trees.extend(CABIN_TREES);
-    let scene = Scene {
+    let mut scene = Scene {
         trees: &trees,
-        ..home_scene(paint, Palette::dawn(paint.place), &view)
+        clouds: &FIELD_CLOUDS,
+        ..home_scene(paint, palette, &view)
     };
+    if paint.asleep {
+        hang_the_moon(&mut scene);
+        // Out of the way of the words in the middle.
+        scene.sun_x = HOME_SUN + width as i32 * 2 / 5;
+    }
+    if camp {
+        scene.fire = Some(HOME_CAMP_FIRE);
+        scene.lanterns = &HOME_LANTERNS;
+        scene.birds = true;
+        scene.sparks = true;
+    }
     finish(&scene, HOME_FIRE, scene.paint())
 }
 
@@ -263,7 +278,7 @@ fn home_scene(paint: &Paint, palette: Palette, view: &View) -> Scene<'static> {
         horizon: view.horizon,
         scale: 1.0,
         seed: 7,
-        sun_x: 233,
+        sun_x: HOME_SUN,
         sun_y: Some(view.horizon - round(f64::from(scene::sun_radius(1.0)) * 0.55)),
         gap: 44.0,
         clearing: (233.2, 83.6),
@@ -289,6 +304,12 @@ fn home_scene(paint: &Paint, palette: Palette, view: &View) -> Scene<'static> {
     }
 }
 
+/// Puts the moon where it belongs at night: low enough to be seen under the buttons at the top.
+fn hang_the_moon(scene: &mut Scene) {
+    scene.sun_x = 299;
+    scene.sun_y = Some((scene.horizon * 36 / 100).max(34));
+}
+
 /// Puts a painted scene together with where its fire and its ground are.
 fn finish(scene: &Scene, fire: i32, canvas: Canvas) -> Land {
     let row = |x| scene.ground(x).clamp(0, scene.height as i32) as u32;
@@ -304,6 +325,14 @@ fn finish(scene: &Scene, fire: i32, canvas: Canvas) -> Land {
 
 /// The fire's middle column.
 const HOME_FIRE: i32 = 227;
+/// The column the sun stands over.
+const HOME_SUN: i32 = 233;
+const HOME_CAMP_FIRE: CampFire = CampFire {
+    x: HOME_FIRE,
+    small: false,
+};
+/// A lantern at each end of the flat part.
+const HOME_LANTERNS: [i32; 2] = [140, 320];
 /// The cabin's left edge.
 const HOME_CABIN: i32 = 53;
 /// The castle's left edge.
@@ -382,6 +411,17 @@ const HOME_CLOUDS: [(f64, f64, i32, i32); 11] = [
     (1.12, 0.44, 46, 6),
     (1.26, 0.26, 58, 8),
     (1.4, 0.6, 50, 6),
+];
+
+/// Over the field: none in the middle of the sky, where the words are.
+const FIELD_CLOUDS: [(f64, f64, i32, i32); 7] = [
+    (0.02, 0.52, 54, 7),
+    (0.49, 0.76, 30, 3),
+    (0.86, 0.26, 40, 5),
+    (0.95, 0.58, 52, 6),
+    (-0.2, 0.34, 56, 7),
+    (-0.46, 0.62, 48, 6),
+    (1.16, 0.44, 46, 6),
 ];
 
 const STREAKS: [(f64, f64, i32); 9] = [
