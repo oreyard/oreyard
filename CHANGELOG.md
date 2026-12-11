@@ -7,14 +7,30 @@ style.
 
 ### Added
 
+- A whole new look. Home is now your world itself, in pixels: your friends stand round the fire, what
+  they say is over their heads, and night falls when it's off.
+- Themes: Emerald, Diamond, Amethyst, Copper, and Quartz, the light one. Point at one in Settings to
+  try it on. "Less" motion is there too.
+- Someone you haven't let in yet stands outside your world's gate, with "Let in" beside them.
+- Everything can be used with the keyboard: Tab moves, Enter presses.
 - "A world you have" when making a server: pick one of your single-player worlds, or a folder or
   .zip from another server. The server gets a copy, and in a single-player world you keep your items.
 - Friends says who tried to join and couldn't, and why, with the fix right there.
 - "Friend can't join?" checks your world and its address, and knows what to try about what your friend
   sees.
 
+### Changed
+
+- The logo is green.
+- Every page is simpler, with fewer words, and fits a smaller window.
+- The charts of your PC's processor, memory and disk open from "This PC" on Home, and the logs are in
+  the Console.
+- Notifications and sharing numbers moved to Settings.
+- Long lines in the Console wrap.
+
 ### Fixed
 
+- Friends' faces no longer flash a made-up one when Oreyard opens.
 - Friends without a bought account couldn't join a Vanilla world if they were added while it was
   running.
 
