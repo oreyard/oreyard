@@ -73,7 +73,7 @@ pub fn render(
     narrow: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let Some(name) = shell.selected_name(cx) else {
         return div();
     };
@@ -131,7 +131,7 @@ pub fn render(
         .p_3()
         .rounded(theme.radius)
         .bg(gpui::rgb(0x0f1115))
-        .font_family(theme.mono_font.clone())
+        .font_family(theme.mono_font)
         .text_size(px(14.))
         .line_height(px(22.))
         .child(icon)
@@ -153,13 +153,13 @@ pub fn render(
                         )
                         .child(
                             div()
-                                .text_color(theme.text_muted)
+                                .text_color(theme.muted_foreground)
                                 .child(format!("{online}/{max_players}")),
                         ),
                 )
                 .child(
                     div()
-                        .text_color(theme.text_muted)
+                        .text_color(theme.muted_foreground)
                         .truncate()
                         .child(motd.clone()),
                 ),
@@ -199,7 +199,7 @@ pub fn render(
             .min_h(px(60.))
             .py(px(10.))
             .border_t_1()
-            .border_color(theme.surface_raised)
+            .border_color(theme.secondary)
             // The label gives way (it wraps); the control keeps its size.
             .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
             .child(div().flex_none().child(control))
@@ -270,21 +270,21 @@ pub fn render(
             .gap_3()
             .child(file_tile(
                 "Server folder",
-                (IconName::Folder, theme.accent_hover),
+                (IconName::Folder, theme.primary_hover),
                 folder.clone(),
                 &theme,
                 cx,
             ))
             .child(file_tile(
                 "server.properties",
-                (IconName::File, theme.blue),
+                (IconName::File, theme.chart_2),
                 folder.join("server.properties"),
                 &theme,
                 cx,
             ))
             .child(file_tile(
                 "World folder",
-                (IconName::Image, theme.success),
+                (IconName::Image, theme.live),
                 folder.join(world),
                 &theme,
                 cx,
@@ -371,7 +371,7 @@ fn file_tile(
     theme: &Theme,
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let hover = theme.surface_raised;
+    let hover = theme.secondary;
     div()
         .id(label)
         .flex_grow(1.)
@@ -398,7 +398,7 @@ fn file_tile(
         .child(
             Icon::new(IconName::Out)
                 .size(px(16.))
-                .color(theme.text_muted),
+                .color(theme.muted_foreground),
         )
         .on_click(cx.listener(move |shell, _event, _window, cx| {
             if path.exists() {
@@ -518,7 +518,7 @@ fn from_anywhere(
             .min_h(px(60.))
             .py(px(10.))
             .border_t_1()
-            .border_color(theme.surface_raised)
+            .border_color(theme.secondary)
             .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
             .child(div().flex_none().min_w_0().child(value))
     };
@@ -563,7 +563,7 @@ fn from_anywhere(
     }
 
     let (word, color) = if online {
-        ("Connected", theme.success)
+        ("Connected", theme.live)
     } else {
         ("Connecting…", theme.busy)
     };
@@ -577,14 +577,11 @@ fn from_anywhere(
         .child(word)
         .into_any_element();
     let address = match (address, problem) {
-        (Some(address), _) => div()
-            .font_family(theme.mono_font.clone())
-            .text_sm()
-            .child(address),
+        (Some(address), _) => div().font_family(theme.mono_font).text_sm().child(address),
         (None, Some(problem)) => div().text_sm().text_color(theme.danger).child(problem),
         (None, None) => div()
             .text_sm()
-            .text_color(theme.text_muted)
+            .text_color(theme.muted_foreground)
             .child("Made when it starts"),
     };
     let disconnect = if matches!(shell.confirm, Some(Confirm::Unlink)) {
@@ -596,7 +593,7 @@ fn from_anywhere(
             .child(
                 div()
                     .text_sm()
-                    .text_color(theme.text_muted)
+                    .text_color(theme.muted_foreground)
                     .child("Friends outside your Wi-Fi can't join until you connect again."),
             )
             .child(

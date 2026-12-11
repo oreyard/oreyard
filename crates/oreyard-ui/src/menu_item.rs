@@ -2,12 +2,13 @@
 
 use gpui::{App, ClickEvent, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use crate::control::Control;
 use crate::{Icon, IconName, Theme};
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// `MenuItem::new("game", IconName::Game, "Game", true)`: the picked one is lit, with an
-/// orange icon. The caller keeps which one is picked.
+/// `MenuItem::new("game", IconName::Game, "Game", true)`: the picked one is lit, with a
+/// bright icon. The caller keeps which one is picked.
 #[derive(IntoElement)]
 pub struct MenuItem {
     id: ElementId,
@@ -44,30 +45,33 @@ impl MenuItem {
 
 impl RenderOnce for MenuItem {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+        let theme = *Theme::of(cx);
         let (icon, text, weight) = match self.selected {
-            true => (theme.accent, theme.text, FontWeight::SEMIBOLD),
-            false => (theme.text_muted, theme.text_muted, FontWeight::MEDIUM),
+            true => (theme.foreground, theme.foreground, FontWeight::MEDIUM),
+            false => (
+                theme.muted_foreground,
+                theme.muted_foreground,
+                FontWeight::MEDIUM,
+            ),
         };
-        let (lit, hover) = (theme.surface, theme.text);
+        let (lit, hover) = (theme.selected, theme.hover);
         let item = div()
             .id(self.id)
             .flex()
             .flex_none()
             .items_center()
             .gap_3()
-            .h(px(44.))
-            .px(px(14.))
+            .h(px(36.))
+            .px(px(12.))
             .rounded(px(10.))
             .text_sm()
             .font_weight(weight)
             .text_color(text)
             .when(self.selected, |item| item.bg(lit))
             .when(!self.selected, |item| {
-                item.cursor_pointer()
-                    .hover(move |style| style.text_color(hover))
+                item.control(&theme).hover(move |style| style.bg(hover))
             })
-            .child(Icon::new(self.icon).size(px(18.)).color(icon))
+            .child(Icon::new(self.icon).size(px(16.)).color(icon))
             .child(self.label);
         match self.on_click {
             Some(on_click) if !self.selected => item.on_click(on_click),

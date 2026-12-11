@@ -192,11 +192,11 @@ pub fn panel(
                 .p_2()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .hover(|button| button.bg(theme.surface_raised))
+                .hover(|button| button.bg(theme.secondary))
                 .child(
                     Icon::new(IconName::Cross)
                         .size(px(18.))
-                        .color(theme.text_muted),
+                        .color(theme.muted_foreground),
                 )
                 .on_click(cx.listener(|shell, _event, _window, cx| {
                     shell.join_check = None;
@@ -212,7 +212,7 @@ pub fn panel(
         .gap(px(10.))
         .children(Seen::ALL.map(|seen| {
             let on = seen == check.seen;
-            let hover = theme.surface_raised;
+            let hover = theme.secondary;
             div()
                 .id(seen.label())
                 .flex()
@@ -221,18 +221,18 @@ pub fn panel(
                 .px_4()
                 .rounded(px(10.))
                 .border_1()
-                .border_color(if on { theme.accent } else { theme.border })
+                .border_color(if on { theme.primary } else { theme.border })
                 .bg(if on {
-                    theme.accent.opacity(0.12)
+                    theme.primary.opacity(0.12)
                 } else {
                     theme.background
                 })
-                .font_family(theme.mono_font.clone())
+                .font_family(theme.mono_font)
                 .text_size(px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .when(!on, |option| {
                     option
-                        .text_color(theme.text_muted)
+                        .text_color(theme.muted_foreground)
                         .cursor_pointer()
                         .hover(move |option| option.bg(hover))
                 })
@@ -303,7 +303,7 @@ pub fn fix_box(fixes: impl IntoIterator<Item = Fix>, theme: &Theme) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .child(IconTile::new(fix.icon, theme.blue, 42.))
+                .child(IconTile::new(fix.icon, theme.chart_2, 42.))
                 .child(
                     div()
                         .flex_1()
@@ -317,7 +317,7 @@ pub fn fix_box(fixes: impl IntoIterator<Item = Fix>, theme: &Theme) -> Div {
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .text_color(theme.text_muted)
+                                .text_color(theme.muted_foreground)
                                 .child(fix.text),
                         ),
                 )
@@ -497,7 +497,7 @@ fn row(
     theme: &Theme,
 ) -> Div {
     let (icon, color) = match state {
-        State::Good => (IconName::Check, theme.success),
+        State::Good => (IconName::Check, theme.live),
         State::Bad => (IconName::Cross, theme.danger),
         State::Waiting => (IconName::Clock, theme.busy),
     };
@@ -531,7 +531,7 @@ fn row(
                 .text_right()
                 .truncate()
                 .text_size(px(14.))
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .child(about.into()),
         )
         .children(button)

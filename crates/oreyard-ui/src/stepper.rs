@@ -45,7 +45,7 @@ impl Stepper {
 
 impl RenderOnce for Stepper {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let side = |label: &'static str, step: i32, enabled: bool| {
             let on_step = self.on_step.clone();
             let hover = theme.border;
@@ -56,7 +56,7 @@ impl RenderOnce for Stepper {
                 .items_center()
                 .justify_center()
                 .rounded(px(6.))
-                .bg(theme.surface_raised)
+                .bg(theme.secondary)
                 .text_size(px(16.))
                 .when(!enabled, |side| side.opacity(0.4))
                 .when(enabled, |side| {

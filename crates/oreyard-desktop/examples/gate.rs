@@ -218,8 +218,8 @@ impl Render for Gate {
             .gap_3()
             .p_4()
             .bg(theme.background)
-            .text_color(theme.text)
-            .font_family(theme.font.clone())
+            .text_color(theme.foreground)
+            .font_family(theme.font)
             .child(
                 div()
                     .text_xl()
@@ -229,7 +229,7 @@ impl Render for Gate {
             .child(
                 div()
                     .text_sm()
-                    .text_color(theme.text_muted)
+                    .text_color(theme.muted_foreground)
                     .child("GPUI gate: a streaming console, a text field and a progress bar."),
             )
             .child(
@@ -259,10 +259,15 @@ impl Render for Gate {
                     )))
                     .child(ProgressBar::new(fraction))
             }))
-            .child(div().text_xs().text_color(theme.text_muted).child(format!(
-                "Lines received: {}   kept: {kept}   {stream_status}",
-                self.received
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!(
+                        "Lines received: {}   kept: {kept}   {stream_status}",
+                        self.received
+                    )),
+            )
             // `flex_1` takes the space left over; `min_h(0)` lets it shrink below its content,
             // so the console scrolls instead of pushing the field off the window.
             .child(div().flex_1().min_h(px(0.)).child(self.console.clone()))

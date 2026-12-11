@@ -17,12 +17,12 @@ impl Card {
         // Layout defaults go here, before the caller's own: a `.flex_row()` added afterwards
         // must win over the column.
         Card {
-            body: div().p_4().flex().flex_col(),
+            body: div().p_5().flex().flex_col(),
             highlighted: false,
         }
     }
 
-    /// An orange border, for the one card that matters most on a screen.
+    /// A bright border, for the one card that matters most on a screen.
     pub fn highlighted(mut self) -> Card {
         self.highlighted = true;
         self
@@ -53,7 +53,7 @@ impl RenderOnce for Card {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::of(cx);
         let border = if self.highlighted {
-            theme.accent
+            theme.ring
         } else {
             theme.border
         };
@@ -61,6 +61,6 @@ impl RenderOnce for Card {
             .rounded(theme.radius)
             .border_1()
             .border_color(border)
-            .bg(theme.surface)
+            .bg(theme.card)
     }
 }

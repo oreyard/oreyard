@@ -112,7 +112,7 @@ impl Phase {
 
 /// `width`: how wide the page is, which decides how many columns the rows have.
 pub fn render(shell: &mut Shell, width: f32, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let Some(name) = shell.selected_name(cx) else {
         return div().into_any_element();
     };
@@ -254,14 +254,14 @@ fn big(value: impl Into<String>, out_of: Option<String>, color: Hsla, theme: &Th
                 .flex_none()
                 .text_size(px(16.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .child(out_of)
         }))
 }
 
 /// The grey line under a big number.
 fn sub(text: impl Into<String>, theme: &Theme) -> AnyElement {
-    sub_in(text, theme.text_muted)
+    sub_in(text, theme.muted_foreground)
 }
 
 /// The line under a big number, in another colour (yellow for a warning).
@@ -290,7 +290,7 @@ fn players_tile(
         "Nobody yet today".to_string()
     };
     if phase == Phase::Elsewhere {
-        let value = big("–", out_of, theme.text, theme);
+        let value = big("–", out_of, theme.foreground, theme);
         return tile(
             "Players",
             "hidden",
@@ -303,7 +303,7 @@ fn players_tile(
     tile(
         "Players",
         "seen",
-        big(on.to_string(), out_of, theme.text, theme),
+        big(on.to_string(), out_of, theme.foreground, theme),
         Some(sub(peak, theme)),
         cx,
     )
@@ -327,15 +327,15 @@ fn performance_tile(
             ),
             Some(ago) if ago < LAG_MENTIONED_FOR => (
                 "Smooth",
-                theme.success,
+                theme.live,
                 format!("Slow {}", time::ago_short(now - ago, now)),
             ),
             _ if on_for.is_some_and(|secs| secs < LAG_MENTIONED_FOR) => {
-                ("Smooth", theme.success, "No lag since it started".into())
+                ("Smooth", theme.live, "No lag since it started".into())
             }
-            _ => ("Smooth", theme.success, "No lag in the last hour".into()),
+            _ => ("Smooth", theme.live, "No lag in the last hour".into()),
         },
-        Phase::Elsewhere => ("Running", theme.success, "Started from a terminal".into()),
+        Phase::Elsewhere => ("Running", theme.live, "Started from a terminal".into()),
         Phase::Starting => (
             "Starting",
             theme.busy,
@@ -359,7 +359,7 @@ fn performance_tile(
         ),
         Phase::Off => (
             "Off",
-            theme.text_muted,
+            theme.muted_foreground,
             if entry.last_lag.is_some() {
                 "Was slow last time".into()
             } else {
@@ -400,7 +400,7 @@ fn memory_tile(
         let color = if free < LOW_MEMORY_MB {
             theme.busy
         } else {
-            theme.text_muted
+            theme.muted_foreground
         };
         sub_in(
             format!("PC has {:.1} GB free", f64::from(free) / 1024.),
@@ -410,7 +410,7 @@ fn memory_tile(
     tile(
         "Server memory",
         state,
-        big(value, None, theme.text, theme),
+        big(value, None, theme.foreground, theme),
         below,
         cx,
     )
@@ -418,7 +418,7 @@ fn memory_tile(
 
 /// How long it's been on, or when it was last on and for how long.
 fn time_tile(entry: &ServerEntry, phase: Phase, now: Timestamp, cx: &Context<Shell>) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     if phase.running() {
         let started = entry.activity.started();
         let value = started.map_or("–".to_string(), |started| time::duration(now - started));
@@ -426,7 +426,7 @@ fn time_tile(entry: &ServerEntry, phase: Phase, now: Timestamp, cx: &Context<She
         return tile(
             "On for",
             "",
-            big(value, None, theme.text, &theme),
+            big(value, None, theme.foreground, &theme),
             below,
             cx,
         );
@@ -438,7 +438,7 @@ fn time_tile(entry: &ServerEntry, phase: Phase, now: Timestamp, cx: &Context<She
             big(
                 capitalized(&time::ago_short(run.end, now)),
                 None,
-                theme.text,
+                theme.foreground,
                 &theme,
             ),
             Some(sub(
@@ -450,7 +450,7 @@ fn time_tile(entry: &ServerEntry, phase: Phase, now: Timestamp, cx: &Context<She
         None => tile(
             "Last on",
             "",
-            big("Not yet", None, theme.text, &theme),
+            big("Not yet", None, theme.foreground, &theme),
             None,
             cx,
         ),
@@ -524,8 +524,8 @@ fn system_card(
     let pc = pc_usage.back().copied();
     let pc_line = |value: fn(&PcUsage) -> f32| Line {
         values: pc_usage.iter().map(|usage| Some(value(usage))).collect(),
-        color: theme.text_muted,
-        fill: theme.text_muted.opacity(0.1),
+        color: theme.muted_foreground,
+        fill: theme.muted_foreground.opacity(0.1),
     };
     let server_line = |value: fn(&ProcessUsage) -> f32| Line {
         values: entry
@@ -533,8 +533,8 @@ fn system_card(
             .iter()
             .map(|usage| usage.as_ref().map(value))
             .collect(),
-        color: theme.accent,
-        fill: theme.accent.opacity(0.25),
+        color: theme.primary,
+        fill: theme.primary.opacity(0.25),
     };
     let chart = |lines: Vec<Line>, max: f32| {
         usage_chart::chart(lines, max, SAMPLES_KEPT, theme.border.opacity(0.6)).into_any_element()
@@ -554,7 +554,7 @@ fn system_card(
             .flex()
             .text_xs()
             .line_height(px(KEY_HEIGHT))
-            .text_color(theme.text_muted)
+            .text_color(theme.muted_foreground)
             .whitespace_nowrap()
             .map(|keys| match roomy {
                 true => keys.gap_3(),
@@ -564,9 +564,9 @@ fn system_card(
     let key = |pc_text: String| {
         keys()
             .when(server.is_some(), |key| {
-                key.child(legend(theme.accent, "Server".to_string()))
+                key.child(legend(theme.primary, "Server".to_string()))
             })
-            .child(legend(theme.text_muted, pc_text))
+            .child(legend(theme.muted_foreground, pc_text))
             .into_any_element()
     };
 
@@ -654,7 +654,7 @@ fn system_card(
                     .top_1()
                     .left_2()
                     .text_size(px(10.))
-                    .text_color(theme.text_muted)
+                    .text_color(theme.muted_foreground)
                     .child(speed(top)),
             )
             .into_any_element(),
@@ -673,7 +673,7 @@ fn system_card(
             Some(
                 div()
                     .text_size(px(13.))
-                    .text_color(theme.text_muted)
+                    .text_color(theme.muted_foreground)
                     .child("Last 5 min")
                     .into_any_element(),
             ),
@@ -711,7 +711,7 @@ fn column(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .child(label),
         )
         .child(
@@ -766,7 +766,7 @@ fn person(player: &str, about: &str, about_color: Hsla, right: String, theme: &T
             div()
                 .flex_none()
                 .text_size(px(13.))
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .child(right),
         )
 }
@@ -794,7 +794,7 @@ fn people_card(
     let quiet = |text: &str| {
         div()
             .text_sm()
-            .text_color(theme.text_muted)
+            .text_color(theme.muted_foreground)
             .child(text.to_string())
             .into_any_element()
     };
@@ -813,11 +813,11 @@ fn people_card(
                 .gap_3()
                 .children(online.iter().take(ROWS_SHOWN).map(|(player, since)| {
                     let (about, color) = if is_admin(player) {
-                        ("Admin", theme.text_muted)
+                        ("Admin", theme.muted_foreground)
                     } else if first_today(player) {
-                        ("First time today", theme.accent_hover)
+                        ("First time today", theme.primary_hover)
                     } else {
-                        ("Friend", theme.text_muted)
+                        ("Friend", theme.muted_foreground)
                     };
                     let on_for = now - since;
                     let right = if on_for < 60 {
@@ -831,7 +831,7 @@ fn people_card(
                     list.child(
                         div()
                             .text_size(px(13.))
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted_foreground)
                             .child(format!("and {more} more")),
                     )
                 })
@@ -856,7 +856,7 @@ fn people_card(
                             person(
                                 player,
                                 about,
-                                theme.text_muted,
+                                theme.muted_foreground,
                                 capitalized(&time::ago_short(record.last_seen, now)),
                                 theme,
                             )
@@ -926,7 +926,12 @@ fn world_card(
                     .truncate()
                     .child(value),
             )
-            .child(div().text_xs().text_color(theme.text_muted).child(label))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(label),
+            )
     };
     Card::new()
         .h(px(BOTTOM_HEIGHT))
@@ -1007,7 +1012,7 @@ fn came_card(
     let body = if came.is_empty() {
         div()
             .text_sm()
-            .text_color(theme.text_muted)
+            .text_color(theme.muted_foreground)
             .child(if matches!(entry.status, Status::RunningElsewhere { .. }) {
                 "Can't be seen: started from a terminal"
             } else {
@@ -1022,10 +1027,10 @@ fn came_card(
             .children(came.into_iter().take(ROWS_SHOWN).map(|came| {
                 let (what, color) = match came.played {
                     _ if came.first_time => {
-                        ("joined for the first time".to_string(), theme.accent_hover)
+                        ("joined for the first time".to_string(), theme.primary_hover)
                     }
-                    Some(secs) => (format!("played {}", time::duration(secs)), theme.text),
-                    None => ("joined".to_string(), theme.text),
+                    Some(secs) => (format!("played {}", time::duration(secs)), theme.foreground),
+                    None => ("joined".to_string(), theme.foreground),
                 };
                 div()
                     .flex()
@@ -1036,7 +1041,7 @@ fn came_card(
                             .w(px(44.))
                             .flex_none()
                             .text_size(px(13.))
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted_foreground)
                             .child(time::clock(came.time)),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(sentence(
@@ -1103,7 +1108,7 @@ fn backups_card(
                 .text_size(px(20.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(if last.is_some() {
-                    theme.text
+                    theme.foreground
                 } else {
                     theme.busy
                 })

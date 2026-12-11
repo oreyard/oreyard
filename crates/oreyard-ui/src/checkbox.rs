@@ -2,6 +2,7 @@
 
 use gpui::{AnyElement, App, ClickEvent, ElementId, Window, div, prelude::*, px};
 
+use crate::control::Control;
 use crate::{Icon, IconName, Theme};
 
 type OnToggle = Box<dyn Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static>;
@@ -43,30 +44,33 @@ impl Checkbox {
 
 impl RenderOnce for Checkbox {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+        let theme = *Theme::of(cx);
         let tick = div()
-            .size(px(20.))
+            .size(px(18.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(5.))
-            .border_2()
+            .border_1()
             .when(self.checked, |tick| {
-                tick.bg(theme.accent).border_color(theme.accent).child(
+                tick.bg(theme.primary).border_color(theme.primary).child(
                     Icon::new(IconName::Check)
                         .size(px(14.))
-                        .color(theme.accent_text),
+                        .color(theme.primary_foreground),
                 )
             })
-            .when(!self.checked, |tick| tick.border_color(theme.text_muted));
+            .when(!self.checked, |tick| {
+                tick.border_color(theme.muted_foreground)
+            });
         let checked = self.checked;
         let row = div()
             .id(self.id)
             .flex()
             .items_center()
             .gap(px(10.))
-            .cursor_pointer()
+            .rounded(px(6.))
+            .control(&theme)
             .child(tick)
             .children(self.label);
         match self.on_toggle {

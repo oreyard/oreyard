@@ -54,7 +54,7 @@ fn step_at(x: Pixels, bounds: Bounds<Pixels>, steps: usize) -> usize {
 
 impl RenderOnce for Slider {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let fraction = self.value as f32 / (self.steps - 1) as f32;
         // Where the bar is on screen. GPUI only knows that once it has laid the page out, so a
         // `canvas` (which runs then) writes it here for the mouse handlers to read.
@@ -62,9 +62,9 @@ impl RenderOnce for Slider {
         let steps = self.steps;
         let current = self.value;
         let accent = if self.disabled {
-            theme.text_faint
+            theme.muted_foreground
         } else {
-            theme.accent
+            theme.primary
         };
 
         let mut slider = div()
@@ -104,7 +104,7 @@ impl RenderOnce for Slider {
                     .ml(px(-8.))
                     .size(px(16.))
                     .rounded_full()
-                    .bg(theme.text)
+                    .bg(theme.popover)
                     .border_2()
                     .border_color(accent),
             );

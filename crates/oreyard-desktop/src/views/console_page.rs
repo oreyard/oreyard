@@ -19,7 +19,7 @@ const QUICK: &[(&str, &str)] = &[
 ];
 
 pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let Some(name) = shell.selected_name(cx) else {
         return div();
     };
@@ -49,7 +49,7 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + 
         .child(
             div()
                 .text_size(px(13.))
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .mr_1()
                 .child("Quick:"),
         )
@@ -66,12 +66,7 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + 
         .relative()
         .flex()
         .gap_2()
-        .child(
-            div()
-                .flex_1()
-                .font_family(theme.mono_font.clone())
-                .child(input),
-        )
+        .child(div().flex_1().font_family(theme.mono_font).child(input))
         .child(Button::new("send", "Send").primary().on_click(cx.listener(
             move |shell, _event, _window, cx| {
                 let text = send_from.update(cx, |input, cx| input.take(cx));
@@ -140,7 +135,7 @@ fn suggestion_list(
         .map(|(index, suggestion)| {
             let picked = index == pick;
             let fills = suggestion.fills(typed);
-            let hover = theme.surface_raised;
+            let hover = theme.secondary;
             let take = suggestion.clone();
             let focus = command.clone();
             div()
@@ -151,7 +146,7 @@ fn suggestion_list(
                 .px_3()
                 .py(px(7.))
                 .rounded(theme.radius_small)
-                .when(picked, |row| row.bg(theme.surface_raised))
+                .when(picked, |row| row.bg(theme.secondary))
                 .when(fills, |row| {
                     row.cursor_pointer().hover(move |style| style.bg(hover))
                 })
@@ -161,19 +156,19 @@ fn suggestion_list(
                         .min_w_0()
                         .flex()
                         .gap(px(8.))
-                        .font_family(theme.mono_font.clone())
+                        .font_family(theme.mono_font)
                         .text_size(px(13.))
                         .whitespace_nowrap()
                         .overflow_hidden()
                         .child(
                             div()
-                                .text_color(theme.text)
+                                .text_color(theme.foreground)
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(suggestion.fill.trim_end().to_string()),
                         )
                         .child(
                             div()
-                                .text_color(theme.text_faint)
+                                .text_color(theme.muted_foreground)
                                 .child(suggestion.hint.clone()),
                         ),
                 )
@@ -181,7 +176,7 @@ fn suggestion_list(
                     div()
                         .flex_none()
                         .text_size(px(13.))
-                        .text_color(theme.text_muted)
+                        .text_color(theme.muted_foreground)
                         .child(suggestion.about),
                 )
                 .on_click(cx.listener(move |shell, _event, window, cx| {
@@ -208,7 +203,7 @@ fn suggestion_list(
         .rounded(theme.radius)
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface)
+        .bg(theme.card)
         .shadow_lg()
         .occlude()
         .children(rows)
@@ -218,7 +213,7 @@ fn suggestion_list(
                 .pt_1()
                 .pb(px(4.))
                 .text_size(px(12.))
-                .text_color(theme.text_faint)
+                .text_color(theme.muted_foreground)
                 .child("Tab to fill in  ·  ↑ ↓ to choose  ·  Esc to hide"),
         )
         .into_any_element()

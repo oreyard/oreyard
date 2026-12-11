@@ -30,12 +30,12 @@ pub enum Tone {
 impl Tone {
     pub fn color(self, theme: &Theme) -> Hsla {
         match self {
-            Tone::Normal => theme.text,
-            Tone::Muted => theme.text_muted,
-            Tone::Good => theme.success,
+            Tone::Normal => theme.foreground,
+            Tone::Muted => theme.muted_foreground,
+            Tone::Good => theme.live,
             Tone::Warn => theme.busy,
             Tone::Bad => theme.danger,
-            Tone::Command => theme.accent_hover,
+            Tone::Command => theme.chart_2,
         }
     }
 }
@@ -144,11 +144,12 @@ pub fn console_row(line: &ConsoleLine, cx: &App) -> impl IntoElement + use<> {
         .flex()
         .gap_3()
         .whitespace_nowrap()
-        .children(
-            line.time
-                .clone()
-                .map(|time| div().flex_none().text_color(theme.text_faint).child(time)),
-        )
+        .children(line.time.clone().map(|time| {
+            div()
+                .flex_none()
+                .text_color(theme.muted_foreground)
+                .child(time)
+        }))
         .child(
             div()
                 .text_color(line.tone.color(theme))
@@ -178,10 +179,10 @@ impl Render for Console {
                 .justify_center()
                 .rounded(theme.radius)
                 .border_1()
-                .border_color(theme.surface)
+                .border_color(theme.border)
                 .bg(theme.console)
                 .text_sm()
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .child(self.placeholder.clone());
         }
         div()
@@ -190,11 +191,11 @@ impl Render for Console {
             .py_3()
             .rounded(theme.radius)
             .border_1()
-            .border_color(theme.surface)
+            .border_color(theme.border)
             .bg(theme.console)
-            .font_family(theme.mono_font.clone())
-            .text_size(px(12.5))
-            .line_height(px(19.))
+            .font_family(theme.mono_font)
+            .text_size(px(13.))
+            .line_height(px(20.))
             .child(
                 // A list whose rows are all the same height. GPUI only builds the rows that
                 // are visible, so 5,000 lines cost about as much as 40.

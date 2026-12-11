@@ -312,7 +312,12 @@ impl Shell {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .children(playing.map(|text| div().text_sm().text_color(theme.text_muted).child(text)))
+            .children(playing.map(|text| {
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(text)
+            }))
             .child(
                 div()
                     .mt_4()
@@ -676,7 +681,7 @@ impl Shell {
     }
 
     fn sidebar(&self, selected: Option<&str>, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let servers = self.servers.read(cx);
         let owner = servers.owner().map(str::to_string);
         let newer = servers.newer.clone();
@@ -687,7 +692,7 @@ impl Shell {
                 let name = entry.server.name.clone();
                 let is_selected = selected == Some(name.as_str());
                 let (word, color) = status::entry_label(entry, &theme);
-                let running = color == theme.success || color == theme.busy;
+                let running = color == theme.live || color == theme.busy;
                 // The status sits on the icon's corner: green, yellow or red; none when off.
                 let badge = (running || color == theme.danger).then(|| {
                     let state = format!("side-badge-{name}-{word}");
@@ -700,11 +705,7 @@ impl Shell {
                             .size(px(12.))
                             .rounded_full()
                             .border_2()
-                            .border_color(if is_selected {
-                                theme.surface
-                            } else {
-                                theme.sidebar
-                            })
+                            .border_color(if is_selected { theme.card } else { theme.rail })
                             .bg(color),
                     )
                 });
@@ -723,7 +724,7 @@ impl Shell {
                     .text_sm()
                     .cursor_pointer()
                     .when(is_selected, |item| {
-                        item.bg(theme.surface).font_weight(FontWeight::SEMIBOLD)
+                        item.bg(theme.card).font_weight(FontWeight::SEMIBOLD)
                     })
                     .when(!is_selected, |item| {
                         item.hover(|style| style.bg(theme.background))
@@ -747,7 +748,7 @@ impl Shell {
                             format!("side-on-{name}"),
                             div()
                                 .text_xs()
-                                .text_color(theme.text_muted)
+                                .text_color(theme.muted_foreground)
                                 .child(friends_on),
                         )
                     }))
@@ -769,9 +770,9 @@ impl Shell {
             .gap_1()
             .px_3()
             .py_5()
-            .bg(theme.sidebar)
+            .bg(theme.rail)
             .border_r_1()
-            .border_color(theme.surface)
+            .border_color(theme.card)
             .child(
                 div()
                     .flex()
@@ -793,7 +794,7 @@ impl Shell {
                     .pb(px(6.))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_muted)
+                    .text_color(theme.muted_foreground)
                     .child("YOUR SERVERS"),
             )
             .children(items)
@@ -835,7 +836,7 @@ impl Shell {
                     .py(px(8.))
                     .rounded(theme.radius_small)
                     .text_size(px(13.))
-                    .text_color(theme.text_muted)
+                    .text_color(theme.muted_foreground)
                     .cursor_pointer()
                     .hover(|style| style.bg(theme.background))
                     .child(Avatar::new(&owner, 28.))
@@ -849,7 +850,7 @@ impl Shell {
     }
 
     fn header(&self, entry: &ServerEntry, cx: &Context<Shell>) -> impl IntoElement + use<> {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let config = &entry.server.config;
         let name = entry.server.name.clone();
         let (word, color) = status::entry_label(entry, &theme);
@@ -872,28 +873,24 @@ impl Shell {
                 .rounded(px(10.))
                 .border_1()
                 .border_color(theme.border)
-                .bg(theme.surface)
+                .bg(theme.card)
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_1()
                         .text_xs()
-                        .text_color(theme.text_muted)
+                        .text_color(theme.muted_foreground)
                         // The globe: this address works from any network, not just this Wi-Fi.
                         .when(anywhere, |label| {
-                            label.child(
-                                Icon::new(IconName::Globe)
-                                    .size(px(13.))
-                                    .color(theme.success),
-                            )
+                            label.child(Icon::new(IconName::Globe).size(px(13.)).color(theme.live))
                         })
                         .child("Join at"),
                 )
                 .child(fade(
                     format!("address-{address}"),
                     div()
-                        .font_family(theme.mono_font.clone())
+                        .font_family(theme.mono_font)
                         .text_size(px(15.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(address.clone()),
@@ -1002,7 +999,7 @@ impl Shell {
                             .items_center()
                             .gap_2()
                             .text_sm()
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted_foreground)
                             .child(status_dot(color))
                             .child(fade(
                                 format!("status-{word}"),
@@ -1045,7 +1042,7 @@ pub fn logo(_theme: &Theme) -> impl IntoElement + use<> {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let closing = self
             .closing
             .then(|| self.closing_question(&theme, cx).into_any_element());
@@ -1096,7 +1093,7 @@ impl Render for Shell {
                 // of pushing it down: nothing moves under the pointer when they come and go.
                 let message = entry.message.clone().map(|message| {
                     let color = if message.good {
-                        theme.success
+                        theme.live
                     } else {
                         theme.danger
                     };
@@ -1118,7 +1115,7 @@ impl Render for Shell {
                                 .rounded(theme.radius)
                                 .border_1()
                                 .border_color(color)
-                                .bg(theme.surface_raised)
+                                .bg(theme.secondary)
                                 .shadow_lg()
                                 .text_sm()
                                 .child(status_dot(color))
@@ -1167,7 +1164,7 @@ impl Render for Shell {
                             .flex()
                             .gap_6()
                             .border_b_1()
-                            .border_color(theme.surface)
+                            .border_color(theme.card)
                             .children(tabs),
                     )
                     .children(detail)
@@ -1191,8 +1188,8 @@ impl Render for Shell {
             .size_full()
             .flex()
             .bg(theme.background)
-            .text_color(theme.text)
-            .font_family(theme.font.clone())
+            .text_color(theme.foreground)
+            .font_family(theme.font)
             .child(sidebar)
             .child(
                 div()
@@ -1206,7 +1203,7 @@ impl Render for Shell {
                             div()
                                 .px_6()
                                 .py_3()
-                                .bg(theme.surface)
+                                .bg(theme.card)
                                 .border_b_1()
                                 .border_color(theme.busy)
                                 .text_sm()
@@ -1237,7 +1234,7 @@ fn empty_state(
             .gap_2()
             .p_6()
             .rounded(theme.radius)
-            .bg(theme.surface)
+            .bg(theme.card)
             .border_1()
             .border_color(theme.border)
             .child(
@@ -1246,7 +1243,12 @@ fn empty_state(
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .children(text.map(|text| div().text_sm().text_color(theme.text_muted).child(text)))
+            .children(text.map(|text| {
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(text)
+            }))
             .when(can_make, |card| {
                 card.child(
                     div().pt_3().child(

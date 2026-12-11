@@ -9,7 +9,7 @@ use crate::views::shell::Shell;
 const WIDTH: f32 = 440.;
 
 pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let servers = shell.servers.read(cx);
     let owner = servers.owner().unwrap_or_default().to_string();
     let (notifications, sharing) = (servers.notifications, servers.sharing);

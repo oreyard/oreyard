@@ -11,7 +11,7 @@ const WIDTH: f32 = 500.;
 
 /// `everything`: "Delete them too" is picked. Nothing if the server is gone meanwhile.
 pub fn render(shell: &Shell, everything: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let name = shell.selected_name(cx)?;
     let entry = shell.servers.read(cx).entry(&name)?;
     let title = entry.server.title().to_string();
@@ -108,7 +108,7 @@ pub fn render(shell: &Shell, everything: bool, cx: &mut Context<Shell>) -> Optio
                         words.child(
                             div()
                                 .text_sm()
-                                .text_color(theme.text_muted)
+                                .text_color(theme.muted_foreground)
                                 .child("It has no backups, so it's gone for good."),
                         )
                     }),

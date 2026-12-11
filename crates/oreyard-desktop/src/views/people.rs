@@ -39,10 +39,10 @@ pub fn picture(
         .items_center()
         .justify_center()
         .rounded(radius)
-        .bg(theme.surface_raised)
+        .bg(theme.secondary)
         .text_size(px(size * 0.42))
         .font_weight(FontWeight::BOLD)
-        .text_color(theme.accent)
+        .text_color(theme.primary)
         .child(letter)
         .into_any_element()
 }

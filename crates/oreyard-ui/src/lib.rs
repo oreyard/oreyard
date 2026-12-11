@@ -11,15 +11,19 @@ mod card;
 mod checkbox;
 mod choice;
 mod console;
+mod control;
 mod dialog;
 mod fade;
 mod field;
+mod glide;
 mod icon;
 mod icon_tile;
 mod input;
 mod label;
 mod link;
 mod menu_item;
+mod motion;
+mod nav;
 mod pill;
 mod portion;
 mod progress;
@@ -30,6 +34,8 @@ mod switch;
 mod tab;
 mod tag;
 mod theme;
+mod toast;
+mod tooltip;
 
 pub use assets::Assets;
 pub use avatar::{Avatar, color_of, set_face};
@@ -39,6 +45,7 @@ pub use card::Card;
 pub use checkbox::Checkbox;
 pub use choice::ChoiceCard;
 pub use console::{Console, ConsoleLine, Tone, console_row};
+pub use control::focus_ring;
 pub use dialog::dialog;
 pub use fade::fade;
 pub use field::Field;
@@ -48,6 +55,8 @@ pub use input::{InputEvent, InputKey, TextInput};
 pub use label::{section_label, status_dot};
 pub use link::Link;
 pub use menu_item::MenuItem;
+pub use motion::{GLIDE, NEAR, POP, SNAP};
+pub use nav::{Nav, NavItem};
 pub use pill::Pill;
 pub use portion::PortionSlider;
 pub use progress::ProgressBar;
@@ -57,12 +66,15 @@ pub use stepper::Stepper;
 pub use switch::Switch;
 pub use tab::Tab;
 pub use tag::Tag;
-pub use theme::Theme;
+pub use theme::{Sky, Theme, ThemeId, blend, wear};
+pub use toast::Toast;
+pub use tooltip::tip;
 
 /// Sets up everything the components need: the fonts, the theme and the text field's keys.
 /// The app must also be started with `.with_assets(Assets)`, for the icons.
 pub fn init(cx: &mut gpui::App) {
     assets::load_fonts(cx);
-    cx.set_global(Theme::dark());
+    cx.set_global(ThemeId::default().theme());
+    control::bind_keys(cx);
     input::bind_keys(cx);
 }

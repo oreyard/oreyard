@@ -66,7 +66,7 @@ impl RenderOnce for Field {
                     .children(self.note.map(|note| {
                         div()
                             .text_size(px(13.))
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted_foreground)
                             .child(note)
                     })),
             )

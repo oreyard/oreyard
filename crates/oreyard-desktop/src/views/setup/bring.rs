@@ -265,7 +265,7 @@ impl Setup {
                     .children(mods.map(|mods| {
                         div()
                             .text_size(px(13.))
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted_foreground)
                             .child(format!("Played with {mods}: things from mods stay behind."))
                     }))
                     .children(

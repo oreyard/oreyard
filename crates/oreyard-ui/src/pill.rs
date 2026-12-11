@@ -3,6 +3,7 @@
 use gpui::{App, ClickEvent, ElementId, FontWeight, Window, div, prelude::*, px};
 
 use crate::Theme;
+use crate::control::Control;
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -49,9 +50,9 @@ impl Pill {
 
 impl RenderOnce for Pill {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+        let theme = *Theme::of(cx);
         let on = self.selected;
-        let hover = theme.surface_raised;
+        let hover = theme.hover;
         let pill = div()
             .id(self.id)
             .flex()
@@ -59,29 +60,26 @@ impl RenderOnce for Pill {
             .gap(px(6.))
             .px_3()
             .py(px(6.))
-            .rounded_full()
+            .rounded(theme.radius_small)
             .border_1()
-            .text_size(px(13.))
+            .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM)
             .when(on, |pill| {
-                pill.bg(theme.accent)
-                    .border_color(theme.accent)
-                    .text_color(theme.accent_text)
+                pill.bg(theme.selected)
+                    .border_color(theme.ring)
+                    .text_color(theme.foreground)
             })
             .when(!on, |pill| {
-                pill.bg(theme.surface).border_color(theme.border)
+                pill.border_color(theme.border)
+                    .text_color(theme.muted_foreground)
             })
             .when(self.dot, |pill| {
-                pill.child(div().size(px(6.)).rounded_full().bg(if on {
-                    theme.accent_text
-                } else {
-                    theme.success
-                }))
+                pill.child(div().size(px(6.)).rounded_full().bg(theme.live))
             })
             .child(self.label);
         match self.on_click {
             Some(on_click) if !on => pill
-                .cursor_pointer()
+                .control(&theme)
                 .hover(move |style| style.bg(hover))
                 .on_click(on_click),
             _ => pill,

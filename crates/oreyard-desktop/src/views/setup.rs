@@ -728,7 +728,7 @@ impl Build {
 
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Setup>) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let page = match self.stage {
             Stage::Welcome => self.welcome(&theme, cx).into_any_element(),
             Stage::MakeWorld => self.make_world(&theme, cx).into_any_element(),
@@ -743,8 +743,8 @@ impl Render for Setup {
             .size_full()
             .overflow_y_scroll()
             .bg(theme.background)
-            .text_color(theme.text)
-            .font_family(theme.font.clone())
+            .text_color(theme.foreground)
+            .font_family(theme.font)
             .child(
                 div()
                     .min_h_full()
@@ -781,7 +781,7 @@ impl Setup {
                 div()
                     .text_center()
                     .text_size(px(16.))
-                    .text_color(theme.text_muted)
+                    .text_color(theme.muted_foreground)
                     .child("Free. No queue, no time limit. Your world stays on your computer."),
             )
             .child(
@@ -903,7 +903,7 @@ impl Setup {
                 div().flex().gap_1().text_sm().child("I agree to").child(
                     div()
                         .id("eula-link")
-                        .text_color(theme.accent_hover)
+                        .text_color(theme.primary_hover)
                         .cursor_pointer()
                         .hover(|style| style.underline())
                         .child("Mojang's rules for servers (EULA)")
@@ -1048,7 +1048,7 @@ impl Setup {
                             .flex_none()
                             .pt(px(7.))
                             .text_size(px(13.))
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted_foreground)
                             .child(family),
                     )
                     .child(
@@ -1083,7 +1083,7 @@ impl Setup {
         let body = if rows.is_empty() {
             div()
                 .text_sm()
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .child("Getting the list of versions…")
                 .into_any_element()
         } else {
@@ -1139,7 +1139,7 @@ impl Setup {
                                 .text_color(if failed {
                                     theme.danger
                                 } else {
-                                    theme.text_muted
+                                    theme.muted_foreground
                                 })
                                 .child(hint)
                                 .when(failed, |line| {
@@ -1340,7 +1340,7 @@ impl Setup {
                     .child(
                         div()
                             .flex_1()
-                            .font_family(theme.mono_font.clone())
+                            .font_family(theme.mono_font)
                             .text_size(px(20.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(address),
@@ -1375,7 +1375,7 @@ impl Setup {
                     .pl_1()
                     .pr(px(if you { 10. } else { 4. }))
                     .rounded(theme.radius_small)
-                    .bg(theme.surface_raised)
+                    .bg(theme.secondary)
                     .text_sm()
                     .child(Avatar::new(&friend.name, 28.))
                     .child(if you {
@@ -1389,9 +1389,9 @@ impl Setup {
                                 .id(SharedString::from(format!("remove-{player}")))
                                 .px_1()
                                 .text_size(px(16.))
-                                .text_color(theme.text_muted)
+                                .text_color(theme.muted_foreground)
                                 .cursor_pointer()
-                                .hover(|style| style.text_color(theme.text))
+                                .hover(|style| style.text_color(theme.foreground))
                                 .child("×")
                                 .on_click(move |_, _, cx| {
                                     servers.update(cx, |servers, cx| {
@@ -1416,7 +1416,7 @@ impl Setup {
                     .pl_1()
                     .pr(px(10.))
                     .rounded(theme.radius_small)
-                    .bg(theme.surface_raised)
+                    .bg(theme.secondary)
                     .opacity(0.6)
                     .text_sm()
                     .child(Avatar::new(player, 28.))
@@ -1529,19 +1529,19 @@ fn step_row(
         StepState::Done => (
             done_mark(22., theme).into_any_element(),
             done,
-            theme.text,
+            theme.foreground,
             false,
         ),
         StepState::Doing(_) => (
-            dot_ring(theme.accent).into_any_element(),
+            dot_ring(theme.primary).into_any_element(),
             doing,
-            theme.text,
+            theme.foreground,
             true,
         ),
         StepState::Waiting => (
             dot_ring(theme.border).into_any_element(),
             doing,
-            theme.text_muted,
+            theme.muted_foreground,
             false,
         ),
     };
@@ -1573,12 +1573,15 @@ fn step_row(
                         .flex_col()
                         .gap(px(6.))
                         .child(ProgressBar::new(f32::from(percent) / 100.))
-                        .child(div().text_size(px(13.)).text_color(theme.text_muted).child(
-                            match detail {
-                                Some(detail) => format!("{detail} · {percent}%"),
-                                None => format!("{percent}%"),
-                            },
-                        ))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.muted_foreground)
+                                .child(match detail {
+                                    Some(detail) => format!("{detail} · {percent}%"),
+                                    None => format!("{percent}%"),
+                                }),
+                        )
                 })),
         )
 }
@@ -1592,7 +1595,7 @@ fn done_mark(size: f32, theme: &Theme) -> impl IntoElement + use<> {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme.success)
+        .bg(theme.live)
         .child(
             Icon::new(IconName::Check)
                 .size(px(size * 0.6))

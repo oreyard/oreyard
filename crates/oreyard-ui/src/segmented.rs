@@ -3,15 +3,19 @@
 use gpui::{App, ClickEvent, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use crate::Theme;
+use crate::control::Control;
+use crate::glide::glide_row;
 
 type OnSelect = std::rc::Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// Choices side by side; the picked one is orange. `on_select` gets the index clicked.
+/// Choices side by side, with a grey mark that glides to the picked one. `on_select` gets
+/// the index clicked.
 #[derive(IntoElement)]
 pub struct Segmented {
     id: ElementId,
     labels: Vec<SharedString>,
     selected: Option<usize>,
+    disabled: bool,
     on_select: Option<OnSelect>,
 }
 
@@ -25,8 +29,14 @@ impl Segmented {
             id: id.into(),
             labels: labels.into_iter().map(Into::into).collect(),
             selected,
+            disabled: false,
             on_select: None,
         }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Segmented {
+        self.disabled = disabled;
+        self
     }
 
     pub fn on_select(
@@ -39,45 +49,57 @@ impl Segmented {
 }
 
 impl RenderOnce for Segmented {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
-        let id = self.id;
-        div()
-            .flex()
-            .p(px(3.))
-            .gap(px(3.))
-            .rounded(theme.radius_small)
-            .bg(theme.background)
-            .border_1()
-            .border_color(theme.border)
-            .children(self.labels.into_iter().enumerate().map(|(index, label)| {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = *Theme::of(cx);
+        let disabled = self.disabled;
+        let items = self
+            .labels
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| {
                 let picked = self.selected == Some(index);
-                let on_select = self.on_select.clone();
-                let hover = theme.surface_raised;
+                let on_select = self.on_select.clone().filter(|_| !picked && !disabled);
                 div()
-                    .id((id.clone(), SharedString::from(index.to_string())))
+                    .id((self.id.clone(), SharedString::from(index.to_string())))
                     .flex_1()
-                    .flex()
-                    .justify_center()
+                    .h(px(30.))
                     .px_3()
-                    .py(px(7.))
-                    .rounded(px(6.))
-                    .text_size(px(13.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .text_size(px(14.))
                     .font_weight(FontWeight::MEDIUM)
-                    .when(picked, |choice| {
-                        choice.bg(theme.accent).text_color(theme.accent_text)
+                    .whitespace_nowrap()
+                    .text_color(match picked {
+                        true => theme.foreground,
+                        false => theme.muted_foreground,
                     })
-                    .when(!picked, |choice| {
+                    .when_some(on_select, |choice, on_select| {
                         choice
-                            .text_color(theme.text_muted)
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
-                    })
-                    .when_some(on_select.filter(|_| !picked), |choice, on_select| {
-                        choice
+                            .control(&theme)
+                            .hover(move |style| style.text_color(theme.foreground))
                             .on_click(move |event, window, cx| on_select(index, event, window, cx))
                     })
                     .child(label)
-            }))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .p(px(3.))
+            .rounded(theme.radius_small)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.hover)
+            .when(disabled, |row| row.opacity(0.5))
+            .child(glide_row(
+                self.id,
+                items,
+                self.selected,
+                theme.selected,
+                px(7.),
+                window,
+                cx,
+            ))
     }
 }

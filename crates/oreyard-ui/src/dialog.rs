@@ -1,6 +1,8 @@
 //! A question in the middle of the window, over the dimmed page.
 
-use gpui::{App, Div, div, prelude::*, px};
+use std::time::Duration;
+
+use gpui::{Animation, AnimationExt, App, Div, div, ease_out_quint, prelude::*, px};
 
 use crate::Theme;
 
@@ -16,16 +18,22 @@ pub fn dialog(width: f32, body: impl IntoElement, cx: &App) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(gpui::black().opacity(0.55))
+        .bg(theme.overlay)
         .child(
             div()
                 .w(px(width))
+                .max_w_full()
                 .p_6()
-                .rounded(theme.radius)
-                .bg(theme.surface)
+                .rounded(theme.radius_panel)
+                .bg(theme.popover)
                 .border_1()
                 .border_color(theme.border)
-                .shadow_lg()
-                .child(body),
+                .shadow_2xl()
+                .child(body)
+                .with_animation(
+                    "dialog",
+                    Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+                    |card, t| card.opacity(t).layer_scale(0.97 + 0.03 * t),
+                ),
         )
 }

@@ -185,7 +185,7 @@ impl RenderOnce for Avatar {
             .flex_none()
             // Rounded like a Minecraft block, not a circle: 8 pixels at the usual 36.
             .rounded(px((size * 0.22).round()))
-            .bg(Theme::of(cx).surface_raised)
+            .bg(Theme::of(cx).secondary)
     }
 }
 

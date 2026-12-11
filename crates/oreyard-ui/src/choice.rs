@@ -3,6 +3,7 @@
 use gpui::{AnyElement, App, ClickEvent, ElementId, FontWeight, Window, div, prelude::*, px};
 
 use crate::Theme;
+use crate::control::Control;
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -58,7 +59,7 @@ impl ChoiceCard {
 
 impl RenderOnce for ChoiceCard {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx);
+        let theme = *Theme::of(cx);
         let on = self.selected;
         let mark = div()
             // On the title's line; next to a picture, in the middle.
@@ -70,9 +71,13 @@ impl RenderOnce for ChoiceCard {
             .justify_center()
             .rounded_full()
             .border_2()
-            .border_color(if on { theme.accent } else { theme.text_muted })
+            .border_color(if on {
+                theme.foreground
+            } else {
+                theme.muted_foreground
+            })
             .when(on, |mark| {
-                mark.child(div().size(px(8.)).rounded_full().bg(theme.accent))
+                mark.child(div().size(px(8.)).rounded_full().bg(theme.foreground))
             });
         let card = div()
             .id(self.id)
@@ -82,10 +87,11 @@ impl RenderOnce for ChoiceCard {
             .gap_3()
             .p(px(14.))
             .rounded(theme.radius)
-            .border_2()
-            .border_color(if on { theme.accent } else { theme.border })
-            .bg(theme.surface)
-            .cursor_pointer()
+            .border_1()
+            .border_color(if on { theme.ring } else { theme.border })
+            .when(on, |card| card.bg(theme.selected))
+            .when(!on, |card| card.hover(move |style| style.bg(theme.hover)))
+            .control(&theme)
             .when(self.picture.is_some(), |card| card.items_center())
             .child(mark)
             .children(self.picture)
@@ -98,15 +104,15 @@ impl RenderOnce for ChoiceCard {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.title),
                     )
                     .when(!self.text.is_empty(), |body| {
                         body.child(
                             div()
-                                .text_size(px(13.))
-                                .text_color(theme.text_muted)
+                                .text_size(px(12.))
+                                .text_color(theme.muted_foreground)
                                 .child(self.text),
                         )
                     }),

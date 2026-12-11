@@ -48,7 +48,7 @@ pub(crate) struct Shown {
 }
 
 pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let Some(name) = shell.selected_name(cx) else {
         return div();
     };
@@ -106,7 +106,7 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> impl IntoElement + 
             .items_center()
             .justify_center()
             .text_sm()
-            .text_color(theme.text_muted)
+            .text_color(theme.muted_foreground)
             .child("No messages yet")
             .into_any_element()
     } else {
@@ -209,7 +209,7 @@ fn row(row: &Row, theme: &Theme) -> AnyElement {
             .pb_1()
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text_faint)
+            .text_color(theme.muted_foreground)
             .child(day.clone())
             .into_any_element(),
         Row::Message {
@@ -243,7 +243,7 @@ fn row(row: &Row, theme: &Theme) -> AnyElement {
                             .child(
                                 div()
                                     .text_size(px(12.))
-                                    .text_color(theme.text_faint)
+                                    .text_color(theme.muted_foreground)
                                     .child(time::clock(*time)),
                             ),
                     )
@@ -264,9 +264,9 @@ fn row(row: &Row, theme: &Theme) -> AnyElement {
             first_time,
         } => {
             let color: Hsla = if *first_time {
-                theme.accent_hover
+                theme.primary_hover
             } else {
-                theme.text_muted
+                theme.muted_foreground
             };
             div()
                 .flex()
@@ -287,7 +287,7 @@ fn row(row: &Row, theme: &Theme) -> AnyElement {
                 .child(
                     div()
                         .text_size(px(12.))
-                        .text_color(theme.text_faint)
+                        .text_color(theme.muted_foreground)
                         .child(time::clock(*time)),
                 )
                 .into_any_element()

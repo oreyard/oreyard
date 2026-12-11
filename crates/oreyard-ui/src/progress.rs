@@ -34,7 +34,7 @@ impl RenderOnce for ProgressBar {
                     // `relative` is a share of the parent's width, like `%` in CSS.
                     .w(relative(self.fraction))
                     .rounded_full()
-                    .bg(theme.accent),
+                    .bg(theme.primary),
             )
     }
 }

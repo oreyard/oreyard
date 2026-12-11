@@ -15,7 +15,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::Theme;
+use crate::{Theme, focus_ring};
 
 // Actions are named things a key can trigger. Keys are bound to them in `bind_keys`.
 actions!(
@@ -100,6 +100,8 @@ pub struct TextInput {
     is_selecting: bool,
     /// Faint text shown right after what's typed, e.g. the rest of a suggested command.
     ghost: Option<SharedString>,
+    /// Only the text, for a field that's drawn around it.
+    bare: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -117,7 +119,14 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             ghost: None,
+            bare: false,
         }
+    }
+
+    /// Only the text, without a box: whoever uses it draws one around it.
+    pub fn bare(mut self) -> TextInput {
+        self.bare = true;
+        self
     }
 
     /// Faint text right after what's typed, while the cursor is at the end. Redraws only when
@@ -173,8 +182,13 @@ impl TextInput {
         cx.emit(InputEvent::Submit(text));
     }
 
-    fn complete(&mut self, _: &Complete, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(InputEvent::Key(InputKey::Tab));
+    fn complete(&mut self, _: &Complete, window: &mut Window, cx: &mut Context<Self>) {
+        // With something to complete, Tab completes it; else it goes to the next control.
+        if self.ghost.is_some() {
+            cx.emit(InputEvent::Key(InputKey::Tab));
+        } else {
+            window.focus_next(cx);
+        }
     }
 
     fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
@@ -565,7 +579,7 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let input = self.input.read(cx);
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
@@ -573,7 +587,13 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), theme.text_muted)
+            (
+                input.placeholder.clone(),
+                match input.bare {
+                    true => style.color.opacity(0.7),
+                    false => theme.muted_foreground,
+                },
+            )
         } else {
             (content, style.color)
         };
@@ -623,7 +643,7 @@ impl Element for TextElement {
                 run.clone(),
                 TextRun {
                     len: ghost.len(),
-                    color: theme.text_faint,
+                    color: theme.muted_foreground,
                     ..run
                 },
             ]
@@ -647,7 +667,7 @@ impl Element for TextElement {
                     point(bounds.left() + x, bounds.top()),
                     size(px(2.), bounds.bottom() - bounds.top()),
                 ),
-                theme.accent,
+                style.color,
             );
             (None, Some(cursor))
         } else {
@@ -746,15 +766,19 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .h(px(44.))
             .items_center()
-            .px_3()
-            .rounded(theme.radius_small)
-            .border_1()
-            .border_color(if focused { theme.accent } else { theme.border })
-            .bg(theme.surface)
-            .text_sm()
-            .text_color(theme.text)
+            .text_size(px(14.))
+            .when(!self.bare, |field| {
+                field
+                    .h(px(40.))
+                    .px_3()
+                    .rounded(theme.radius_small)
+                    .border_1()
+                    .border_color(if focused { theme.ring } else { theme.input })
+                    .when(focused, |field| field.shadow(focus_ring(theme)))
+                    .bg(theme.background)
+                    .text_color(theme.foreground)
+            })
             .child(TextElement { input: cx.entity() })
     }
 }

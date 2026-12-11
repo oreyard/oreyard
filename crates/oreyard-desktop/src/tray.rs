@@ -15,8 +15,6 @@ pub use linux::start;
 #[cfg(windows)]
 pub use windows::{show_if_open, start};
 
-use oreyard_ui::Theme;
-
 use crate::AppAction;
 use crate::servers::Servers;
 use crate::views::{Page, status};
@@ -47,7 +45,7 @@ pub struct TrayServer {
 
 impl TrayState {
     pub fn of(servers: &Servers) -> TrayState {
-        let theme = Theme::dark();
+        let theme = oreyard_ui::ThemeId::default().theme();
         let servers_shown = servers
             .entries
             .iter()

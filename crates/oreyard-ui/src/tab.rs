@@ -48,11 +48,11 @@ impl RenderOnce for Tab {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::of(cx);
         let (text, line) = if self.selected {
-            (theme.text, theme.accent)
+            (theme.foreground, theme.primary)
         } else {
-            (theme.text_muted, gpui::transparent_black())
+            (theme.muted_foreground, gpui::transparent_black())
         };
-        let hover = theme.text;
+        let hover = theme.foreground;
         let tab = div()
             .id(self.id)
             .flex()

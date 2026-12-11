@@ -4,15 +4,15 @@ use gpui::{App, Div, Hsla, SharedString, div, prelude::*, px};
 
 use crate::Theme;
 
-/// The small upper-case title at the top of a card, like "PLAYING NOW".
+/// The title at the top of a card, like "Today".
 pub fn section_label(text: impl Into<SharedString>, cx: &App) -> Div {
-    let theme = Theme::of(cx);
     let text: SharedString = text.into();
     div()
-        .text_xs()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text_muted)
-        .child(SharedString::from(text.to_uppercase()))
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(Theme::of(cx).foreground)
+        .child(text)
 }
 
 /// A coloured dot for a status: green running, yellow busy, grey stopped.

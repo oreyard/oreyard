@@ -94,7 +94,7 @@ pub fn render(
     let label = |text: String| {
         div()
             .text_size(px(13.))
-            .text_color(theme.text_muted)
+            .text_color(theme.muted_foreground)
             .child(text)
     };
     let with_dot = |dot, label: Div| {
@@ -113,18 +113,18 @@ pub fn render(
         .gap_y_1()
         .when(pc.is_some(), |legend| {
             legend.child(with_dot(
-                theme.text_faint,
+                theme.muted_foreground,
                 label(format!("Your other apps {}", status::memory(parts.others))),
             ))
         })
         .child(with_dot(
-            theme.accent,
+            theme.primary,
             label(format!(
                 "{} {}",
                 entry.server.title(),
                 status::memory(given)
             ))
-            .text_color(theme.accent_hover),
+            .text_color(theme.primary_hover),
         ))
         .child(
             label(format!("Free {}", status::memory(parts.free)))
@@ -164,7 +164,7 @@ fn size_card(
     best: bool,
     theme: &Theme,
 ) -> gpui::Stateful<Div> {
-    let hover = theme.surface_raised;
+    let hover = theme.secondary;
     div()
         .id(("memory-size", size))
         .flex_grow(1.)
@@ -176,8 +176,8 @@ fn size_card(
         .py(px(14.))
         .rounded(theme.radius)
         .border_2()
-        .border_color(if picked { theme.accent } else { theme.border })
-        .when(picked, |card| card.bg(theme.surface_raised))
+        .border_color(if picked { theme.primary } else { theme.border })
+        .when(picked, |card| card.bg(theme.secondary))
         .when(!picked, |card| {
             card.cursor_pointer().hover(move |card| card.bg(hover))
         })
@@ -202,11 +202,11 @@ fn size_card(
                 .items_center()
                 .gap_2()
                 .text_size(px(13.))
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .child(
                     Icon::new(IconName::Person)
                         .size(px(16.))
-                        .color(theme.text_muted),
+                        .color(theme.muted_foreground),
                 )
                 .child(players),
         )

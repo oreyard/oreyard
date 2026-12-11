@@ -135,8 +135,8 @@ fn about(person: &Person, entry: &ServerEntry, now: Timestamp) -> String {
 
 fn role(person: &Person, theme: &Theme) -> Option<Tag> {
     match (person.you, person.admin) {
-        (true, _) => Some(Tag::new("OWNER", theme.accent_hover)),
-        (false, true) => Some(Tag::new("ADMIN", theme.purple)),
+        (true, _) => Some(Tag::new("OWNER", theme.primary_hover)),
+        (false, true) => Some(Tag::new("ADMIN", theme.chart_3)),
         (false, false) => None,
     }
 }
@@ -148,7 +148,7 @@ pub fn render(
     height: f32,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let Some(name) = shell.selected_name(cx) else {
         return div().into_any_element();
     };
@@ -287,7 +287,7 @@ fn list(
         let turned_away = person.turned_away.as_ref();
         let this = picked.is_some_and(|picked| picked.name == person.name);
         let name = person.name.clone();
-        let hover = theme.surface_raised;
+        let hover = theme.secondary;
         row_frame()
             .id(SharedString::from(format!("friend-{name}")))
             .cursor_pointer()
@@ -298,7 +298,7 @@ fn list(
                     .bg(theme.danger.opacity(0.16))
                     .border_color(theme.danger.opacity(0.4)),
                 (true, false) => row.bg(theme.danger.opacity(0.08)),
-                (false, true) => row.bg(theme.surface_raised),
+                (false, true) => row.bg(theme.secondary),
                 (false, false) => row,
             })
             .when(turned_away.is_none(), |row| {
@@ -321,7 +321,7 @@ fn list(
                                 .justify_center()
                                 .rounded_full()
                                 .border_2()
-                                .border_color(theme.surface)
+                                .border_color(theme.card)
                                 .bg(theme.danger)
                                 .child(
                                     Icon::new(IconName::Cross).size(px(9.)).color(gpui::white()),
@@ -339,12 +339,8 @@ fn list(
                                     .size(px(14.))
                                     .rounded_full()
                                     .border_3()
-                                    .border_color(if this {
-                                        theme.surface_raised
-                                    } else {
-                                        theme.surface
-                                    })
-                                    .bg(theme.success),
+                                    .border_color(if this { theme.secondary } else { theme.card })
+                                    .bg(theme.live),
                             )
                         },
                     ),
@@ -362,7 +358,7 @@ fn list(
                     div()
                         .flex_none()
                         .text_size(px(13.))
-                        .text_color(theme.text_muted)
+                        .text_color(theme.muted_foreground)
                         .child(time::ago_short(visitor.last, now)),
                 ),
                 None => row.children(role(person, theme)),
@@ -434,7 +430,7 @@ fn list(
 /// The way in to the checks, for when a friend can't even reach the server.
 fn can_not_join(shell: &Shell, theme: &Theme, cx: &Context<Shell>) -> impl IntoElement + use<> {
     let open = shell.join_check.is_some();
-    let hover = theme.surface_raised;
+    let hover = theme.secondary;
     div()
         .id("friend-cant-join")
         .flex_none()
@@ -448,7 +444,7 @@ fn can_not_join(shell: &Shell, theme: &Theme, cx: &Context<Shell>) -> impl IntoE
         .border_color(theme.border)
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .when(open, |link| link.bg(theme.surface_raised))
+        .when(open, |link| link.bg(theme.secondary))
         .hover(move |link| link.bg(hover))
         .child(Icon::new(IconName::Help).size(px(20.)).color(theme.busy))
         .child("Friend can't join?")
@@ -485,7 +481,7 @@ fn name_and_about(name: &str, about: String, theme: &Theme) -> Div {
         .child(
             div()
                 .text_size(px(13.))
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .truncate()
                 .child(about),
         )
@@ -515,10 +511,10 @@ fn profile(
     let status = about(person, entry, now);
     let status = match playing {
         true => div()
-            .text_color(theme.success)
-            .child(status_dot(theme.success))
+            .text_color(theme.live)
+            .child(status_dot(theme.live))
             .child(format!("Playing · {status}")),
-        false => div().text_color(theme.text_muted).child(status),
+        false => div().text_color(theme.muted_foreground).child(status),
     };
     let title = div()
         .flex_none()
@@ -647,7 +643,7 @@ fn banner(name: &str, scene: &'static scenery::Scene, low: bool, theme: &Theme) 
                 .bottom(px(-40.))
                 .p(px(FRAME))
                 .rounded(px(FACE * 0.22 + FRAME))
-                .bg(theme.surface)
+                .bg(theme.card)
                 .child(Avatar::new(name, FACE)),
         )
 }
@@ -746,7 +742,11 @@ fn turned_away(
                         .font_weight(FontWeight::BOLD)
                         .child(reason(visitor.why)),
                 )
-                .child(div().text_color(theme.text_muted).child(tries(visitor))),
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child(tries(visitor)),
+                ),
         )
         .children(fix);
     let account = matches!(visitor.why, TurnedAway::NotVerified | TurnedAway::GaveUp);
@@ -800,7 +800,7 @@ fn number(value: String, about: &'static str, theme: &Theme) -> Div {
         .child(
             div()
                 .text_size(px(13.))
-                .text_color(theme.text_muted)
+                .text_color(theme.muted_foreground)
                 .truncate()
                 .child(about),
         )
@@ -813,9 +813,9 @@ fn week_chart(days: &[(chrono::NaiveDate, u64)], theme: &Theme, cx: &Context<She
     let bars = days.iter().enumerate().map(|(index, (day, secs))| {
         let today = index + 1 == days.len();
         let color = if today {
-            theme.blue
+            theme.chart_2
         } else {
-            theme.blue.opacity(0.4)
+            theme.chart_2.opacity(0.4)
         };
         let small = |text: String| {
             div()
@@ -824,7 +824,11 @@ fn week_chart(days: &[(chrono::NaiveDate, u64)], theme: &Theme, cx: &Context<She
                 .text_size(px(12.))
                 .line_height(px(16.))
                 .whitespace_nowrap()
-                .text_color(if today { theme.text } else { theme.text_muted })
+                .text_color(if today {
+                    theme.foreground
+                } else {
+                    theme.muted_foreground
+                })
                 .child(text)
         };
         let time = match secs {

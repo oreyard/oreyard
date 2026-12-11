@@ -9,9 +9,9 @@ use crate::servers::{ServerEntry, Status, Task};
 /// The short word for a status, and its colour.
 pub fn label(status: &Status, theme: &Theme) -> (&'static str, Hsla) {
     match status {
-        Status::Stopped | Status::Live(ServerState::Stopped) => ("Off", theme.text_muted),
+        Status::Stopped | Status::Live(ServerState::Stopped) => ("Off", theme.muted_foreground),
         Status::RunningElsewhere { .. } | Status::Live(ServerState::Running) => {
-            ("Running", theme.success)
+            ("Running", theme.live)
         }
         Status::Preparing(_) => ("Getting ready", theme.busy),
         Status::Live(ServerState::Starting) => ("Starting", theme.busy),

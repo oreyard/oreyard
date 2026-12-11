@@ -47,7 +47,7 @@ pub fn render(
     height: f32,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let theme = Theme::of(cx).clone();
+    let theme = *Theme::of(cx);
     let Some(name) = shell.selected_name(cx) else {
         return div().into_any_element();
     };
@@ -106,7 +106,7 @@ pub fn render(
                 .px_3()
                 .py_2()
                 .rounded(theme.radius)
-                .hover(|row| row.bg(theme.surface_raised))
+                .hover(|row| row.bg(theme.secondary))
                 .child(IconTile::new(icon, color, 40.))
                 // A line down to the next one of the same day.
                 .when(!ends_day && !confirming, |row| {
@@ -134,7 +134,7 @@ pub fn render(
                     div()
                         .flex_none()
                         .text_sm()
-                        .text_color(theme.text_muted)
+                        .text_color(theme.muted_foreground)
                         .child(status::size(backup.size)),
                 )
                 .when(!confirming, |line| {
@@ -245,14 +245,19 @@ pub fn render(
                     .rounded(px(10.))
                     .border_1()
                     .border_dashed()
-                    .border_color(theme.text_faint)
+                    .border_color(theme.muted_foreground)
                     .child(
                         Icon::new(IconName::Clock)
                             .size(px(20.))
-                            .color(theme.text_faint),
+                            .color(theme.muted_foreground),
                     ),
             )
-            .child(div().text_sm().text_color(theme.text_muted).child(when))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(when),
+            )
     });
     let list = (next.is_some() || !rows.is_empty()).then(|| {
         div()
@@ -353,9 +358,9 @@ const KINDS: [BackupKind; 3] = [
 /// How a kind of backup looks: its icon, its colour, and why it was made.
 fn kind_look(kind: BackupKind, theme: &Theme) -> (IconName, Hsla, &'static str) {
     match kind {
-        BackupKind::AfterStop => (IconName::Clock, theme.blue, "Automatic"),
-        BackupKind::Manual => (IconName::Person, theme.accent_hover, "By you"),
-        BackupKind::BeforeRestore => (IconName::Undo, theme.purple, "Before a restore"),
+        BackupKind::AfterStop => (IconName::Clock, theme.chart_2, "Automatic"),
+        BackupKind::Manual => (IconName::Person, theme.primary_hover, "By you"),
+        BackupKind::BeforeRestore => (IconName::Undo, theme.chart_3, "Before a restore"),
     }
 }
 
@@ -371,7 +376,7 @@ fn banner(
     let today = Local::now().date_naive();
     let last = made.first();
     let (color, shade, icon, title) = match last {
-        Some(_) => (theme.success, SAFE, IconName::Shield, "Your world is safe"),
+        Some(_) => (theme.live, SAFE, IconName::Shield, "Your world is safe"),
         None => (theme.busy, UNSAFE, IconName::Archive, "No backups yet"),
     };
     let words = div()
@@ -388,7 +393,7 @@ fn banner(
             let ago = time::ago(time::timestamp_of(*last), time::now());
             div()
                 .text_size(px(15.))
-                .text_color(theme.text.opacity(0.8))
+                .text_color(theme.foreground.opacity(0.8))
                 .child(format!("Backed up {ago}"))
         }));
     let first_day = today - Days::new(DAYS_SHOWN as u64 - 1);
@@ -414,12 +419,12 @@ fn banner(
                             .rounded(px(6.))
                             .border_2()
                             .border_color(match (backed_up, is_today) {
-                                (true, true) => theme.text,
-                                (false, true) => theme.text_muted,
-                                (true, false) => theme.success,
-                                (false, false) => theme.surface_raised,
+                                (true, true) => theme.foreground,
+                                (false, true) => theme.muted_foreground,
+                                (true, false) => theme.live,
+                                (false, false) => theme.secondary,
                             })
-                            .when(backed_up, |day| day.bg(theme.success))
+                            .when(backed_up, |day| day.bg(theme.live))
                     }),
             ),
         )
@@ -428,7 +433,7 @@ fn banner(
                 .flex()
                 .justify_between()
                 .text_xs()
-                .text_color(theme.text.opacity(0.8))
+                .text_color(theme.foreground.opacity(0.8))
                 .child(first_day.format("%-d %b").to_string())
                 .child("Today"),
         );
@@ -479,7 +484,11 @@ fn banner(
                                 .justify_center()
                                 .rounded(px(18.))
                                 .bg(color)
-                                .child(Icon::new(icon).size(px(40.)).color(theme.accent_text)),
+                                .child(
+                                    Icon::new(icon)
+                                        .size(px(40.))
+                                        .color(theme.primary_foreground),
+                                ),
                         )
                         .child(words),
                 )
@@ -589,7 +598,7 @@ fn space_card(
         .gap_x_4()
         .gap_y_1()
         .text_size(px(13.))
-        .text_color(theme.text_muted)
+        .text_color(theme.muted_foreground)
         .children(kinds.iter().map(|(color, why, _)| {
             div()
                 .flex()
@@ -623,7 +632,7 @@ fn space_card(
                         div()
                             .pb(px(4.))
                             .text_sm()
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted_foreground)
                             .child(count),
                     ),
             )

@@ -5,8 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ElementId, MouseButton, Pixels, Window, canvas, div, linear_color_stop,
-    linear_gradient, prelude::*, px, relative,
+    App, Bounds, ElementId, MouseButton, Pixels, Window, canvas, div, prelude::*, px, relative,
 };
 
 use crate::Theme;
@@ -18,8 +17,8 @@ const HANDLE_WIDTH: f32 = 14.;
 const HANDLE_HEIGHT: f32 = 46.;
 const ROUND: f32 = 10.;
 
-/// A thick bar: grey for what's taken, orange for this part, and the rest empty, with a
-/// handle to drag at the end of the orange. Both are shares of the whole bar, from 0 to 1.
+/// A thick bar: grey for what's taken, coloured for this part, and the rest empty, with a
+/// handle to drag at its end. Both are shares of the whole bar, from 0 to 1.
 /// `on_change` gets the share the mouse asks for; the caller rounds it and keeps it.
 #[derive(IntoElement)]
 pub struct PortionSlider {
@@ -59,7 +58,7 @@ fn portion_at(x: Pixels, bounds: Bounds<Pixels>, taken: f32) -> f32 {
 
 impl RenderOnce for PortionSlider {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::of(cx).clone();
+        let theme = *Theme::of(cx);
         let (taken, portion) = (self.taken, self.portion);
         // Where the bar is on screen, written down when it's laid out (see `Slider`).
         let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
@@ -71,7 +70,7 @@ impl RenderOnce for PortionSlider {
             .w_full()
             .h(px(HEIGHT))
             .rounded(px(ROUND))
-            .bg(theme.background)
+            .bg(theme.hover)
             .flex()
             .child({
                 let bounds = bounds.clone();
@@ -92,11 +91,7 @@ impl RenderOnce for PortionSlider {
                     .w(relative(portion))
                     .when(taken == 0., |part| part.rounded_l(px(ROUND)))
                     .when(full, |part| part.rounded_r(px(ROUND)))
-                    .bg(linear_gradient(
-                        90.,
-                        linear_color_stop(theme.accent, 0.),
-                        linear_color_stop(theme.accent_hover, 1.),
-                    )),
+                    .bg(theme.primary),
             );
         let handle = div()
             .absolute()
@@ -106,7 +101,7 @@ impl RenderOnce for PortionSlider {
             .w(px(HANDLE_WIDTH))
             .h(px(HANDLE_HEIGHT))
             .rounded_full()
-            .bg(theme.text)
+            .bg(theme.foreground)
             .shadow_md();
         let mut slider = div()
             .id(self.id)
