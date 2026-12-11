@@ -1,7 +1,7 @@
 //! Building: which step it's at and how far that is. The morning that comes in behind it shows
 //! how far the whole is.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, FontWeight,
@@ -20,6 +20,9 @@ const YOU: f32 = TALL + 6. + 24.;
 const CARD: f32 = 440.;
 
 /// One step, in words, and how far it is.
+/// How many seconds a step that can't say how far it is takes to seem two thirds done.
+const CREEP: f32 = 25.;
+
 struct Stride {
     words: String,
     state: StepState,
@@ -79,10 +82,33 @@ impl Setup {
         entry.is_some_and(|entry| entry.is_ours())
     }
 
-    /// How far the whole is, from 0 to 1: how many of its steps are done.
+    /// How far the whole is, from 0 to 1, for the morning to come in: how many of its steps
+    /// are done. A step that can't say how far it is still moves a little all the time (never
+    /// more than most of the way), so that nothing ever looks stuck.
     pub(super) fn progress(&self, cx: &App) -> f32 {
         let strides = self.strides(cx);
-        let done: f32 = strides.iter().map(|stride| stride.state.share()).sum();
+        let now = strides
+            .iter()
+            .position(|stride| stride.state != StepState::Done);
+        let mut since = self.step_since.borrow_mut();
+        let started = match (&*since, now) {
+            (Some((step, started)), Some(now)) if *step == now => *started,
+            (_, Some(now)) => since.insert((now, Instant::now())).1,
+            (_, None) => Instant::now(),
+        };
+        let creeping = |share: f32| {
+            let seconds = started.elapsed().as_secs_f32();
+            share.max(0.85 * (1. - (-seconds / CREEP).exp()))
+        };
+        let done: f32 = strides
+            .iter()
+            .enumerate()
+            .map(|(index, stride)| match stride.state {
+                StepState::Done => 1.,
+                state if Some(index) == now => creeping(state.share()),
+                state => state.share(),
+            })
+            .sum();
         done / strides.len() as f32
     }
 

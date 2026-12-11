@@ -12,14 +12,15 @@ mod ready;
 mod scene;
 mod welcome;
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 use oreyard_core::{
     Catalog, FriendChange, GameVersion, Launcher, MIN_MEMORY_MB, NewServerOptions, Oreyard,
@@ -35,6 +36,8 @@ use crate::views::land::Scene;
 use crate::views::shell::equal_digits;
 
 const DEFAULT_MEMORY_MB: u32 = 2048;
+/// How often the morning moves on while a world is being built.
+const TICK: Duration = Duration::from_millis(250);
 
 /// What the setup tells the window when it closes: the world to show, if one was made, and on
 /// which page.
@@ -146,6 +149,10 @@ pub struct Setup {
     /// The field, and the same at night, for while the world is being built.
     land: Scene,
     night: Scene,
+    /// Which step the building is at, and since when: see `progress`.
+    step_since: RefCell<Option<(usize, Instant)>>,
+    /// Redraws now and then while the world is being built, for the morning to move on.
+    _ticking: Option<Task<()>>,
     /// Where the keyboard is when it's on nothing.
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -253,6 +260,8 @@ impl Setup {
             copied: false,
             land: Scene::default(),
             night: Scene::default(),
+            step_since: RefCell::new(None),
+            _ticking: None,
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -485,6 +494,19 @@ impl Setup {
         self.steps = [StepState::Waiting; 4];
         self.error = None;
         self.stage = Stage::Building;
+        *self.step_since.borrow_mut() = None;
+        self._ticking = Some(cx.spawn(async move |setup, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                let building = setup.update(cx, |setup, cx| {
+                    cx.notify();
+                    setup.stage == Stage::Building
+                });
+                if !building.unwrap_or(false) {
+                    return;
+                }
+            }
+        }));
         self.cancel = Arc::new(AtomicBool::new(false));
 
         let job = Build {

@@ -230,7 +230,8 @@ fn dropping(id: SharedString, body: Div) -> impl IntoElement {
     )
 }
 
-/// The night that's left: all of it at 0, and none at 1.
+/// The night that's left: all of it at 0, and none at 1. Past the edge where the morning
+/// comes in it's one picture; only along the edge is it blocks.
 fn night(image: Arc<RenderImage>, space: &Space, done: f32) -> AnyElement {
     let (width, height) = (space.width, space.height);
     let blocks = div().absolute().inset_0().with_spring(
@@ -238,28 +239,34 @@ fn night(image: Arc<RenderImage>, space: &Space, done: f32) -> AnyElement {
         SpringAnimation::new(GLIDE).to(done).with_epsilon(0.001),
         move |night, done: f32| {
             let (columns, rows) = (blocks(width), blocks(height));
-            night.children((0..rows).flat_map(|row| dark(row, columns, done)).map(
-                |(row, from, to)| {
+            let (edge, runs) = dark(columns, rows, done);
+            // A window onto the whole picture of the night.
+            let window = |left: f32, top: f32, wide: f32, high: f32| {
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(wide))
+                    .h(px(high))
+                    .overflow_hidden()
+                    .child(
+                        img(image.clone())
+                            .absolute()
+                            .left(px(-left))
+                            .top(px(-top))
+                            .w(px(width))
+                            .h(px(height))
+                            .object_fit(ObjectFit::Fill),
+                    )
+            };
+            let left = edge as f32 * BLOCK;
+            let all_dark = (edge < columns).then(|| window(left, 0., width - left, height));
+            night
+                .children(all_dark)
+                .children(runs.into_iter().map(|(row, from, to)| {
                     let (left, top) = (from as f32 * BLOCK, row as f32 * BLOCK);
-                    // A window onto the whole picture of the night.
-                    div()
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px((to - from) as f32 * BLOCK))
-                        .h(px(BLOCK))
-                        .overflow_hidden()
-                        .child(
-                            img(image.clone())
-                                .absolute()
-                                .left(px(-left))
-                                .top(px(-top))
-                                .w(px(width))
-                                .h(px(height))
-                                .object_fit(ObjectFit::Fill),
-                        )
-                },
-            ))
+                    window(left, top, (to - from) as f32 * BLOCK, BLOCK)
+                }))
         },
     );
     fade("night", div().absolute().inset_0().child(blocks)).into_any_element()
@@ -270,20 +277,25 @@ fn blocks(length: f32) -> u32 {
     (length / BLOCK).ceil() as u32
 }
 
-/// The blocks of one row that are still dark, as (row, from this column, up to that one).
-fn dark(row: u32, columns: u32, done: f32) -> Vec<(u32, u32, u32)> {
+/// Where the night is: from which column on all of it, and the blocks before that column
+/// that are still dark, as (row, from this column, up to that one).
+fn dark(columns: u32, rows: u32, done: f32) -> (u32, Vec<(u32, u32, u32)>) {
     let front = done * (columns as f32 + MIXED) - MIXED;
+    // Every block from here on is dark, whatever the dice say.
+    let edge = ((front + MIXED).ceil().max(0.) as u32).min(columns);
     let mut runs: Vec<(u32, u32, u32)> = Vec::new();
-    for column in 0..columns {
-        if (column as f32) < front + MIXED * dice(column, row) {
-            continue;
-        }
-        match runs.last_mut() {
-            Some((_, _, to)) if *to == column => *to += 1,
-            _ => runs.push((row, column, column + 1)),
+    for row in 0..rows {
+        for column in 0..edge {
+            if (column as f32) < front + MIXED * dice(column, row) {
+                continue;
+            }
+            match runs.last_mut() {
+                Some((at, _, to)) if *at == row && *to == column => *to += 1,
+                _ => runs.push((row, column, column + 1)),
+            }
         }
     }
-    runs
+    (edge, runs)
 }
 
 /// A number from 0 to 1 that looks like chance, always the same for the same block.
@@ -298,8 +310,9 @@ mod tests {
     use super::dark;
 
     fn how_much(done: f32) -> u32 {
-        let rows = (0..30).flat_map(|row| dark(row, 46, done));
-        rows.map(|(_, from, to)| to - from).sum()
+        let (edge, runs) = dark(46, 30, done);
+        let blocks: u32 = runs.iter().map(|(_, from, to)| to - from).sum();
+        blocks + (46 - edge) * 30
     }
 
     #[test]
