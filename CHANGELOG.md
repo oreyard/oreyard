@@ -11,6 +11,7 @@ style.
   they say is over their heads, and night falls when it's off.
 - Themes: Emerald, Diamond, Amethyst, Copper, and Quartz, the light one. Point at one in Settings to
   try it on. "Less" motion is there too.
+- Everyone stands in their own Minecraft skin, from head to shoes.
 - Someone you haven't let in yet stands outside your world's gate, with "Let in" beside them.
 - Everything can be used with the keyboard: Tab moves, Enter presses.
 - "A world you have" when making a server: pick one of your single-player worlds, or a folder or
