@@ -102,6 +102,8 @@ pub struct TextInput {
     is_selecting: bool,
     /// Faint text shown right after what's typed, e.g. the rest of a suggested command.
     ghost: Option<SharedString>,
+    /// Is there something for Tab to fill in?
+    completes: bool,
     /// Only the text, for a field that's drawn around it.
     bare: bool,
 }
@@ -122,6 +124,7 @@ impl TextInput {
             slid: px(0.),
             is_selecting: false,
             ghost: None,
+            completes: false,
             bare: false,
         }
     }
@@ -135,6 +138,11 @@ impl TextInput {
     pub fn bare(mut self) -> TextInput {
         self.bare = true;
         self
+    }
+
+    /// Whether Tab fills something in ([`InputKey::Tab`]) or goes to the next control.
+    pub fn set_completes(&mut self, completes: bool) {
+        self.completes = completes;
     }
 
     /// Faint text right after what's typed, while the cursor is at the end. Redraws only when
@@ -196,8 +204,7 @@ impl TextInput {
     }
 
     fn complete(&mut self, _: &Complete, window: &mut Window, cx: &mut Context<Self>) {
-        // With something to complete, Tab completes it; else it goes to the next control.
-        if self.ghost.is_some() {
+        if self.completes {
             cx.emit(InputEvent::Key(InputKey::Tab));
         } else {
             window.focus_next(cx);

@@ -35,6 +35,8 @@ pub struct ThemePage {
     lands: [Scene; ThemeId::ALL.len()],
     /// A theme that wasn't picked (yet) is on.
     trying: bool,
+    /// The one the mouse is on.
+    pointed: Option<ThemeId>,
     /// About to try one on, or to put the old one back. Dropping it stops that.
     waiting: Option<Task<()>>,
 }
@@ -124,7 +126,12 @@ fn tile(
         .focus_visible(move |style| style.shadow(ring))
         .child(little_oreyard(shell, index, id, width, window, cx))
         .on_hover(cx.listener(move |shell, inside: &bool, _window, cx| {
-            point_at(shell, inside.then_some(id), cx);
+            match inside {
+                true => point_at(shell, Some(id), cx),
+                // The next one may have heard of the mouse before this one did.
+                false if shell.themes.pointed == Some(id) => point_at(shell, None, cx),
+                false => {}
+            }
         }))
         .on_click(cx.listener(move |shell, _event, _window, cx| pick(shell, id, cx)));
     div()
@@ -349,6 +356,7 @@ fn point_at(shell: &mut Shell, at: Option<ThemeId>, cx: &mut Context<Shell>) {
         Some(_) => TRY_AFTER,
         None => BACK_AFTER,
     };
+    shell.themes.pointed = at;
     shell.themes.waiting = Some(cx.spawn(async move |shell, cx| {
         cx.background_executor().timer(wait).await;
         let _ = shell.update(cx, |shell, cx| {
@@ -366,6 +374,7 @@ pub fn put_back_if_gone(shell: &mut Shell, cx: &mut Context<Shell>) {
         return;
     }
     shell.themes.waiting = None;
+    shell.themes.pointed = None;
     if mem::take(&mut shell.themes.trying) {
         let picked = shell.servers.read(cx).theme;
         // Not in the middle of drawing.

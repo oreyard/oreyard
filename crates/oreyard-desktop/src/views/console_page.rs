@@ -42,9 +42,10 @@ pub fn render(
     let ghost = suggestions
         .get(pick)
         .and_then(|suggestion| ghost(&typed, suggestion));
-    shell
-        .command
-        .update(cx, |input, cx| input.set_ghost(ghost, cx));
+    shell.command.update(cx, |input, cx| {
+        input.set_ghost(ghost, cx);
+        input.set_completes(can_type && !suggestions.is_empty());
+    });
 
     let quick = div()
         .flex()

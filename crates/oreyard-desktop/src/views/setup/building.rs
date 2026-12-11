@@ -102,7 +102,7 @@ impl Setup {
                 .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| setup.cancel_build(cx)))
         });
         let body = match self.error.clone() {
-            Some(error) => self.went_wrong(error, started, &theme, cx),
+            Some(error) => self.went_wrong(error, &theme, cx),
             None => self.going_on(&theme, cx),
         };
         div()
@@ -207,14 +207,11 @@ impl Setup {
     }
 
     /// What went wrong, and the ways on.
-    fn went_wrong(
-        &self,
-        error: String,
-        started: bool,
-        theme: &Theme,
-        cx: &mut Context<Setup>,
-    ) -> AnyElement {
-        let name = self.server.clone().filter(|_| started);
+    fn went_wrong(&self, error: String, theme: &Theme, cx: &mut Context<Setup>) -> AnyElement {
+        // Its console has something to say once the world is there.
+        let servers = self.servers.read(cx);
+        let name = self.server.clone();
+        let name = name.filter(|name| servers.entry(name).is_some());
         div()
             .flex()
             .flex_col()

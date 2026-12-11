@@ -10,9 +10,13 @@ use crate::views::status;
 const WIDTH: f32 = 440.;
 
 /// `everything`: "Delete its backups too" is ticked. Nothing if the world is gone meanwhile.
-pub fn render(shell: &Shell, everything: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
+pub fn render(
+    shell: &Shell,
+    name: String,
+    everything: bool,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     let theme = *Theme::of(cx);
-    let name = shell.selected_name(cx)?;
     let servers = shell.servers.read(cx);
     let entry = servers.entry(&name)?;
     let icon = server_icon(entry, 48., theme.radius_small, &theme);
@@ -44,10 +48,13 @@ pub fn render(shell: &Shell, everything: bool, cx: &mut Context<Shell>) -> Optio
         Checkbox::new("delete-backups", everything)
             .label(label)
             .on_toggle({
-                let shell = cx.entity().downgrade();
+                let (shell, name) = (cx.entity().downgrade(), name.clone());
                 move |everything, _event, _window, cx| {
                     let _ = shell.update(cx, |shell, cx| {
-                        shell.confirm = Some(Confirm::Delete { everything });
+                        shell.confirm = Some(Confirm::Delete {
+                            name: name.clone(),
+                            everything,
+                        });
                         cx.notify();
                     });
                 }
@@ -68,6 +75,7 @@ pub fn render(shell: &Shell, everything: bool, cx: &mut Context<Shell>) -> Optio
     .danger()
     .on_click(cx.listener(move |shell, _event, _window, cx| {
         shell.confirm = None;
+        shell.motd_for = None;
         // Land somewhere calm: what's left to do there, or the next world.
         shell.page = Page::Home;
         servers.update(cx, |servers, cx| servers.delete(&name, everything, cx));

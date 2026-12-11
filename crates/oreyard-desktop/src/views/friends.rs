@@ -112,6 +112,13 @@ fn people(entry: &ServerEntry, owner: Option<&str>) -> Vec<Person> {
     people
 }
 
+/// Is there something to show about this person?
+pub fn shows(entry: &ServerEntry, name: &str) -> bool {
+    people(entry, None)
+        .iter()
+        .any(|person| person.name.eq_ignore_ascii_case(name))
+}
+
 /// The person with this name, put into the list if they aren't there yet.
 fn find_or_add<'a>(people: &'a mut Vec<Person>, name: &str) -> &'a mut Person {
     let index = people
@@ -205,7 +212,9 @@ pub fn render(
     } else {
         height
     };
-    let alone = people.iter().all(|person| person.you || person.adding);
+    let alone = people
+        .iter()
+        .all(|person| person.adding || person.you && person.turned_away.is_none());
     let side_by_side = width >= SIDE_BY_SIDE;
     let list_width = match () {
         _ if !side_by_side => width,
@@ -216,8 +225,11 @@ pub fn render(
         let mut people = people.iter();
         people.find(|person| person.name.eq_ignore_ascii_case(name))
     });
-    // There's always someone to show next to the list, but never you unless you were picked.
-    let first = people.iter().find(|person| !person.you);
+    // There's always someone to show next to the list, but never you, unless you were picked or
+    // can't get into your own world.
+    let first = people
+        .iter()
+        .find(|person| !person.you || person.turned_away.is_some());
     let show = match (&shell.join_check, picked.or(first.filter(|_| side_by_side))) {
         (Some(_), _) => Show::Check,
         (None, Some(person)) => Show::Person(person.clone()),
@@ -282,10 +294,7 @@ pub fn render(
                     Some(panel.into_any_element())
                 }
             };
-            let shown = shell
-                .friend
-                .clone()
-                .or(first.map(|person| person.name.clone()));
+            let shown = picked.or(first).map(|person| person.name.clone());
             let list = (side_by_side || beside.is_none()).then(|| {
                 let shown = shown.filter(|_| side_by_side && shell.join_check.is_none());
                 list(shell, &name, &people, shown.as_deref(), height, window, cx)
@@ -462,7 +471,7 @@ fn add_box(
     let solid = !entry.can_start() && (big || typed && entry.door.visitors().is_empty());
     let button = Button::new("add-friend", if adding { "Adding…" } else { "Add" })
         .map(|button| if big { button } else { button.small() })
-        .disabled(entry.task.is_some() || adding);
+        .disabled(entry.task.is_some());
     let button = if solid { button.primary() } else { button };
     let ring = focus_ring(&theme);
     let (add_from, to_focus) = (input.clone(), input.clone());
@@ -826,8 +835,11 @@ fn gate(
         Button::new("ignore", "Ignore")
             .ghost()
             .large()
-            .on_click(move |_event, _window, cx| {
-                servers.update(cx, |servers, cx| servers.ignore(&server, &name, cx))
+            .on_click(move |event, _window, cx| {
+                // The second click of a double click would ignore the next one in line too.
+                if event.click_count() < 2 {
+                    servers.update(cx, |servers, cx| servers.ignore(&server, &name, cx))
+                }
             })
     };
     let (servers, server_name, player) = (shell.servers.clone(), server.to_string(), name.clone());
@@ -1052,6 +1064,7 @@ fn changes(
                 shell.confirm = None;
                 cx.notify();
             }));
+        let no = div().w(px(112.)).flex().justify_end().child(no);
         return vec![yes.into_any_element(), no.into_any_element()];
     }
     let set_admin = change(FriendChange::SetAdmin(name.clone(), !person.admin));

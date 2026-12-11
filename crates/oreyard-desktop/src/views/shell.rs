@@ -77,8 +77,8 @@ impl Page {
 pub enum Confirm {
     /// Put this backup back?
     Restore(String),
-    /// Delete the server? `everything`: its backups too.
-    Delete { everything: bool },
+    /// Delete this world? `everything`: its backups too.
+    Delete { name: String, everything: bool },
     /// Disconnect Oreyard from playit.gg?
     Unlink,
     /// Take this friend off the list?
@@ -124,7 +124,7 @@ pub struct Shell {
     /// The Settings tab's box for the message under the server's name.
     pub(crate) motd: Entity<TextInput>,
     /// Which server's message is in the box, so switching servers loads the right one.
-    motd_for: Option<String>,
+    pub(crate) motd_for: Option<String>,
     /// "Copied" shows on the Copy button for a moment after copying.
     pub(crate) copied: bool,
     pub(crate) confirm: Option<Confirm>,
@@ -605,7 +605,14 @@ impl Shell {
     }
 
     /// Opens what there is to know about somebody.
+    /// Opens this person on Friends. Somebody who was once here but isn't on the list any more
+    /// has no page there.
     pub(crate) fn open_friend(&mut self, name: String, cx: &mut Context<Shell>) {
+        let servers = self.servers.read(cx);
+        let entry = self.selected_name(cx).and_then(|name| servers.entry(&name));
+        if !entry.is_some_and(|entry| friends::shows(entry, &name)) {
+            return;
+        }
         self.friend = Some(name);
         self.join_check = None;
         self.show(Page::Friends, cx);
@@ -744,8 +751,10 @@ impl Render for Shell {
                 .child(setup.clone())
                 .children(closing);
         }
-        let deleting = match self.confirm {
-            Some(Confirm::Delete { everything }) => delete_dialog::render(self, everything, cx),
+        let deleting = match self.confirm.clone() {
+            Some(Confirm::Delete { name, everything }) => {
+                delete_dialog::render(self, name, everything, cx)
+            }
             _ => None,
         };
         let pc = self.pc_open.then(|| pc::render(self, window, cx));

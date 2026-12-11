@@ -501,10 +501,15 @@ impl Setup {
             },
             cancel: self.cancel.clone(),
         };
+        let cancelled = self.cancel.clone();
         let (sender, receiver) = async_channel::unbounded();
         thread::spawn(move || job.run(&sender));
         cx.spawn(async move |setup, cx| {
             while let Ok(update) = receiver.recv().await {
+                // Cancelled: the thread cleans up; nothing it says matters any more.
+                if cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
                 if setup
                     .update(cx, |setup, cx| setup.apply(update, cx))
                     .is_err()
@@ -518,10 +523,6 @@ impl Setup {
     }
 
     fn apply(&mut self, update: BuildUpdate, cx: &mut Context<Setup>) {
-        if self.cancel.load(Ordering::Relaxed) {
-            // Cancelled: the thread cleans up; nothing it says matters any more.
-            return;
-        }
         match update {
             BuildUpdate::Step(step, state) => self.steps[step as usize] = state,
             BuildUpdate::Created(name) => {

@@ -562,7 +562,8 @@ fn disconnect_question(name: &str, cx: &Context<Shell>) -> Div {
         }));
     row(
         "Friends outside your Wi\u{2011}Fi can't join until you connect again.",
-        div().flex().gap_2().child(cancel).child(disconnect),
+        // Cancel where "Disconnect" was, so that clicking there twice doesn't disconnect.
+        div().flex().gap_2().child(disconnect).child(cancel),
     )
 }
 
@@ -674,7 +675,13 @@ fn file(label: &'static str, path: PathBuf, theme: &Theme, cx: &Context<Shell>) 
 fn delete(possible: bool, theme: &Theme, cx: &Context<Shell>) -> Div {
     let icon = Icon::new(IconName::Trash).color(theme.danger);
     let ask = cx.listener(|shell, _event, window: &mut Window, cx| {
-        shell.confirm = Some(Confirm::Delete { everything: false });
+        let Some(name) = shell.selected_name(cx) else {
+            return;
+        };
+        shell.confirm = Some(Confirm::Delete {
+            name,
+            everything: false,
+        });
         // For Escape.
         window.focus(&shell.dialog_focus, cx);
         cx.notify();
