@@ -6,6 +6,7 @@ mod console_page;
 mod delete_dialog;
 mod friends;
 mod home;
+mod join_check;
 mod memory_card;
 mod oreyard_dialog;
 mod people;

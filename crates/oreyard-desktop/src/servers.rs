@@ -16,12 +16,13 @@ use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
     FriendChange, Java, Link, Live, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
-    ProcessUsage, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, TurnedAway,
+    ProcessUsage, Reach, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, TurnedAway,
     local_address, player_event, with_port,
 };
 use oreyard_ui::{Console, Tone};
 
 use crate::console_lines;
+use crate::door::Door;
 use crate::notify::{self, Notice};
 use crate::views::Page;
 use crate::views::time;
@@ -39,6 +40,9 @@ const CHANGE_CHECK_EVERY: Duration = Duration::from_millis(100);
 /// How long a running server gets to make a change to the friends list. In online mode it
 /// asks Mojang about the name first, which usually takes well under a second.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long an answer to "can friends reach it?" holds.
+const REACH_AGAIN_AFTER: Duration = Duration::from_secs(15);
 
 /// Where a server is at, as the app sees it.
 pub enum Status {
@@ -109,6 +113,15 @@ pub struct ServerEntry {
     pub properties: BTreeMap<String, String>,
     /// Friends being added right now: on the list at once, marked "Adding…".
     pub adding: Vec<String>,
+    /// Who tried to join and couldn't.
+    pub door: Door,
+    /// Whether friends can reach it, the last time Oreyard tried. `None`: it hasn't yet.
+    pub reach: Option<Reach>,
+    /// Its internet address with the port, for a Minecraft that can't find that by itself.
+    pub long_address: Option<String>,
+    /// When it last tried; and it's trying right now.
+    reach_tried: Option<Instant>,
+    trying_reach: bool,
     /// The server said no to the change being made (e.g. "That player does not exist").
     change_refused: bool,
     /// Its readings, one per PC reading (`None` while it wasn't running), oldest first.
@@ -144,6 +157,28 @@ impl ServerEntry {
 
     pub fn is_running(&self) -> bool {
         self.is_ours() || matches!(self.status, Status::RunningElsewhere { .. })
+    }
+
+    /// Does it only let in players with a bought account? (Minecraft does unless told not to.)
+    pub fn checks_accounts(&self) -> bool {
+        self.property("online-mode").map(str::trim) != Some("false")
+    }
+
+    /// Someone joined, or couldn't. Gives back whether to say so.
+    fn at_the_door(&mut self, event: &PlayerEvent, now: i64) -> bool {
+        match event {
+            PlayerEvent::Joined(player) => {
+                self.door.solved(player);
+                true
+            }
+            // Without accounts to check, they just changed their mind while joining.
+            PlayerEvent::TurnedAway {
+                why: TurnedAway::GaveUp,
+                ..
+            } if !self.checks_accounts() => false,
+            PlayerEvent::TurnedAway { player, why } => self.door.turned_away(player, *why, now),
+            _ => true,
+        }
     }
 
     /// Is it up and taking commands (started by the app, and not stopping)?
@@ -317,6 +352,13 @@ impl Servers {
     pub fn invite_address(&self, entry: &ServerEntry) -> Option<String> {
         self.internet_address(entry)
             .or_else(|| self.lan_address(entry))
+    }
+
+    /// What to tell friends: the address that works from anywhere once there is one; until
+    /// then the one for the same Wi-Fi; without a network, `localhost` on this PC.
+    pub fn address_for_friends(&self, entry: &ServerEntry) -> String {
+        self.invite_address(entry)
+            .unwrap_or_else(|| with_port("localhost", entry.port()))
     }
 
     /// The server's address on the internet, if it has one.
@@ -612,6 +654,11 @@ impl Servers {
                     icon: None,
                     properties: BTreeMap::new(),
                     adding: Vec::new(),
+                    door: Door::default(),
+                    reach: None,
+                    long_address: None,
+                    reach_tried: None,
+                    trying_reach: false,
                     change_refused: false,
                     usage: VecDeque::new(),
                 },
@@ -922,6 +969,7 @@ impl Servers {
             {
                 entry.adding.push(player.clone());
             }
+            entry.door.solved(player);
         }
         entry.change_refused = false;
         cx.notify();
@@ -1051,6 +1099,63 @@ impl Servers {
             FriendChange::WhitelistOn => ("Couldn't turn the list on.".to_string(), false),
         };
         self.say(name, text, good, cx);
+    }
+
+    /// "Ignore": don't show this player anymore, however often they try.
+    pub fn ignore(&mut self, name: &str, player: &str, cx: &mut Context<Servers>) {
+        if let Some(entry) = self.entry_mut(name) {
+            entry.door.ignore(player);
+            cx.notify();
+        }
+    }
+
+    /// "Unban": they can try again.
+    pub fn unban(&mut self, name: &str, player: &str, cx: &mut Context<Servers>) {
+        self.send_all(name, &[format!("pardon {player}")], cx);
+        if let Some(entry) = self.entry_mut(name) {
+            entry.door.solved(player);
+        }
+    }
+
+    /// Tries whether friends can reach a server, unless that was just tried. For while the
+    /// answer is on the screen: it's asked for again every time the page is drawn.
+    pub fn try_reach(&mut self, name: &str, cx: &mut Context<Servers>) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        let just_tried = entry
+            .reach_tried
+            .is_some_and(|tried| tried.elapsed() < REACH_AGAIN_AFTER);
+        if !entry.is_running() || entry.trying_reach || (just_tried && entry.reach.is_some()) {
+            return;
+        }
+        entry.trying_reach = true;
+        let (sender, receiver) = async_channel::bounded(1);
+        let owned_name = name.to_string();
+        thread::spawn(move || {
+            let reach = oreyard.check_reach(&owned_name);
+            let long = oreyard.playit().direct_address(&owned_name);
+            let _ = sender.send_blocking((reach, long));
+        });
+        let name = name.to_string();
+        cx.spawn(async move |servers, cx| {
+            let Ok((reach, long)) = receiver.recv().await else {
+                return;
+            };
+            let _ = servers.update(cx, |servers, cx| {
+                if let Some(entry) = servers.entry_mut(&name) {
+                    entry.trying_reach = false;
+                    entry.reach_tried = Some(Instant::now());
+                    entry.reach = Some(reach);
+                    entry.long_address = long.map(|(host, port)| format!("{host}:{port}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     // ----- Backups -----
@@ -1343,6 +1448,8 @@ impl Servers {
                     }
                     entry.console = Some(console);
                     entry.activity.server_started(now);
+                    entry.door.open();
+                    entry.reach = None;
                     started_on = Some(entry.port());
                     entry.startup = Some(("Starting Minecraft", 10));
                     entry.last_lag = None;
@@ -1352,14 +1459,16 @@ impl Servers {
                     if let Some(event) = player_event(&line) {
                         save_activity |= entry.activity.record(&event, now);
                         happened.extend(player_number(&event, owner.as_deref()));
-                        notices.extend(player_notice(
-                            name,
-                            &title,
-                            &entry.activity,
-                            &event,
-                            owner.as_deref(),
-                            now,
-                        ));
+                        if entry.at_the_door(&event, now) {
+                            notices.extend(player_notice(
+                                name,
+                                &title,
+                                &entry.activity,
+                                &event,
+                                owner.as_deref(),
+                                now,
+                            ));
+                        }
                     }
                     if console_lines::is_lag_line(&line) {
                         if entry.last_lag.is_none() {
@@ -1396,7 +1505,7 @@ impl Servers {
                     if state == ServerState::Running {
                         ready = !quitting;
                         entry.ran = true;
-                        dev_lines(&mut entry.activity, &mut lines, now);
+                        dev_lines(entry, &mut lines, now);
                         // A first start writes `server.properties`; a start may change it.
                         if let Some(oreyard) = &oreyard {
                             entry.properties = oreyard.server_properties(&entry.server.name);
@@ -1622,7 +1731,7 @@ impl Servers {
 /// if the server had printed them once it's running, to check the player screens without a
 /// Minecraft client. Release builds leave this out entirely.
 #[cfg(debug_assertions)]
-fn dev_lines(activity: &mut Activity, lines: &mut Vec<oreyard_ui::ConsoleLine>, now: i64) {
+fn dev_lines(entry: &mut ServerEntry, lines: &mut Vec<oreyard_ui::ConsoleLine>, now: i64) {
     let Ok(path) = std::env::var("OREYARD_DEV_LINES") else {
         return;
     };
@@ -1634,14 +1743,15 @@ fn dev_lines(activity: &mut Activity, lines: &mut Vec<oreyard_ui::ConsoleLine>, 
             _ => (0, line),
         };
         if let Some(event) = player_event(line) {
-            activity.record(&event, now - ago);
+            entry.activity.record(&event, now - ago);
+            entry.at_the_door(&event, now - ago);
         }
         lines.push(console_lines::classify(line));
     }
 }
 
 #[cfg(not(debug_assertions))]
-fn dev_lines(_: &mut Activity, _: &mut Vec<oreyard_ui::ConsoleLine>, _: i64) {}
+fn dev_lines(_: &mut ServerEntry, _: &mut Vec<oreyard_ui::ConsoleLine>, _: i64) {}
 
 /// The server's answer once `save-all flush` is done. Only the server's own message counts:
 /// chat has a `<name>` before it, so nobody can fake this line by typing it.
@@ -1682,6 +1792,7 @@ fn apply_list_change(entry: &mut ServerEntry, change: console_lines::ListChange)
     };
     match change {
         ListChange::Added(player) => {
+            entry.door.solved(&player);
             if find(&entry.friends, &player).is_none() {
                 entry.friends.push(Friend {
                     name: player,
@@ -1826,15 +1937,21 @@ fn player_notice(
                 false,
             )
         }
-        PlayerEvent::TurnedAway {
-            player,
-            why: TurnedAway::NotOnList,
-        } => (
+        PlayerEvent::TurnedAway { player, why } => (
             format!("{player} can't join {title}"),
-            "They aren't on your friends list.".to_string(),
+            match why {
+                TurnedAway::NotOnList => "They aren't on your friends list.",
+                TurnedAway::NotVerified | TurnedAway::GaveUp => {
+                    "Minecraft couldn't check their account."
+                }
+                TurnedAway::Full => "Your world is full.",
+                // You know: you did that.
+                TurnedAway::Banned => return None,
+            }
+            .to_string(),
             Page::Friends,
             player,
-            true,
+            *why == TurnedAway::NotOnList,
         ),
         _ => return None,
     };

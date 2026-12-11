@@ -16,6 +16,7 @@ use oreyard_ui::{
 use crate::commands::{self, Suggestion};
 
 use crate::servers::{ServerEntry, Servers, Status};
+use crate::views::join_check::JoinCheck;
 use crate::views::people::server_icon;
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{
@@ -94,6 +95,8 @@ pub struct Shell {
     pub(crate) friend_name: Entity<TextInput>,
     /// The friend whose profile is open there.
     pub(crate) friend: Option<String>,
+    /// "Friend can't join?" is open there.
+    pub(crate) join_check: Option<JoinCheck>,
     /// The Settings tab's box for the message under the server's name.
     pub(crate) motd: Entity<TextInput>,
     /// Which server's message is in the box, so switching servers loads the right one.
@@ -207,6 +210,7 @@ impl Shell {
             chat_shown: None,
             friend_name,
             friend: None,
+            join_check: None,
             motd,
             motd_for: None,
             copied: false,
@@ -250,6 +254,9 @@ impl Shell {
             self.selected = Some(name);
             self.page = page;
             self.confirm = None;
+            // On the Friends page: whoever just tried to join, not who was picked before.
+            self.friend = None;
+            self.join_check = None;
             cx.notify();
         }
     }
@@ -388,6 +395,9 @@ impl Shell {
             self.page = page;
         }
         self.oreyard_open = std::env::var_os("OREYARD_DEV_OREYARD").is_some();
+        if std::env::var_os("OREYARD_DEV_JOIN_CHECK").is_some() {
+            self.join_check = Some(JoinCheck::new());
+        }
         if let Ok(name) = std::env::var("OREYARD_DEV_SELECT") {
             self.selected = Some(name);
         }
@@ -850,11 +860,7 @@ impl Shell {
         let state = self.servers.read(cx);
         let internet = &state.internet;
         let invite = entry.is_running().then(|| {
-            // The address that works from anywhere once there is one; until then the one for
-            // the same Wi-Fi; without a network, `localhost` on this PC.
-            let address = state
-                .invite_address(entry)
-                .unwrap_or_else(|| oreyard_core::with_port("localhost", entry.port()));
+            let address = state.address_for_friends(entry);
             let to_copy = address.clone();
             let anywhere = state.internet_address(entry).is_some();
             div()
@@ -1120,6 +1126,8 @@ impl Render for Shell {
                         )
                 });
                 let page = self.page;
+                // Someone can't get in: a red dot on the tab that says who.
+                let knocking = (!entry.door.visitors().is_empty()).then_some(theme.danger);
                 let tabs: Vec<AnyElement> = Page::ALL
                     .into_iter()
                     .map(|tab| {
@@ -1128,6 +1136,7 @@ impl Render for Shell {
                             tab.label(),
                             tab == page,
                         )
+                        .dot(knocking.filter(|_| tab == Page::Friends && tab != page))
                         .on_click(cx.listener(move |shell, _e, _w, cx| shell.show(tab, cx)))
                         .into_any_element()
                     })
