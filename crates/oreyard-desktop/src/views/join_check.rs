@@ -6,15 +6,15 @@ use gpui::{
     prelude::*, px,
 };
 use oreyard_core::{Reach, ServerState, Timestamp};
-use oreyard_ui::{Button, Card, Icon, IconName, IconTile, Theme, section_label};
+use oreyard_ui::{Button, Icon, IconName, Pill, Theme, fade, section_label};
 
 use crate::door::Visitor;
 use crate::servers::{ServerEntry, Status};
 use crate::views::shell::Shell;
 use crate::views::time;
 
-/// From this width on, the fixes and what friends see stand next to each other.
-const WIDE: f32 = 900.;
+/// How high one line is.
+const LINE: f32 = 48.;
 
 /// "Friend can't join?", while it's open.
 pub struct JoinCheck {
@@ -150,15 +150,15 @@ fn fixes(seen: Seen, entry: &ServerEntry) -> Vec<Fix> {
 }
 
 /// What to send a friend: the fixes, as a message.
-fn help(seen: Seen, entry: &ServerEntry, address: &str) -> String {
+fn help(fixes: &[Fix], entry: &ServerEntry, address: &str) -> String {
     let mut lines = vec![
         format!("Can't join {}? Try this:", entry.server.title()),
         format!("• Minecraft {}", entry.server.config.version),
         format!("• Address: {address}"),
     ];
     lines.extend(
-        fixes(seen, entry)
-            .into_iter()
+        fixes
+            .iter()
             // The version and the address are in there already.
             .filter(|fix| !matches!(fix.icon, IconName::Game | IconName::Copy))
             .map(|fix| format!("• {}: {}", fix.name, fix.text)),
@@ -166,77 +166,71 @@ fn help(seen: Seen, entry: &ServerEntry, address: &str) -> String {
     lines.join("\n")
 }
 
-/// The panel that "Friend can't join?" opens. `width`: how wide the whole page is.
-pub fn panel(
-    shell: &Shell,
-    entry: &ServerEntry,
-    check: &JoinCheck,
-    width: f32,
-    theme: &Theme,
-    cx: &Context<Shell>,
-) -> Card {
+/// A button that copies that message.
+pub fn copy_help(shell: &Shell, entry: &ServerEntry, fixes: &[Fix], cx: &Context<Shell>) -> Button {
+    let servers = shell.servers.clone();
+    let name = entry.name().to_string();
+    let address = servers.read(cx).address_for_friends(entry);
+    let message = help(fixes, entry, &address);
+    Button::new("copy-help", "Copy help")
+        .icon(IconName::Copy)
+        .on_click(move |_event, _window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(message.clone()));
+            servers.update(cx, |servers, cx| {
+                servers.say(&name, "Copied. Send it to your friend.", true, cx);
+            });
+        })
+}
+
+/// What "Friend can't join?" opens.
+pub fn panel(shell: &Shell, name: &str, cx: &Context<Shell>) -> Option<Div> {
+    let theme = *Theme::of(cx);
+    let check = shell.join_check.as_ref()?;
+    let entry = shell.servers.read(cx).entry(name)?;
+    let fixes = fixes(check.seen, entry);
+    let copy = copy_help(shell, entry, &fixes, cx).large();
+    // With the world off, waking it up is the page's one solid button.
+    let copy = match entry.can_start() {
+        true => copy,
+        false => copy.primary(),
+    };
     let title = div()
         .flex_none()
+        .mb_2()
         .flex()
         .items_center()
-        .justify_between()
+        .gap_2()
         .child(
             div()
-                .text_size(px(26.))
-                .font_weight(FontWeight::BOLD)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(24.))
+                .line_height(px(32.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .child("Friend can't join?"),
         )
+        .child(copy)
+        // The cross ends where everything else does.
         .child(
-            div()
-                .id("close-join-check")
-                .p_2()
-                .rounded(px(8.))
-                .cursor_pointer()
-                .hover(|button| button.bg(theme.secondary))
-                .child(
-                    Icon::new(IconName::Cross)
-                        .size(px(18.))
-                        .color(theme.muted_foreground),
-                )
-                .on_click(cx.listener(|shell, _event, _window, cx| {
-                    shell.join_check = None;
-                    cx.notify();
-                })),
+            div().mr(px(-12.)).child(
+                Button::only_icon("close-join-check", IconName::Cross, "Close")
+                    .ghost()
+                    .large()
+                    .on_click(cx.listener(|shell, _event, _window, cx| {
+                        shell.join_check = None;
+                        cx.notify();
+                    })),
+            ),
         );
-
-    let columns = if width >= WIDE { 3 } else { 2 };
     let seen = div()
         .flex_none()
-        .grid()
-        .grid_cols(columns)
-        .gap(px(10.))
+        .flex()
+        .flex_wrap()
+        .gap_2()
         .children(Seen::ALL.map(|seen| {
-            let on = seen == check.seen;
-            let hover = theme.secondary;
-            div()
-                .id(seen.label())
-                .flex()
-                .items_center()
-                .h(px(46.))
-                .px_4()
-                .rounded(px(10.))
-                .border_1()
-                .border_color(if on { theme.primary } else { theme.border })
-                .bg(if on {
-                    theme.primary.opacity(0.12)
-                } else {
-                    theme.background
-                })
-                .font_family(theme.mono_font)
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .when(!on, |option| {
-                    option
-                        .text_color(theme.muted_foreground)
-                        .cursor_pointer()
-                        .hover(move |option| option.bg(hover))
-                })
-                .child(div().min_w_0().truncate().child(seen.label()))
+            Pill::new(seen.label(), seen.label())
+                .selected(seen == check.seen)
                 .on_click(cx.listener(move |shell, _event, _window, cx| {
                     if let Some(check) = &mut shell.join_check {
                         check.seen = seen;
@@ -244,102 +238,86 @@ pub fn panel(
                     }
                 }))
         }));
-
-    let servers = shell.servers.clone();
-    let name = entry.name().to_string();
-    let message = help(
-        check.seen,
-        entry,
-        &shell.servers.read(cx).address_for_friends(entry),
-    );
-    let copy = Button::new("copy-help", "Copy help for them")
-        .primary()
-        .icon(IconName::Copy)
-        .on_click(move |_event, _window, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(message.clone()));
-            servers.update(cx, |servers, cx| {
-                servers.say(&name, "Copied. Send it to your friend.", true, cx);
-            });
-        });
-
-    Card::new().p_0().min_h_0().child(
+    Some(
         div()
-            .id("join-check")
             .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.card)
             .child(
                 div()
-                    .flex_1()
-                    .flex_shrink_0()
+                    .id("join-check")
+                    .size_full()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_5()
-                    .p(px(28.))
+                    .px_6()
+                    .py_5()
                     .child(title)
-                    .child(checks(shell, entry, Who::Anyone(check.since), theme, cx))
-                    .child(section_label("What do they see?", cx))
+                    .child(checks(shell, entry, Who::Anyone(check.since), &theme, cx))
+                    .child(div().flex_none().mt_1().mb_4().h(px(1.)).bg(theme.border))
+                    .child(section_label("What do they see?", cx).flex_none().mb_3())
                     .child(seen)
-                    .child(
-                        fix_box(fixes(check.seen, entry), theme)
-                            .flex_1()
-                            .child(copy),
-                    ),
+                    .child(fade(
+                        format!("fixes-{}", check.seen.label()),
+                        fix_list(fixes, &theme).mt_2(),
+                    )),
             ),
     )
 }
 
-/// Fixes under each other, in a box of their own; a button goes to the right of them.
-pub fn fix_box(fixes: impl IntoIterator<Item = Fix>, theme: &Theme) -> Div {
-    let fixes = div()
-        .flex_1()
-        .min_w(px(260.))
+/// Things to try, under each other.
+pub fn fix_list(fixes: impl IntoIterator<Item = Fix>, theme: &Theme) -> Div {
+    div()
+        .flex_none()
         .flex()
         .flex_col()
-        .gap_5()
         .children(fixes.into_iter().map(|fix| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .child(IconTile::new(fix.icon, theme.chart_2, 42.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(fix.name),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme.muted_foreground)
-                                .child(fix.text),
-                        ),
-                )
-        }));
+            let icon = Icon::new(fix.icon).color(theme.muted_foreground);
+            let about = div().child(fix.text);
+            line(icon, fix.name, about, None, theme)
+        }))
+}
+
+/// A line: what it is on the left, more about it on the right, and maybe a button.
+fn line(
+    icon: Icon,
+    name: impl Into<SharedString>,
+    about: Div,
+    button: Option<AnyElement>,
+    theme: &Theme,
+) -> Div {
     div()
-        .flex_shrink_0()
+        .h(px(LINE))
+        .flex_none()
         .flex()
-        .flex_wrap()
         .items_center()
-        .gap_5()
-        .p_6()
-        .rounded(px(12.))
-        .bg(theme.background)
-        .child(fixes)
+        .gap_3()
+        .child(icon)
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .child(name.into()),
+        )
+        .child(
+            about
+                .flex_1()
+                .min_w_0()
+                .text_right()
+                .truncate()
+                .text_color(theme.muted_foreground),
+        )
+        .children(button)
 }
 
 // ----- What Oreyard can check from here -----
 
 /// Who the last check is about.
 pub enum Who<'a> {
-    /// This person, who reached the server but couldn't join.
-    Visitor(&'a Visitor),
+    /// This person, who reached the world but couldn't join; and how often they tried.
+    Visitor(&'a Visitor, String),
     /// Anyone who joined or tried to since then.
     Anyone(Timestamp),
 }
@@ -350,6 +328,19 @@ enum State {
     Bad,
     /// Not known yet, or not there yet.
     Waiting,
+    /// It works at home, and nowhere else.
+    Home,
+    Off,
+}
+
+impl State {
+    /// With the world like this: what something is that can't be told yet.
+    fn unknown(self) -> State {
+        match self {
+            State::Off => State::Off,
+            _ => State::Waiting,
+        }
+    }
 }
 
 /// The way from a friend to the world, step by step.
@@ -359,7 +350,7 @@ pub fn checks(
     who: Who,
     theme: &Theme,
     cx: &Context<Shell>,
-) -> impl IntoElement + use<> {
+) -> Div {
     let name = entry.name().to_string();
     let servers = shell.servers.read(cx);
 
@@ -370,13 +361,12 @@ pub fn checks(
         ),
         Status::Live(ServerState::Stopping) => (State::Waiting, "Stopping…".into()),
         _ if entry.is_running() => (State::Waiting, "Starting…".into()),
-        _ => (State::Bad, "Off".into()),
+        _ => (State::Off, "Off".into()),
     };
     let start = entry.can_start().then(|| {
         let (servers, name) = (shell.servers.clone(), name.clone());
         Button::new("check-start", "Start")
             .small()
-            .primary()
             .icon(IconName::Play)
             .on_click(move |_event, _window, cx| {
                 servers.update(cx, |servers, cx| servers.start(&name, cx))
@@ -387,9 +377,9 @@ pub fn checks(
         row("Your world is on", about, world, start, theme),
         address_row(shell, entry, world, theme, cx),
         match who {
-            Who::Visitor(visitor) => row(
+            Who::Visitor(visitor, tries) => row(
                 format!("{} reached you", visitor.player),
-                time::clock(visitor.last),
+                tries,
                 State::Good,
                 None,
                 theme,
@@ -413,7 +403,7 @@ pub fn checks(
                 let state = if someone.is_some() {
                     State::Good
                 } else {
-                    State::Waiting
+                    world.unknown()
                 };
                 row(
                     "Your friend reached you",
@@ -425,18 +415,7 @@ pub fn checks(
             }
         },
     ];
-    div()
-        .id("checks")
-        .flex_none()
-        .flex()
-        .flex_col()
-        .px(px(22.))
-        .py_2()
-        .rounded(px(12.))
-        .bg(theme.background)
-        .children(rows.into_iter().enumerate().map(|(index, row)| {
-            row.when(index > 0, |row| row.border_t_1().border_color(theme.border))
-        }))
+    div().flex_none().flex().flex_col().children(rows)
 }
 
 /// Does the address friends use lead to the world?
@@ -451,7 +430,7 @@ fn address_row(
     let internet = &servers.internet;
     let address = servers.address_for_friends(entry);
     if world != State::Good {
-        return row("Your address works", "", State::Waiting, None, theme);
+        return row("Your address works", "", world.unknown(), None, theme);
     }
     let (state, about) = match entry.reach {
         None => (State::Waiting, "Checking…".to_string()),
@@ -463,7 +442,7 @@ fn address_row(
             Some(problem) => (State::Bad, problem.clone()),
             None => (State::Waiting, "Making it…".into()),
         },
-        Some(Reach::WifiOnly) => (State::Waiting, "Only on your Wi-Fi".into()),
+        Some(Reach::WifiOnly) => (State::Home, "Your Wi-Fi only".into()),
     };
     let offer = entry.reach == Some(Reach::WifiOnly) && !internet.linked && entry.is_ours();
     let button = offer.then(|| match internet.linking.clone() {
@@ -500,39 +479,9 @@ fn row(
         State::Good => (IconName::Check, theme.live),
         State::Bad => (IconName::Cross, theme.danger),
         State::Waiting => (IconName::Clock, theme.busy),
+        State::Home => (IconName::Wifi, theme.busy),
+        State::Off => (IconName::Clock, theme.muted_foreground),
     };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .min_h(px(54.))
-        .child(
-            div()
-                .size(px(30.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(color.opacity(0.15))
-                .child(Icon::new(icon).size(px(15.)).color(color)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(name.into()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_right()
-                .truncate()
-                .text_size(px(14.))
-                .text_color(theme.muted_foreground)
-                .child(about.into()),
-        )
-        .children(button)
+    let icon = Icon::new(icon).color(color);
+    line(icon, name, div().child(about.into()), button, theme)
 }

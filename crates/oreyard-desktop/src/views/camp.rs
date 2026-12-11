@@ -338,7 +338,7 @@ fn landing(t: f32) -> f32 {
 }
 
 /// The chip over somebody's head.
-fn tag(sky: &Sky) -> Div {
+pub(super) fn tag(sky: &Sky) -> Div {
     div()
         .h(px(24.))
         .px(px(9.))
@@ -355,7 +355,7 @@ fn tag(sky: &Sky) -> Div {
         .whitespace_nowrap()
 }
 
-fn name_tag(name: &str, first_time: bool, sky: &Sky) -> Div {
+pub(super) fn name_tag(name: &str, first_time: bool, sky: &Sky) -> Div {
     tag(sky)
         .max_w(px(EACH - 4.))
         .child(div().min_w_0().truncate().child(name.to_string()))

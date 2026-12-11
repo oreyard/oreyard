@@ -77,6 +77,8 @@ pub enum Confirm {
     Delete { everything: bool },
     /// Disconnect Oreyard from playit.gg?
     Unlink,
+    /// Take this friend off the list?
+    Remove(String),
 }
 
 pub struct Shell {
@@ -104,6 +106,9 @@ pub struct Shell {
     pub(crate) friend_name: Entity<TextInput>,
     /// The friend whose profile is open there.
     pub(crate) friend: Option<String>,
+    /// The land there: your camp, and its gate.
+    pub(crate) camp: Scene,
+    pub(crate) gate: Scene,
     /// "Friend can't join?" is open there.
     pub(crate) join_check: Option<JoinCheck>,
     /// The Settings tab's box for the message under the server's name.
@@ -143,7 +148,7 @@ impl Shell {
         let command = cx.new(|cx| TextInput::new("Type a command", cx));
         let chat = cx.new(|cx| TextInput::new("Message everyone", cx));
         let say = cx.new(|cx| TextInput::new("Say something\u{2026}", cx).bare());
-        let friend_name = cx.new(|cx| TextInput::new("Minecraft name", cx));
+        let friend_name = cx.new(|cx| TextInput::new("Minecraft name", cx).bare());
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let subscriptions = vec![
             // Redraw whenever the servers change.
@@ -234,6 +239,8 @@ impl Shell {
             chat_shown: None,
             friend_name,
             friend: None,
+            camp: Scene::default(),
+            gate: Scene::default(),
             join_check: None,
             motd,
             motd_for: None,
@@ -871,7 +878,7 @@ impl Shell {
                 Page::Home => unreachable!("drawn above"),
                 Page::Chat => chat_page::render(self, cx).into_any_element(),
                 Page::Console => console_page::render(self, cx).into_any_element(),
-                Page::Friends => friends::render(self, width, height, cx).into_any_element(),
+                Page::Friends => friends::render(self, width, height, window, cx),
                 Page::Backups => backups::render(self, width, height, cx).into_any_element(),
                 Page::Settings => settings::render(self, width < 860., cx).into_any_element(),
             };
