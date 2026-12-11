@@ -10,7 +10,10 @@ use gpui::{
     ListAlignment, ListState, Subscription, Window, div, prelude::*, px,
 };
 use oreyard_core::{FeedKind, FriendChange, Timestamp};
-use oreyard_ui::{Button, IconName, InputEvent, InputKey, Link, TextInput, Theme, Toast, dialog};
+use oreyard_ui::{
+    Button, IconName, InputEvent, InputKey, TextInput, Theme, Toast, dialog, dialog_title,
+    hold_focus,
+};
 
 use crate::commands::{self, Suggestion};
 use crate::servers::{ServerEntry, Servers};
@@ -19,8 +22,8 @@ use crate::views::join_check::JoinCheck;
 use crate::views::land::{self, Scene, View, Wanted};
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{
-    backups, chat_page, console_page, delete_dialog, friends, home, oreyard_dialog, pc, settings,
-    time,
+    backups, camp, chat_page, console_page, delete_dialog, friends, home, oreyard_dialog, pc,
+    people, settings, time,
 };
 
 /// The pages of a world.
@@ -318,12 +321,7 @@ impl Shell {
             [entry] => format!("{} is still on", entry.server.title()),
             _ => format!("{} worlds are still on", on.len()),
         };
-        let playing: usize = on.iter().map(|entry| entry.activity.online().len()).sum();
-        let playing = match playing {
-            0 => None,
-            1 => Some("1 friend is playing.".to_string()),
-            n => Some(format!("{n} friends are playing.")),
-        };
+        let playing = people::who_is_playing(&on, servers.owner(), theme);
         let has_tray = cx.global::<crate::HasTray>().0;
         let stop = |shell: &mut Shell, cx: &mut Context<Shell>| {
             shell.closing = false;
@@ -333,61 +331,44 @@ impl Shell {
             shell.closing = false;
             cx.notify();
         };
+        let keep = Button::new("close-keep", "Keep on in the tray").on_click(cx.listener(
+            |shell, _e, window, cx| {
+                shell.closing = false;
+                window.remove_window();
+                cx.notify();
+            },
+        ));
+        let buttons = div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("close-cancel", "Cancel")
+                    .ghost()
+                    .on_click(cx.listener(move |shell, _e, _w, cx| cancel(shell, cx))),
+            )
+            .children(has_tray.then_some(keep))
+            .child(
+                Button::new("close-stop", "Stop and quit")
+                    .primary()
+                    .on_click(cx.listener(move |shell, _e, _w, cx| stop(shell, cx))),
+            );
         let body = div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .children(playing.map(|text| {
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(text)
-            }))
-            .child(
-                div()
-                    .mt_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        Button::new("close-stop", "Stop and quit")
-                            .primary()
-                            .on_click(cx.listener(move |shell, _e, _w, cx| stop(shell, cx))),
-                    )
-                    .when(has_tray, |buttons| {
-                        buttons.child(
-                            Button::new("close-keep", "Keep running in the tray").on_click(
-                                cx.listener(|shell, _e, window, cx| {
-                                    shell.closing = false;
-                                    window.remove_window();
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                    })
-                    .child(
-                        div().flex().justify_center().pt_1().child(
-                            Link::new("close-cancel", "Cancel")
-                                .on_click(cx.listener(move |shell, _e, _w, cx| cancel(shell, cx))),
-                        ),
-                    ),
-            );
-        dialog(420., body, cx)
-            .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(move |shell, event: &KeyDownEvent, window, cx| {
+            .child(dialog_title(title))
+            .children(playing.map(|playing| playing.mt_2()))
+            .child(buttons.mt_6());
+        hold_focus(dialog(460., body, cx), &self.dialog_focus).on_key_down(cx.listener(
+            move |shell, event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     // With the keyboard on a button, Enter presses that one.
                     "enter" if shell.dialog_focus.is_focused(window) => stop(shell, cx),
                     "escape" => cancel(shell, cx),
                     _ => {}
                 }
-            }))
+            },
+        ))
     }
 
     /// Opens the setup: at Welcome (`welcome`), or at "Make your world" for another server.

@@ -35,6 +35,34 @@ pub fn faces(names: &[String], size: f32, most: usize, theme: &Theme) -> Option<
     })
 }
 
+/// Who a question would throw out: their faces, and "2 friends are playing". Nothing when
+/// nobody is on.
+pub fn who_is_playing(entries: &[&ServerEntry], owner: Option<&str>, theme: &Theme) -> Option<Div> {
+    let on: Vec<String> = entries
+        .iter()
+        .flat_map(|entry| entry.activity.online())
+        .map(|(name, _)| name)
+        .collect();
+    let friends = on
+        .iter()
+        .filter(|name| !owner.is_some_and(|owner| owner.eq_ignore_ascii_case(name)))
+        .count();
+    let words = match friends {
+        0 => "You are playing".to_string(),
+        1 => "1 friend is playing".to_string(),
+        n => format!("{n} friends are playing"),
+    };
+    let faces = faces(&on, 24., 6, theme)?;
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(faces)
+            .child(words),
+    )
+}
+
 /// A server's picture: its icon, or else the first letter of its name in colour.
 pub fn server_icon(entry: &ServerEntry, size: f32, radius: Pixels, theme: &Theme) -> AnyElement {
     let icon = entry.icon.clone().map(Into::into);

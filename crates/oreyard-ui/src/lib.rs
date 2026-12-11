@@ -46,7 +46,7 @@ pub use checkbox::Checkbox;
 pub use choice::ChoiceCard;
 pub use console::{Console, ConsoleLine, Tone};
 pub use control::focus_ring;
-pub use dialog::dialog;
+pub use dialog::{dialog, dialog_title, hold_focus};
 pub use fade::fade;
 pub use field::Field;
 pub use icon::{Icon, IconName};

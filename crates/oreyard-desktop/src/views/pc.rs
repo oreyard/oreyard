@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, Context, Div, FontWeight, Hsla, KeyDownEvent, Window, div, prelude::*, px};
 use oreyard_core::{PcUsage, ProcessUsage};
-use oreyard_ui::{Button, IconName, Theme, dialog};
+use oreyard_ui::{Button, IconName, Theme, dialog, hold_focus};
 
 use crate::servers::SAMPLES_KEPT;
 use crate::views::shell::{Page, Shell};
@@ -207,8 +207,7 @@ pub fn render(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEle
             ),
         );
     let room: f32 = window.viewport_size().width.into();
-    dialog(WIDTH.min(room - 48.), body, cx)
-        .track_focus(&shell.dialog_focus)
+    hold_focus(dialog(WIDTH.min(room - 48.), body, cx), &shell.dialog_focus)
         .on_key_down(cx.listener(|shell, event: &KeyDownEvent, _window, cx| {
             if event.keystroke.key == "escape" {
                 close(shell, cx);
