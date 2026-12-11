@@ -4400,11 +4400,19 @@ dependencies = [
  "ksni",
  "notify-rust",
  "oreyard-core",
+ "oreyard-land",
  "oreyard-ui",
  "raw-window-handle",
  "tempfile",
  "windows 0.61.3",
  "winresource",
+]
+
+[[package]]
+name = "oreyard-land"
+version = "0.1.5"
+dependencies = [
+ "image",
 ]
 
 [[package]]
