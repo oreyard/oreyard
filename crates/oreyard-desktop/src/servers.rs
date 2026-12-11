@@ -692,10 +692,7 @@ impl Servers {
                     server,
                     status: Status::Stopped,
                     console: None,
-                    output: cx.new(|_cx| {
-                        Console::new(MAX_LINES)
-                            .placeholder("Start the server and everything it says shows up here.")
-                    }),
+                    output: cx.new(|_cx| Console::new(MAX_LINES)),
                     friends: Vec::new(),
                     whitelist_on: false,
                     backups: Vec::new(),

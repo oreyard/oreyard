@@ -44,7 +44,7 @@ pub use button::Button;
 pub use card::Card;
 pub use checkbox::Checkbox;
 pub use choice::ChoiceCard;
-pub use console::{Console, ConsoleLine, Tone, console_row};
+pub use console::{Console, ConsoleLine, Tone};
 pub use control::focus_ring;
 pub use dialog::dialog;
 pub use fade::fade;

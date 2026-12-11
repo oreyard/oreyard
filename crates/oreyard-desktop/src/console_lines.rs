@@ -167,9 +167,9 @@ pub fn is_refused_line(raw: &str) -> bool {
     })
 }
 
-/// A command typed in Oreyard, shown in the console like `> time set day`.
+/// A command typed in Oreyard. The console puts a mark in front of it.
 pub fn command(text: &str) -> ConsoleLine {
-    line(None, &format!("> {text}"), Tone::Command)
+    line(None, text, Tone::Command)
 }
 
 #[cfg(test)]
