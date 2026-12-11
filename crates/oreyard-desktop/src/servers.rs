@@ -365,6 +365,7 @@ impl Servers {
         cx.set_global(servers.saved_theme().theme());
         servers.start_tunnels(cx);
         crate::updates::watch(cx);
+        crate::faces::show_kept(&servers, cx);
         crate::faces::watch(cx);
         crate::numbers::watch(cx);
         servers
