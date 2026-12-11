@@ -49,7 +49,9 @@ pub fn render(
     cx: &Context<Shell>,
 ) -> Div {
     let theme = *Theme::of(cx);
-    let feed: Vec<&FeedItem> = entry.activity.feed_since(time::start_of_today()).collect();
+    let mut feed: Vec<&FeedItem> = entry.activity.feed_since(time::start_of_today()).collect();
+    // It comes newest first.
+    feed.reverse();
     let card = div()
         .size_full()
         .flex()
@@ -376,8 +378,11 @@ fn last_said(entry: &ServerEntry) -> Vec<(&FeedItem, &str)> {
             FeedKind::Chat(text) => Some((item, text.as_str())),
             _ => None,
         })
+        .take(ROWS)
         .collect();
-    said.split_off(said.len().saturating_sub(ROWS))
+    // They came newest first.
+    said.reverse();
+    said
 }
 
 fn chat(said: Vec<(&FeedItem, &str)>, row: f32, theme: &Theme, cx: &Context<Shell>) -> Div {

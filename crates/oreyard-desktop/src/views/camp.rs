@@ -48,17 +48,17 @@ pub struct Here {
 pub fn everyone(entry: &ServerEntry, owner: Option<&str>, now: Timestamp) -> Vec<Here> {
     let is_owner = |name: &str| owner.is_some_and(|owner| owner.eq_ignore_ascii_case(name));
     let today = time::start_of_today();
-    let mut speaking = Vec::new();
+    // The feed comes newest first, so the first thing found is the last thing they said.
+    let mut speaking: Vec<(&str, Timestamp, &str)> = Vec::new();
     for item in entry.activity.feed_since(now - SAID_FOR) {
         if let FeedKind::Chat(text) = &item.kind
+            && speaking.len() < SPEAKERS
             && !is_owner(&item.player)
+            && !speaking.iter().any(|(name, ..)| *name == item.player)
         {
-            speaking.retain(|(name, ..): &(&str, _, _)| *name != item.player);
-            speaking.push((item.player.as_str(), item.time, text.as_str()));
+            speaking.push((&item.player, item.time, text));
         }
     }
-    let quiet = speaking.len().saturating_sub(SPEAKERS);
-    let speaking = &speaking[quiet..];
     let mut here: Vec<Here> = entry
         .activity
         .online()
