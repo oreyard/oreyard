@@ -15,7 +15,7 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 
 > **Status: early.** For Linux and Windows, Java Edition only (Paper and Vanilla).
 
-<p align="center"><img src="docs/home.png" alt="Oreyard: the Home screen of a running server" width="860"></p>
+<p align="center"><img src="docs/home.png" alt="Oreyard: your world, with friends round the fire" width="860"></p>
 
 ## What it does
 
@@ -29,9 +29,10 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 - **From anywhere:** one click gives each server an address that works from any network, through
   [playit.gg](https://playit.gg) (a free account; you approve Oreyard in your browser once). No
   router settings, nothing to install: Oreyard runs playit.gg's open-source agent itself.
-- **Home:** players now and today's peak, how smoothly it runs, its memory, how long it's been on,
-  the PC's CPU, memory and disk over the last five minutes, who's playing, who came today, your
-  world's age and size, the last backup, and the server's logs.
+- **Home:** your world, in pixels. Your friends stand round the fire with what they say over their
+  heads, and night falls when it's off. Below: who came today, your world's numbers, and how your
+  PC is doing (with charts of the last five minutes).
+- **Themes:** Emerald, Diamond, Amethyst, Copper, and Quartz, the light one.
 - **Chat:** read what everyone says in the game, with joins and leaves in between, and reply.
 - **Friends:** only people on your list can join. Add someone by their Minecraft name, see who's
   playing and how much each friend played this week, and make them an admin with one switch.
@@ -46,14 +47,13 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
   its files, one click away; and deleting it, with or without its backups.
 - **Notifications:** "Riya joined", "Sunny Hills is ready", and when someone who isn't on your list
   tries to join, with a button to add them. Only while Oreyard's window isn't in front, and never
-  the same one twice in a short while. Turn them off in the tray.
+  the same one twice in a short while. Turn them off in Settings or the tray.
 - **Tray:** the icon gets a green dot while a server is on; its menu starts, stops and opens each
   server and copies its address. Closing the window while a server runs asks whether to stop it or
   keep it running in the tray. Quitting, logging out or shutting down stops servers safely, so
   worlds are never cut off mid-save.
-- **Updates:** when a newer Oreyard is out, a link to it appears in the sidebar. Oreyard asks GitHub
+- **Updates:** when a newer Oreyard is out, a button for it appears at the bottom left. Oreyard asks GitHub
   when it opens and every 12 hours.
-- **Your name, notifications and sharing:** click your name at the bottom of the sidebar.
 
 <p align="center"><img src="docs/friends.png" alt="The Friends tab: who's playing, and one friend's profile" width="860"></p>
 
@@ -61,7 +61,7 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 
 <p align="center"><img src="docs/chat.png" alt="The Chat tab" width="860"></p>
 
-<p align="center"><img src="docs/settings.png" alt="The Settings tab: the server's memory and files" width="860"></p>
+<p align="center"><img src="docs/settings.png" alt="The Settings tab: five themes to choose from" width="860"></p>
 
 ### Where the faces come from
 
@@ -76,8 +76,8 @@ Whoever has no skin there gets a face that Oreyard draws itself.
 ### Anonymous numbers
 
 Oreyard counts how many people use it, and what breaks. While it's open, every few minutes and when
-something happens, it sends a few numbers to `oreyard.suraniharsh.com`. **To turn this off,** click your name
-at the bottom of the sidebar. In Europe it starts turned off.
+something happens, it sends a few numbers to `oreyard.suraniharsh.com`. **To turn this off,** go to
+Settings → You. In Europe it starts turned off.
 
 | Sent | For example |
 |---|---|
@@ -140,7 +140,7 @@ servers made with one show up in the other:
 ├── java/<version>/   Java that Oreyard downloaded itself
 ├── faces/            your friends' faces
 ├── playit/           the playit.gg key (readable only by you) and each server's address
-├── profile.toml      your Minecraft name, and whether you want notifications and share numbers
+├── profile.toml      your Minecraft name, your theme, and whether you want notifications and share numbers
 └── stats.json        the numbers it has sent
 ```
 
@@ -152,6 +152,7 @@ Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 ## Development
 
 - `crates/oreyard-desktop`: the app (its screens are in `src/views`).
+- `crates/oreyard-land`: paints the pixel land, as plain pictures.
 - `crates/oreyard-ui`: Oreyard's own components (buttons, cards, text boxes, switches, the console),
   drawn with GPUI and themed in one place.
 - `packaging/`: what's needed to install the app: the Linux AppImage and the Windows installer.
