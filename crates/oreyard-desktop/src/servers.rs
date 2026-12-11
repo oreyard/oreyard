@@ -248,6 +248,8 @@ pub struct Servers {
     pub notifications: bool,
     /// Anonymous numbers about how Oreyard is used are shared (from `profile.toml`).
     pub sharing: bool,
+    /// The theme the owner picked (from `profile.toml`).
+    pub theme: ThemeId,
     /// Fewer moving things (from `profile.toml`).
     pub less_motion: bool,
     /// Shares them, and what it was last told is going on.
@@ -345,6 +347,7 @@ impl Servers {
             newer: None,
             notifications: true,
             sharing: false,
+            theme: ThemeId::default(),
             less_motion: false,
             stats: None,
             shared: None,
@@ -362,7 +365,8 @@ impl Servers {
         }
         cx.set_reduce_motion(servers.less_motion);
         // Before the first window opens, so it never shows in another theme first.
-        cx.set_global(servers.saved_theme().theme());
+        servers.theme = servers.saved_theme();
+        cx.set_global(servers.theme.theme());
         servers.start_tunnels(cx);
         crate::updates::watch(cx);
         crate::faces::show_kept(&servers, cx);
@@ -545,6 +549,7 @@ impl Servers {
 
     /// Puts a theme on the app, and remembers it.
     pub fn set_theme(&mut self, theme: ThemeId, cx: &mut Context<Servers>) {
+        self.theme = theme;
         oreyard_ui::wear(theme, cx);
         if let Some(oreyard) = &self.oreyard
             && let Err(error) = oreyard.set_theme(theme.id())

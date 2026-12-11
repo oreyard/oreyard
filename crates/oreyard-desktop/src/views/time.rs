@@ -19,6 +19,17 @@ fn local(time: Timestamp) -> Option<DateTime<Local>> {
     Local.timestamp_opt(time, 0).single()
 }
 
+/// How long someone has been on: "just joined", "48 min", "2 h 5 min".
+pub fn playing_for(secs: i64) -> String {
+    let minutes = secs.max(0) / 60;
+    match minutes {
+        0..=1 => "just joined".into(),
+        2..=59 => format!("{minutes} min"),
+        _ if minutes % 60 == 0 => format!("{} h", minutes / 60),
+        _ => format!("{} h {} min", minutes / 60, minutes % 60),
+    }
+}
+
 /// "just now", "5 minutes ago", "2 hours ago", "yesterday", "3 days ago".
 pub fn ago(then: Timestamp, now: Timestamp) -> String {
     let secs = (now - then).max(0);
@@ -168,6 +179,14 @@ mod tests {
             .and_hms_opt(hour, minute, 0)
             .unwrap();
         timestamp_of(time)
+    }
+
+    #[test]
+    fn playing_time() {
+        assert_eq!(playing_for(30), "just joined");
+        assert_eq!(playing_for(48 * 60), "48 min");
+        assert_eq!(playing_for(120 * 60), "2 h");
+        assert_eq!(playing_for(125 * 60), "2 h 5 min");
     }
 
     #[test]

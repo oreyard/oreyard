@@ -1,9 +1,9 @@
 //! The memory setting: how much of the PC's memory a server may use, shown as a part of all
 //! of it, with ready-made sizes to pick.
 
-use gpui::{Context, Div, FontWeight, div, prelude::*, px};
+use gpui::{Context, Div, Hsla, div, prelude::*, px};
 use oreyard_core::{MIN_MEMORY_MB, PcUsage, ProcessUsage, max_server_memory_mb, total_memory_mb};
-use oreyard_ui::{Card, Icon, IconName, PortionSlider, Theme, status_dot};
+use oreyard_ui::{PortionSlider, Segmented, Theme, status_dot};
 
 use crate::servers::ServerEntry;
 use crate::views::shell::Shell;
@@ -78,58 +78,46 @@ fn recommended(friends: usize, most: u32) -> Option<u32> {
         .map(|(size, ..)| *size)
 }
 
-/// What's in the card, under its heading.
-pub fn render(
-    card: Card,
-    entry: &ServerEntry,
-    pc: Option<PcUsage>,
-    theme: &Theme,
-    cx: &Context<Shell>,
-) -> Card {
+pub fn render(entry: &ServerEntry, pc: Option<PcUsage>, theme: &Theme, cx: &Context<Shell>) -> Div {
     let given = entry.server.config.memory_mb;
     let most = most_memory();
     let parts = Parts::new(pc, entry.usage.back().copied().flatten(), given);
     let shell = cx.entity().downgrade();
 
-    let label = |text: String| {
-        div()
-            .text_size(px(13.))
-            .text_color(theme.muted_foreground)
-            .child(text)
-    };
-    let with_dot = |dot, label: Div| {
+    // Which part of the bar is whose.
+    let key = |color: Option<Hsla>, what: String, mb: u32| {
         div()
             .flex()
             .items_center()
             .gap_2()
-            .child(status_dot(dot))
-            .child(label)
+            .min_w_0()
+            .children(color.map(status_dot))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child(what),
+            )
+            .child(div().flex_none().child(status::memory(mb)))
     };
-    let legend = div()
+    let free = key(None, "Free".into(), parts.free)
+        .when(parts.free < LOW_FREE_MB, |free| free.text_color(theme.busy));
+    let keys = div()
         .flex()
-        .flex_wrap()
         .justify_between()
-        .gap_x_4()
-        .gap_y_1()
-        .when(pc.is_some(), |legend| {
-            legend.child(with_dot(
-                theme.muted_foreground,
-                label(format!("Your other apps {}", status::memory(parts.others))),
-            ))
+        .gap_4()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .when(pc.is_some(), |keys| {
+            keys.child(key(Some(theme.taken()), "Your other apps".into(), parts.others).flex_none())
         })
-        .child(with_dot(
-            theme.primary,
-            label(format!(
-                "{} {}",
-                entry.server.title(),
-                status::memory(given)
-            ))
-            .text_color(theme.primary_hover),
+        .child(key(
+            Some(theme.primary),
+            entry.server.title().to_string(),
+            given,
         ))
-        .child(
-            label(format!("Free {}", status::memory(parts.free)))
-                .when(parts.free < LOW_FREE_MB, |free| free.text_color(theme.busy)),
-        );
+        .child(free.flex_none());
     let bar = PortionSlider::new("memory", parts.share(parts.others), parts.share(given))
         .on_change({
             let shell = shell.clone();
@@ -140,76 +128,33 @@ pub fn render(
                 }
             }
         });
-    let best = recommended(entry.friends.len(), most);
-    let sizes = SIZES
+    // Ready-made sizes; the one that suits this world best has a star.
+    let sizes: Vec<(u32, &str, usize)> = SIZES
         .into_iter()
         .filter(|(size, ..)| *size <= most)
-        .map(|(size, players, _)| {
-            let shell = shell.clone();
-            size_card(size, players, size == given, best == Some(size), theme).on_click(
-                move |_event, _window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.set_memory(size, cx));
-                },
-            )
-        });
-    card.child(div().flex().flex_col().gap_3().child(bar).child(legend))
-        .child(div().flex().flex_wrap().gap_3().children(sizes))
-}
-
-/// One size to pick; the one that suits this server best has a star.
-fn size_card(
-    size: u32,
-    players: &'static str,
-    picked: bool,
-    best: bool,
-    theme: &Theme,
-) -> gpui::Stateful<Div> {
-    let hover = theme.secondary;
+        .collect();
+    let at = |wanted: u32| sizes.iter().position(|(size, ..)| *size == wanted);
+    let picker = Segmented::new(
+        "memory-sizes",
+        sizes.iter().map(|(size, ..)| status::memory(*size)),
+        at(given),
+    )
+    .notes(sizes.iter().map(|(_, players, _)| *players))
+    .star(recommended(entry.friends.len(), most).and_then(at))
+    .on_select({
+        let sizes: Vec<u32> = sizes.iter().map(|(size, ..)| *size).collect();
+        move |index, _event, _window, cx| {
+            let size = sizes[index];
+            let _ = shell.update(cx, |shell, cx| shell.set_memory(size, cx));
+        }
+    });
     div()
-        .id(("memory-size", size))
-        .flex_grow(1.)
-        .flex_basis(px(150.))
         .flex()
         .flex_col()
-        .gap_1()
-        .px_4()
-        .py(px(14.))
-        .rounded(theme.radius)
-        .border_2()
-        .border_color(if picked { theme.primary } else { theme.border })
-        .when(picked, |card| card.bg(theme.secondary))
-        .when(!picked, |card| {
-            card.cursor_pointer().hover(move |card| card.bg(hover))
-        })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(status::memory(size)),
-                )
-                .when(best, |row| {
-                    row.child(Icon::new(IconName::Star).size(px(18.)).color(theme.busy))
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(13.))
-                .text_color(theme.muted_foreground)
-                .child(
-                    Icon::new(IconName::Person)
-                        .size(px(16.))
-                        .color(theme.muted_foreground),
-                )
-                .child(players),
-        )
+        .gap_2()
+        .child(bar)
+        .child(keys)
+        .child(div().pt_2().child(picker))
 }
 
 #[cfg(test)]

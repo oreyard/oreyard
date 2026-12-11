@@ -54,7 +54,7 @@ pub use icon_tile::IconTile;
 pub use input::{InputEvent, InputKey, TextInput};
 pub use label::{section_label, status_dot};
 pub use link::Link;
-pub use menu_item::MenuItem;
+pub use menu_item::{Menu, MenuItem};
 pub use motion::{GLIDE, NEAR, POP, SNAP};
 pub use nav::{Nav, NavItem};
 pub use pill::Pill;

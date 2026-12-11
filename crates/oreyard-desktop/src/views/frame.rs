@@ -10,7 +10,7 @@ use oreyard_ui::{Avatar, Button, Icon, IconName, Nav, NavItem, Sky, Theme, fade,
 use crate::servers::ServerEntry;
 use crate::views::people::server_icon;
 use crate::views::shell::{Page, Shell};
-use crate::views::{oreyard_dialog, status};
+use crate::views::{settings, status};
 
 /// The space between the panel and the window's edge.
 pub const EDGE: f32 = 8.;
@@ -164,8 +164,9 @@ pub fn rail(
                 .focus_visible(move |style| style.shadow(ring))
                 .tooltip(tip(owner.clone()))
                 .child(Avatar::new(&owner, 36.))
-                .on_click(cx.listener(|shell, _event, window, cx| {
-                    oreyard_dialog::open(shell, window, cx);
+                .on_click(cx.listener(|shell, _event, _window, cx| {
+                    shell.section = settings::Section::Theme;
+                    shell.show(Page::Settings, cx);
                 }))
         }))
 }

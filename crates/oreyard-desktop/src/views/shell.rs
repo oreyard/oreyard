@@ -22,8 +22,8 @@ use crate::views::join_check::JoinCheck;
 use crate::views::land::{self, Scene, View, Wanted};
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{
-    backups, camp, chat_page, console_page, delete_dialog, friends, home, oreyard_dialog, pc,
-    people, settings, time,
+    backups, camp, chat_page, console_page, delete_dialog, friends, home, pc, people, settings,
+    theme_page, time,
 };
 
 /// The pages of a world.
@@ -142,8 +142,8 @@ pub struct Shell {
     history_at: Option<usize>,
     /// The window's close button was pressed while a server runs: ask what to do.
     closing: bool,
-    /// The settings for Oreyard itself are open.
-    pub(crate) oreyard_open: bool,
+    /// The pictures of the themes in the settings, and the one being tried on.
+    pub(crate) themes: theme_page::ThemePage,
     /// Holds the keyboard while a question is open over the page, for Enter and Escape.
     pub(crate) dialog_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -262,7 +262,7 @@ impl Shell {
             setup: None,
             facts: None,
             closing: false,
-            oreyard_open: false,
+            themes: theme_page::ThemePage::default(),
             dialog_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -397,8 +397,8 @@ impl Shell {
     }
 
     /// For developing only (debug builds): `OREYARD_DEV_START=<server>` starts that server,
-    /// `OREYARD_DEV_SELECT=<server>` picks one, and `OREYARD_DEV_PAGE=<tab>` opens a tab, so
-    /// screens can be checked without clicking. Release builds leave this out entirely.
+    /// `OREYARD_DEV_SELECT=<server>` picks one, and `OREYARD_DEV_PAGE=<tab>` opens a tab (with
+    /// `OREYARD_DEV_SECTION=<part of the settings>`), so screens can be checked without clicking. Release builds leave this out entirely.
     #[cfg(debug_assertions)]
     fn dev_start(&mut self, cx: &mut Context<Shell>) {
         if let Ok(name) = std::env::var("OREYARD_DEV_START") {
@@ -413,7 +413,12 @@ impl Shell {
         {
             self.page = page;
         }
-        self.oreyard_open = std::env::var_os("OREYARD_DEV_OREYARD").is_some();
+        if let Some(section) = std::env::var("OREYARD_DEV_SECTION")
+            .ok()
+            .and_then(|label| settings::Section::called(&label))
+        {
+            self.section = section;
+        }
         if std::env::var_os("OREYARD_DEV_JOIN_CHECK").is_some() {
             self.join_check = Some(JoinCheck::new());
         }
@@ -722,6 +727,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+        theme_page::put_back_if_gone(self, cx);
         let theme = *Theme::of(cx);
         let closing = self
             .closing
@@ -737,7 +743,6 @@ impl Render for Shell {
             Some(Confirm::Delete { everything }) => delete_dialog::render(self, everything, cx),
             _ => None,
         };
-        let oreyard = self.oreyard_open.then(|| oreyard_dialog::render(self, cx));
         let pc = self.pc_open.then(|| pc::render(self, window, cx));
         let room = Room::of(window);
         let selected = self.selected_name(cx);
@@ -745,6 +750,9 @@ impl Render for Shell {
         let quitting = self.servers.read(cx).quitting;
         let panel = match &selected {
             Some(name) => self.panel(name, &room, window, cx),
+            None if self.page == Page::Settings => {
+                settings::without_a_world(self, &room, window, cx).into_any_element()
+            }
             None => self.empty_land(&room, window, cx),
         };
 
@@ -791,7 +799,7 @@ impl Render for Shell {
                             .border_color(theme.border),
                     ),
             )
-            .children(closing.or(deleting).or(oreyard).or(pc))
+            .children(closing.or(deleting).or(pc))
     }
 }
 
@@ -855,7 +863,7 @@ impl Shell {
                 Page::Console => console_page::render(self, window, cx).into_any_element(),
                 Page::Friends => friends::render(self, width, height, window, cx),
                 Page::Backups => backups::render(self, width, height, cx).into_any_element(),
-                Page::Settings => settings::render(self, width < 860., cx).into_any_element(),
+                Page::Settings => settings::render(self, width, window, cx).into_any_element(),
             };
             div()
                 .absolute()

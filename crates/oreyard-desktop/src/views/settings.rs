@@ -1,17 +1,21 @@
-//! The Settings tab: how the server looks in Minecraft's list, the game's rules, memory, and
-//! deleting it. A few settings in plain words; everything else is in `server.properties`.
+//! The Settings page: on the left a menu, on the right what's picked in it. First what's
+//! about this world (how it looks in Minecraft's list, the game's rules, friends on other
+//! networks, the server itself), then what's about Oreyard (its theme, notifications, you).
 
 use std::path::PathBuf;
 
-use gpui::{Context, Entity, FontWeight, Hsla, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, IntoElement, Window, div, prelude::*, px, rgb};
 use oreyard_ui::{
-    Button, Card, Icon, IconName, IconTile, Link, MenuItem, Segmented, Stepper, Switch, Theme,
-    status_dot,
+    Avatar, Button, Icon, IconName, Link, Menu, MenuItem, Segmented, Stepper, Switch, Theme, fade,
+    focus_ring, section_label, status_dot,
 };
 
-use crate::servers::Servers;
-use crate::views::memory_card;
-use crate::views::shell::{Confirm, Shell};
+use crate::numbers;
+use crate::servers::{ServerEntry, Servers};
+use crate::views::frame::Room;
+use crate::views::people::server_icon;
+use crate::views::shell::{Confirm, Page, Shell};
+use crate::views::{memory_card, theme_page};
 
 /// Minecraft's own defaults, for settings missing from `server.properties`.
 const DEFAULT_MOTD: &str = "A Minecraft Server";
@@ -29,7 +33,17 @@ const GAME_MODES: [(&str, &str); 3] = [
 const MAX_PLAYERS: u32 = 100;
 
 /// How wide the settings get: further apart, a name and its switch no longer look like a pair.
-const MAX_WIDTH: f32 = 960.;
+const MAX_WIDTH: f32 = 640.;
+/// The menu's width, and in a small window.
+const MENU: f32 = 220.;
+const SMALL_MENU: f32 = 168.;
+const GAP: f32 = 24.;
+
+/// The colours of Minecraft's own list of servers, which looks the same in every theme.
+const LIST: u32 = 0x0f1115;
+const LIST_NAME: u32 = 0xffffff;
+const LIST_WORDS: u32 = 0xa8a8a8;
+const LIST_BARS: u32 = 0x5fd94f;
 
 /// The parts of the page, picked in the menu on its left.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,15 +52,20 @@ pub enum Section {
     Game,
     Anywhere,
     Server,
+    Theme,
+    Notifications,
+    You,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [
+    /// What's about the world that's open, and what's about Oreyard itself.
+    const WORLD: [Section; 4] = [
         Section::Look,
         Section::Game,
         Section::Anywhere,
         Section::Server,
     ];
+    const OREYARD: [Section; 3] = [Section::Theme, Section::Notifications, Section::You];
 
     fn label(self) -> &'static str {
         match self {
@@ -54,6 +73,9 @@ impl Section {
             Section::Game => "Game",
             Section::Anywhere => "From anywhere",
             Section::Server => "Server",
+            Section::Theme => "Theme",
+            Section::Notifications => "Notifications",
+            Section::You => "You",
         }
     }
 
@@ -63,78 +85,226 @@ impl Section {
             Section::Game => IconName::Game,
             Section::Anywhere => IconName::Globe,
             Section::Server => IconName::Server,
+            Section::Theme => IconName::Palette,
+            Section::Notifications => IconName::Bell,
+            Section::You => IconName::Person,
         }
+    }
+
+    /// The part with this name, for opening it while developing.
+    #[cfg(debug_assertions)]
+    pub fn called(label: &str) -> Option<Section> {
+        let all = Section::WORLD.into_iter().chain(Section::OREYARD);
+        all.into_iter()
+            .find(|section| section.label().eq_ignore_ascii_case(label))
     }
 }
 
-/// `narrow`: the window is small, so the menu is a row on top instead of a column on the left.
-pub fn render(
+/// `width`: how much room there is.
+pub fn render(shell: &mut Shell, width: f32, window: &Window, cx: &mut Context<Shell>) -> Div {
+    let world = shell.selected_name(cx);
+    // Without a world, there's only Oreyard itself.
+    if world.is_none() && Section::WORLD.contains(&shell.section) {
+        shell.section = Section::Theme;
+    }
+    let section = shell.section;
+    let menu_width = if width < 860. { SMALL_MENU } else { MENU };
+    let room = width - menu_width - GAP;
+
+    let content = match (section, &world) {
+        (Section::Theme, _) => theme_page::render(shell, room, window, cx),
+        (Section::Notifications, _) => notifications(shell, cx),
+        (Section::You, _) => you(shell, cx),
+        (Section::Look, Some(name)) => look(shell, name, cx),
+        (Section::Game, Some(name)) => game(shell, name, cx),
+        (Section::Anywhere, Some(name)) => from_anywhere(shell, name, cx),
+        (Section::Server, Some(name)) => server(shell, name, cx),
+        (_, None) => div(),
+    };
+    let full_width = section == Section::Theme;
+    let page = div()
+        .when(!full_width, |page| page.max_w(px(MAX_WIDTH)))
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .text_size(px(24.))
+                .line_height(px(32.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(section.label()),
+        )
+        .child(content);
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .gap(px(GAP))
+        .child(div().flex_none().w(px(menu_width)).pt(px(20.)).child(menu(
+            section,
+            world.is_some(),
+            cx,
+        )))
+        // The menu stays; what's picked in it scrolls when the window is short.
+        .child(
+            div()
+                .id(section.label())
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_y_scroll()
+                // Room for rings and washes, which the edge would cut off.
+                .mx(px(-8.))
+                .px_2()
+                .pt_3()
+                .pb_2()
+                .child(page),
+        )
+}
+
+/// The settings of Oreyard itself, when there's no world yet to show them under.
+pub fn without_a_world(
     shell: &mut Shell,
-    narrow: bool,
+    room: &Room,
+    window: &Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let theme = *Theme::of(cx);
-    let Some(name) = shell.selected_name(cx) else {
-        return div();
-    };
-    let servers = shell.servers.read(cx);
-    let (Some(entry), Some(oreyard)) = (servers.entry(&name), servers.oreyard()) else {
-        return div();
-    };
-    let property = |key: &str| entry.property(key).map(str::to_string);
-    let motd = property("motd").unwrap_or_else(|| DEFAULT_MOTD.to_string());
-    let difficulty = property("difficulty").unwrap_or_else(|| "easy".into());
-    let gamemode = property("gamemode").unwrap_or_else(|| "survival".into());
-    let pvp = property("pvp").as_deref() != Some("false");
-    let max_players: u32 = property("max-players")
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(20);
-    let memory = memory_card::render(
-        card_with(
-            "Memory",
-            entry
-                .needs_restart()
-                .then(|| restart(&shell.servers, &name, &theme)),
-        ),
-        entry,
-        servers.pc_usage.back().copied(),
-        &theme,
-        cx,
-    );
-    let internet = (
-        servers.internet.linked,
-        servers.internet.linking.clone().map(|(url, _)| url),
-        servers.internet.online,
-        servers.internet_address(entry),
-        servers.internet.problems.get(&name).cloned(),
-    );
-    let title = entry.server.title().to_string();
-    // Not in the middle of something, and not started from a terminal.
-    let deletable = entry.task.is_none() && (!entry.is_running() || entry.can_stop());
-    let folder = oreyard.server_dir(&name);
-    let world = property("level-name").filter(|level| !level.is_empty());
-    let world = world.unwrap_or_else(|| "world".into());
-    let online = entry.activity.online().len();
-    let icon = crate::views::people::server_icon(entry, 64., px(6.), &theme);
+    let width = room.width - 2. * room.side();
+    div()
+        .absolute()
+        .inset_0()
+        .p(px(room.side()))
+        .flex()
+        .flex_col()
+        .items_start()
+        .child(
+            Button::new("settings-back", "Back")
+                .ghost()
+                .icon(IconName::Left)
+                .on_click(cx.listener(|shell, _event, _window, cx| shell.show(Page::Home, cx))),
+        )
+        .child(render(shell, width, window, cx).w_full())
+}
 
-    // The message box starts with this server's message (once per server shown).
-    shell.load_motd(&name, &motd, cx);
-    // Switches and steppers hand over their new value as well as the click, so they reach the
-    // shell through a weak handle (one that doesn't keep the window alive).
-    let this = cx.entity().downgrade();
+fn menu(section: Section, has_world: bool, cx: &Context<Shell>) -> Menu {
+    let world: &[Section] = if has_world { &Section::WORLD } else { &[] };
+    let all: Vec<Section> = world.iter().copied().chain(Section::OREYARD).collect();
+    let items = |sections: &[Section]| {
+        let item = |part: &Section| MenuItem::new(part.icon(), part.label());
+        sections.iter().map(item).collect::<Vec<_>>()
+    };
+    let picked = all.iter().position(|part| *part == section).unwrap_or(0);
+    let menu = Menu::new("settings-menu", picked);
+    let menu = match has_world {
+        true => menu.group("This world", items(world)),
+        false => menu,
+    };
+    let shell = cx.entity().downgrade();
+    menu.group("Oreyard", items(&Section::OREYARD))
+        .on_pick(move |index, _window, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.section = all[index];
+                shell.confirm = None;
+                cx.notify();
+            });
+        })
+}
 
-    // How it looks in Minecraft's server list.
-    let preview = div()
+/// One setting: what it is on the left, what changes it on the right.
+pub fn row(label: impl IntoElement, control: impl IntoElement) -> Div {
+    div()
+        .min_h(px(60.))
+        .py_3()
         .flex()
         .items_center()
-        .gap_3()
-        .p_3()
+        .justify_between()
+        .gap_4()
+        // The label gives way (it wraps); the control keeps its size.
+        .child(div().flex_1().min_w_0().child(label))
+        .child(div().flex_none().child(control))
+}
+
+/// Rows under each other, with a line between every two.
+fn rows<const N: usize>(rows: [Div; N], theme: &Theme) -> Div {
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, row)| row.when(index > 0, |row| row.border_t_1().border_color(theme.border)));
+    div().flex().flex_col().children(rows)
+}
+
+/// How the world looks in Minecraft, in the list friends pick it from.
+fn look(shell: &mut Shell, name: &str, cx: &mut Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let saved = {
+        let Some(entry) = shell.servers.read(cx).entry(name) else {
+            return div();
+        };
+        entry.property("motd").unwrap_or(DEFAULT_MOTD).to_string()
+    };
+    // The box starts with this world's message (once per world shown).
+    shell.load_motd(name, &saved, cx);
+    let Some(entry) = shell.servers.read(cx).entry(name) else {
+        return div();
+    };
+    // What's in the box shows in the list right away.
+    let message = shell.motd.read(cx).text().to_string();
+    let edited = message != saved;
+    let motd = shell.motd.clone();
+    let save = Button::new("save-motd", "Save").on_click(cx.listener(
+        move |shell, _event, _window, cx| {
+            let text = motd.read(cx).text().to_string();
+            shell.set_property("motd", &text, cx);
+        },
+    ));
+    let message_box = div()
+        .w(px(340.))
+        .flex()
+        .items_center()
+        .gap_2()
+        // Enter saves it too.
+        .child(div().flex_1().min_w_0().child(shell.motd.clone()))
+        .children(edited.then(|| fade("save-motd", div().flex_none().child(save))));
+    let icon = Button::new("change-icon", "Change icon")
+        .on_click(cx.listener(|shell, _event, _window, cx| shell.pick_icon(cx)));
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(in_minecrafts_list(entry, message, &theme))
+        .child(rows(
+            [row("Message", message_box), row("Icon", icon)],
+            &theme,
+        ))
+}
+
+/// The world as Minecraft's list of servers shows it.
+fn in_minecrafts_list(entry: &ServerEntry, message: String, theme: &Theme) -> Div {
+    let online = entry.activity.online().len();
+    // How good the connection is: all five bars, as at home.
+    let bars = div()
+        .flex()
+        .items_end()
+        .gap(px(2.))
+        .children((1..=5).map(|bar| {
+            div()
+                .w(px(3.))
+                .h(px(2. + 2. * bar as f32))
+                .bg(rgb(LIST_BARS))
+        }));
+    div()
+        .flex()
+        .items_center()
+        .gap_4()
+        .p_4()
         .rounded(theme.radius)
-        .bg(gpui::rgb(0x0f1115))
+        .border_1()
+        .border_color(theme.border)
+        .bg(rgb(LIST))
         .font_family(theme.mono_font)
         .text_size(px(14.))
-        .line_height(px(22.))
-        .child(icon)
+        .line_height(px(24.))
+        .child(server_icon(entry, 64., px(0.), theme))
         .child(
             div()
                 .flex_1()
@@ -144,337 +314,93 @@ pub fn render(
                 .child(
                     div()
                         .flex()
-                        .justify_between()
+                        .items_center()
+                        .gap_3()
                         .child(
                             div()
-                                .text_color(gpui::white())
+                                .flex_1()
+                                .min_w_0()
                                 .truncate()
-                                .child(title.clone()),
+                                .text_color(rgb(LIST_NAME))
+                                .child(entry.server.title().to_string()),
                         )
                         .child(
                             div()
-                                .text_color(theme.muted_foreground)
-                                .child(format!("{online}/{max_players}")),
-                        ),
+                                .flex_none()
+                                .text_color(rgb(LIST_WORDS))
+                                .child(format!("{online}/{}", most_players(entry))),
+                        )
+                        .child(bars),
                 )
                 .child(
                     div()
-                        .text_color(theme.muted_foreground)
+                        .h(px(24.))
                         .truncate()
-                        .child(motd.clone()),
+                        .text_color(rgb(LIST_WORDS))
+                        .child(message),
                 ),
-        );
-    let motd_input = shell.motd.clone();
-    let motd_from = shell.motd.clone();
-    // Enter saves the message; a Save button shows too while it differs from the saved one.
-    let edited = shell.motd.read(cx).text() != motd;
-    let looks = card("In Minecraft's server list").child(preview).child(
-        div()
-            .flex()
-            .gap(px(10.))
-            .child(div().flex_1().min_w_0().child(motd_input))
-            .when(edited, |row| {
-                row.child(
-                    Button::new("save-motd", "Save")
-                        .primary()
-                        .on_click(cx.listener(move |shell, _event, _window, cx| {
-                            let text = motd_from.read(cx).text().to_string();
-                            shell.set_property("motd", &text, cx);
-                        })),
-                )
-            })
-            .child(
-                Button::new("change-icon", "Change icon")
-                    .on_click(cx.listener(|shell, _event, _window, cx| shell.pick_icon(cx))),
-            ),
-    );
-
-    // The rules of the game.
-    let row = |label: &'static str, control: gpui::AnyElement| {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .min_h(px(60.))
-            .py(px(10.))
-            .border_t_1()
-            .border_color(theme.secondary)
-            // The label gives way (it wraps); the control keeps its size.
-            .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
-            .child(div().flex_none().child(control))
-    };
-    let pick =
-        |choices: &[(&str, &str)], value: &str| choices.iter().position(|(_, v)| *v == value);
-    let rules = div()
-        .flex()
-        .flex_col()
-        .child(row(
-            "Difficulty",
-            Segmented::new(
-                "difficulty",
-                DIFFICULTIES.iter().map(|(label, _)| *label),
-                pick(&DIFFICULTIES, &difficulty),
-            )
-            .on_select(choice_handler("difficulty", &DIFFICULTIES, cx))
-            .into_any_element(),
-        ))
-        .child(row(
-            "Game mode for new friends",
-            Segmented::new(
-                "gamemode",
-                GAME_MODES.iter().map(|(label, _)| *label),
-                pick(&GAME_MODES, &gamemode),
-            )
-            .on_select(choice_handler("gamemode", &GAME_MODES, cx))
-            .into_any_element(),
-        ))
-        .child(row(
-            "Friends can hurt each other",
-            Switch::new("pvp", pvp)
-                .on_toggle({
-                    let this = this.clone();
-                    move |on, _event, _window, cx| {
-                        let value = if on { "true" } else { "false" };
-                        let _ = this.update(cx, |shell, cx| shell.set_property("pvp", value, cx));
-                    }
-                })
-                .into_any_element(),
-        ))
-        .child(row(
-            "Most players at once",
-            Stepper::new("max-players", max_players.to_string())
-                .limits(max_players > 1, max_players < MAX_PLAYERS)
-                .on_step({
-                    let this = this.clone();
-                    move |step, _event, _window, cx| {
-                        let value = max_players
-                            .saturating_add_signed(step)
-                            .clamp(1, MAX_PLAYERS);
-                        let _ = this.update(cx, |shell, cx| {
-                            shell.set_property("max-players", &value.to_string(), cx)
-                        });
-                    }
-                })
-                .into_any_element(),
-        ));
-    let game = card("Game").pb_2().child(rules);
-
-    // Friends on other networks, through playit.gg.
-    let anywhere = from_anywhere(shell, &name, internet, &theme, cx);
-
-    let files = card("Files").child(
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_3()
-            .child(file_tile(
-                "Server folder",
-                (IconName::Folder, theme.primary_hover),
-                folder.clone(),
-                &theme,
-                cx,
-            ))
-            .child(file_tile(
-                "server.properties",
-                (IconName::File, theme.chart_2),
-                folder.join("server.properties"),
-                &theme,
-                cx,
-            ))
-            .child(file_tile(
-                "World folder",
-                (IconName::Image, theme.live),
-                folder.join(world),
-                &theme,
-                cx,
-            )),
-    );
-    let section = shell.section;
-    let content = div().flex().flex_col().gap_4().max_w(px(MAX_WIDTH));
-    let content = match section {
-        Section::Look => content.child(looks),
-        Section::Game => content.child(game),
-        Section::Anywhere => content.child(anywhere),
-        Section::Server => content
-            .child(memory)
-            .child(files)
-            .child(delete_link(deletable, &theme, cx)),
-    };
-    let menu = Section::ALL.into_iter().map(|part| {
-        MenuItem::new(part.label(), part.icon(), part.label(), part == section).on_click(
-            cx.listener(move |shell, _event, _window, cx| {
-                shell.section = part;
-                shell.confirm = None;
-                cx.notify();
-            }),
         )
+}
+
+fn most_players(entry: &ServerEntry) -> u32 {
+    entry
+        .property("max-players")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(20)
+}
+
+/// The rules of the game.
+fn game(shell: &Shell, name: &str, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let Some(entry) = shell.servers.read(cx).entry(name) else {
+        return div();
+    };
+    let choice =
+        |key: &'static str, choices: &'static [(&'static str, &'static str)], usual: &str| {
+            let value = entry.property(key).unwrap_or(usual);
+            let picked = choices.iter().position(|(_, choice)| *choice == value);
+            Segmented::new(key, choices.iter().map(|(label, _)| *label), picked)
+                .on_select(choice_handler(key, choices, cx))
+        };
+    // Switches and steppers hand over their new value as well as the click, so they reach the
+    // shell through a weak handle (one that doesn't keep the window alive).
+    let this = cx.entity().downgrade();
+    let hurt = Switch::new("pvp", entry.property("pvp") != Some("false")).on_toggle({
+        let this = this.clone();
+        move |on, _event, _window, cx| {
+            let value = if on { "true" } else { "false" };
+            let _ = this.update(cx, |shell, cx| shell.set_property("pvp", value, cx));
+        }
     });
-    div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .when(narrow, |page| page.flex_col().gap_4())
-        .when(!narrow, |page| page.gap_6())
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .gap_1()
-                .when(narrow, |menu| menu.flex_wrap())
-                .when(!narrow, |menu| menu.flex_col().w(px(212.)))
-                .children(menu),
-        )
-        // The menu stays; what's picked in it scrolls when the window is short.
-        .child(
-            div()
-                .id(section.label())
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(content),
-        )
-}
-
-/// A card with a heading.
-fn card(title: &'static str) -> Card {
-    card_with(title, None::<gpui::Div>)
-}
-
-/// A card with a heading, and something else at the end of that line.
-fn card_with(title: &'static str, end: Option<impl IntoElement>) -> Card {
-    Card::new().p_6().gap_4().child(
-        div()
-            // As tall as a small button, so one coming and going moves nothing.
-            .min_h(px(36.))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(title),
-            )
-            .children(end),
+    let most = most_players(entry);
+    let players = Stepper::new("max-players", most.to_string())
+        .limits(most > 1, most < MAX_PLAYERS)
+        .on_step(move |step, _event, _window, cx| {
+            let value = most.saturating_add_signed(step).clamp(1, MAX_PLAYERS);
+            let _ = this.update(cx, |shell, cx| {
+                shell.set_property("max-players", &value.to_string(), cx)
+            });
+        });
+    rows(
+        [
+            row("Difficulty", choice("difficulty", &DIFFICULTIES, "easy")),
+            row(
+                "Game mode for new friends",
+                choice("gamemode", &GAME_MODES, "survival"),
+            ),
+            row("Friends can hurt each other", hurt),
+            row("Most players at once", players),
+        ],
+        &theme,
     )
-}
-
-/// A file or folder of the server, opened with a click.
-fn file_tile(
-    label: &'static str,
-    (icon, color): (IconName, Hsla),
-    path: PathBuf,
-    theme: &Theme,
-    cx: &Context<Shell>,
-) -> impl IntoElement + use<> {
-    let hover = theme.secondary;
-    div()
-        .id(label)
-        .flex_grow(1.)
-        .flex_basis(px(220.))
-        .flex()
-        .items_center()
-        .gap_3()
-        .p_3()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(theme.border)
-        .cursor_pointer()
-        .hover(move |tile| tile.bg(hover))
-        .child(IconTile::new(icon, color, 40.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label),
-        )
-        .child(
-            Icon::new(IconName::Out)
-                .size(px(16.))
-                .color(theme.muted_foreground),
-        )
-        .on_click(cx.listener(move |shell, _event, _window, cx| {
-            if path.exists() {
-                cx.open_with_system(&path);
-            } else if let Some(name) = shell.selected_name(cx) {
-                // Minecraft makes its files when it runs for the first time.
-                shell.servers.update(cx, |servers, cx| {
-                    servers.say(&name, "Start the server once, then it's there.", false, cx)
-                });
-            }
-        }))
-}
-
-/// "Delete server", quiet at the bottom; the question comes in a window of its own.
-fn delete_link(possible: bool, theme: &Theme, cx: &Context<Shell>) -> impl IntoElement + use<> {
-    let hover = theme.danger.opacity(0.1);
-    div()
-        .id("delete")
-        .self_start()
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(44.))
-        .px_3()
-        .rounded(px(10.))
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.danger)
-        .child(Icon::new(IconName::Trash).size(px(18.)).color(theme.danger))
-        .child("Delete server")
-        .when(!possible, |link| link.opacity(0.45))
-        .when(possible, |link| {
-            link.cursor_pointer()
-                .hover(move |link| link.bg(hover))
-                .on_click(cx.listener(|shell, _event, window, cx| {
-                    shell.confirm = Some(Confirm::Delete { everything: false });
-                    // For Escape.
-                    window.focus(&shell.dialog_focus, cx);
-                    cx.notify();
-                }))
-        })
-}
-
-/// "Restart to use it", for a change that counts from the next start.
-fn restart(servers: &Entity<Servers>, name: &str, theme: &Theme) -> impl IntoElement + use<> {
-    let servers = servers.clone();
-    let name = name.to_string();
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .text_size(px(13.))
-        .text_color(theme.busy)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(Icon::new(IconName::Bolt).size(px(15.)).color(theme.busy))
-                .child("Restart to use it"),
-        )
-        .child(
-            Button::new("restart", "Restart")
-                .small()
-                .on_click(move |_event, _window, cx| {
-                    servers.update(cx, |servers, cx| servers.restart(&name, cx))
-                }),
-        )
 }
 
 /// Saves the picked choice of a [`Segmented`] as a setting.
 fn choice_handler(
     key: &'static str,
     choices: &'static [(&'static str, &'static str)],
-    cx: &mut Context<Shell>,
-) -> impl Fn(usize, &gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    cx: &Context<Shell>,
+) -> impl Fn(usize, &gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     let shell = cx.entity().downgrade();
     move |index, _event, _window, cx| {
         let Some((_, value)) = choices.get(index) else {
@@ -484,145 +410,403 @@ fn choice_handler(
     }
 }
 
-fn cancel_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    Button::new(SharedString::from("delete-cancel"), "Cancel")
-        .small()
-        .on_click(cx.listener(|shell, _event, _window, cx| {
-            shell.confirm = None;
-            cx.notify();
-        }))
-}
-
-/// The "From anywhere" card: whether Oreyard is connected to playit.gg, this server's address
-/// for friends on other networks, and connecting or disconnecting.
-fn from_anywhere(
-    shell: &Shell,
-    name: &str,
-    (linked, linking, online, address, problem): (
-        bool,
-        Option<String>,
-        bool,
-        Option<String>,
-        Option<String>,
-    ),
-    theme: &Theme,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
-    let servers = shell.servers.clone();
-    let row = |label: &'static str, value: gpui::AnyElement| {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .min_h(px(60.))
-            .py(px(10.))
-            .border_t_1()
-            .border_color(theme.secondary)
-            .child(div().flex_1().min_w_0().text_size(px(15.)).child(label))
-            .child(div().flex_none().min_w_0().child(value))
+/// Friends on other networks, through playit.gg: whether Oreyard is connected to it, this
+/// world's address there, and connecting or disconnecting.
+fn from_anywhere(shell: &Shell, name: &str, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let servers = shell.servers.read(cx);
+    let Some(entry) = servers.entry(name) else {
+        return div();
     };
-    let card = |rows: gpui::Div| card("From anywhere").child(rows.flex().flex_col());
-
-    if !linked {
-        let action = match linking {
-            Some(url) => div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    Button::new("settings-approve-playit", "Approve on playit.gg")
-                        .small()
-                        .icon(IconName::Globe)
-                        .on_click(move |_event, _window, cx| cx.open_url(&url)),
-                )
-                .child(
-                    Link::new("settings-cancel-playit", "Cancel")
-                        .small()
-                        .quiet()
-                        .on_click(move |_event, _window, cx| {
-                            servers.update(cx, |servers, cx| servers.cancel_link(cx))
-                        }),
-                )
-                .into_any_element(),
-            None => {
-                let name = name.to_string();
-                Button::new("settings-connect-playit", "Connect playit.gg")
-                    .small()
-                    .icon(IconName::Globe)
-                    .on_click(move |_event, _window, cx| {
-                        let url = servers.update(cx, |servers, cx| servers.link_playit(&name, cx));
-                        if let Some(url) = url {
-                            cx.open_url(&url);
-                        }
-                    })
-                    .into_any_element()
-            }
-        };
-        return card(div().child(row("Friends on other networks", action)));
+    let internet = &servers.internet;
+    if !internet.linked {
+        let url = internet.linking.clone().map(|(url, _)| url);
+        return rows(
+            [row("Friends on other networks", connect(shell, name, url))],
+            &theme,
+        );
     }
 
-    let (word, color) = if online {
-        ("Connected", theme.live)
-    } else {
-        ("Connecting…", theme.busy)
-    };
-    let status = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_sm()
-        .text_color(color)
-        .child(status_dot(color))
-        .child(word)
-        .into_any_element();
-    let address = match (address, problem) {
-        (Some(address), _) => div().font_family(theme.mono_font).text_sm().child(address),
-        (None, Some(problem)) => div().text_sm().text_color(theme.danger).child(problem),
+    let asking = matches!(shell.confirm, Some(Confirm::Unlink));
+    let address = match (
+        servers.internet_address(entry),
+        internet.problems.get(name).cloned(),
+    ) {
+        (Some(address), _) => {
+            let to_copy = address.clone();
+            let icon = match shell.copied {
+                true => IconName::Check,
+                false => IconName::Copy,
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .font_family(theme.mono_font)
+                        .text_size(px(13.))
+                        .child(address),
+                )
+                .child(
+                    Button::only_icon("copy-anywhere", icon, "Copy")
+                        .ghost()
+                        .on_click(cx.listener(move |shell, _event, _window, cx| {
+                            shell.copy(to_copy.clone(), cx)
+                        })),
+                )
+        }
+        (None, Some(problem)) => div()
+            .max_w(px(400.))
+            .text_color(theme.danger)
+            .child(problem),
         (None, None) => div()
-            .text_sm()
             .text_color(theme.muted_foreground)
             .child("Made when it starts"),
     };
-    let disconnect = if matches!(shell.confirm, Some(Confirm::Unlink)) {
-        let name = name.to_string();
+    rows(
+        [
+            match asking {
+                true => disconnect_question(name, cx),
+                false => connection(internet.online, &theme, cx),
+            },
+            row("Address", address),
+        ],
+        &theme,
+    )
+}
+
+/// The button that connects Oreyard to playit.gg; once clicked, the one that opens playit.gg
+/// again to approve it.
+fn connect(shell: &Shell, name: &str, url: Option<String>) -> Div {
+    let servers = shell.servers.clone();
+    let name = name.to_string();
+    let Some(url) = url else {
+        return div().child(
+            Button::new("settings-connect-playit", "Connect playit.gg")
+                .icon(IconName::Globe)
+                .on_click(move |_event, _window, cx| {
+                    let url = servers.update(cx, |servers, cx| servers.link_playit(&name, cx));
+                    if let Some(url) = url {
+                        cx.open_url(&url);
+                    }
+                }),
+        );
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            Button::new("settings-cancel-playit", "Cancel")
+                .ghost()
+                .on_click(move |_event, _window, cx| {
+                    servers.update(cx, |servers, cx| servers.cancel_link(cx))
+                }),
+        )
+        .child(
+            Button::new("settings-approve-playit", "Approve on playit.gg")
+                .icon(IconName::Globe)
+                .on_click(move |_event, _window, cx| cx.open_url(&url)),
+        )
+}
+
+/// Connected to playit.gg, and how that's going.
+fn connection(online: bool, theme: &Theme, cx: &Context<Shell>) -> Div {
+    let (word, color) = match online {
+        true => ("Connected", theme.live),
+        false => ("Connecting…", theme.busy),
+    };
+    let disconnect = Button::new("ask-unlink-playit", "Disconnect").on_click(cx.listener(
+        |shell, _event, _window, cx| {
+            shell.confirm = Some(Confirm::Unlink);
+            cx.notify();
+        },
+    ));
+    row(
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child("playit.gg")
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(theme.muted_foreground)
+                    .child(status_dot(color))
+                    .child(word),
+            ),
+        disconnect,
+    )
+}
+
+fn disconnect_question(name: &str, cx: &Context<Shell>) -> Div {
+    let name = name.to_string();
+    let cancel = Button::new("unlink-cancel", "Cancel").on_click(cx.listener(
+        |shell, _event, _window, cx| {
+            shell.confirm = None;
+            cx.notify();
+        },
+    ));
+    let disconnect = Button::new("unlink-playit", "Disconnect")
+        .danger()
+        .on_click(cx.listener(move |shell, _event, _window, cx| {
+            shell.confirm = None;
+            shell
+                .servers
+                .update(cx, |servers, cx| servers.unlink_playit(&name, cx));
+        }));
+    row(
+        "Friends outside your Wi\u{2011}Fi can't join until you connect again.",
+        div().flex().gap_2().child(cancel).child(disconnect),
+    )
+}
+
+/// The server behind the world: its memory, its files, and deleting it.
+fn server(shell: &Shell, name: &str, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let servers = shell.servers.read(cx);
+    let (Some(entry), Some(oreyard)) = (servers.entry(name), servers.oreyard()) else {
+        return div();
+    };
+    let title = div()
+        // As high as the button in it, so one coming and going moves nothing.
+        .h(px(32.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(section_label("Memory", cx))
+        .children(
+            entry
+                .needs_restart()
+                .then(|| restart(&shell.servers, name, &theme)),
+        );
+    let memory = memory_card::render(entry, servers.pc_usage.back().copied(), &theme, cx);
+    let folder = oreyard.server_dir(name);
+    let world = entry
+        .property("level-name")
+        .filter(|level| !level.is_empty());
+    let world = folder.join(world.unwrap_or("world"));
+    // Not in the middle of something, and not started from a terminal.
+    let deletable = entry.task.is_none() && (!entry.is_running() || entry.can_stop());
+    div()
+        .flex()
+        .flex_col()
+        .child(title)
+        .child(memory.mt_2().mb_5())
+        .child(
+            rows(
+                [
+                    file("World folder", world, &theme, cx),
+                    file("Server folder", folder.clone(), &theme, cx),
+                    file(
+                        "server.properties",
+                        folder.join("server.properties"),
+                        &theme,
+                        cx,
+                    ),
+                    delete(deletable, &theme, cx),
+                ],
+                &theme,
+            )
+            .border_t_1()
+            .border_color(theme.border),
+        )
+}
+
+/// A row that's all one button. `color`: of its words and its icon, if they have one.
+fn button_row(
+    label: &'static str,
+    icon: Icon,
+    theme: &Theme,
+    enabled: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let (wash, ring) = (theme.hover, focus_ring(theme));
+    div().py_1().child(
+        div()
+            .id(label)
+            .relative()
+            .mx(px(-8.))
+            .h(px(44.))
+            .px_2()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .rounded(theme.radius_small)
+            .child(label)
+            .child(icon)
+            .when(!enabled, |row| row.opacity(0.5))
+            .when(enabled, |row| {
+                row.cursor_pointer()
+                    .tab_index(0)
+                    .hover(move |style| style.bg(wash))
+                    .active(|style| style.top(px(1.)))
+                    .focus_visible(move |style| style.shadow(ring))
+                    .on_click(on_click)
+            }),
+    )
+}
+
+/// A file or folder of the world, opened with a click.
+fn file(label: &'static str, path: PathBuf, theme: &Theme, cx: &Context<Shell>) -> Div {
+    let icon = Icon::new(IconName::Out).color(theme.muted_foreground);
+    let open = cx.listener(move |shell, _event, _window, cx| {
+        if path.exists() {
+            cx.open_with_system(&path);
+        } else if let Some(name) = shell.selected_name(cx) {
+            // Minecraft makes its files when it runs for the first time.
+            shell.servers.update(cx, |servers, cx| {
+                servers.say(&name, "Start your world once, then it's there.", false, cx)
+            });
+        }
+    });
+    button_row(label, icon, theme, true, open)
+}
+
+/// Deletes the world; the question comes in a window of its own.
+fn delete(possible: bool, theme: &Theme, cx: &Context<Shell>) -> Div {
+    let icon = Icon::new(IconName::Trash).color(theme.danger);
+    let ask = cx.listener(|shell, _event, window: &mut Window, cx| {
+        shell.confirm = Some(Confirm::Delete { everything: false });
+        // For Escape.
+        window.focus(&shell.dialog_focus, cx);
+        cx.notify();
+    });
+    button_row("Delete this world", icon, theme, possible, ask).text_color(theme.danger)
+}
+
+/// "Restart to use it", for a change that counts from the next start.
+fn restart(servers: &gpui::Entity<Servers>, name: &str, theme: &Theme) -> impl IntoElement + use<> {
+    let servers = servers.clone();
+    let name = name.to_string();
+    fade(
+        "restart-to-use-it",
         div()
             .flex()
             .items_center()
             .gap_3()
             .child(
                 div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Friends outside your Wi-Fi can't join until you connect again."),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(theme.busy)
+                    .child(Icon::new(IconName::Bolt).color(theme.busy))
+                    .child("Restart to use it"),
             )
-            .child(
-                Button::new("unlink-playit", "Disconnect")
-                    .danger()
-                    .small()
-                    .on_click(cx.listener(move |shell, _event, _window, cx| {
-                        shell.confirm = None;
-                        shell
-                            .servers
-                            .update(cx, |servers, cx| servers.unlink_playit(&name, cx));
-                    })),
-            )
-            .child(cancel_button(cx))
-            .into_any_element()
-    } else {
-        Link::new("ask-unlink-playit", "Disconnect")
-            .small()
-            .quiet()
-            .on_click(cx.listener(|shell, _event, _window, cx| {
-                shell.confirm = Some(Confirm::Unlink);
-                cx.notify();
-            }))
-            .into_any_element()
-    };
-    card(
-        div()
-            .child(row("playit.gg", status))
-            .child(row("Address", address.into_any_element()))
-            .child(div().pt_2().child(disconnect)),
+            .child(Button::new("restart", "Restart").small().on_click(
+                move |_event, _window, cx| {
+                    servers.update(cx, |servers, cx| servers.restart(&name, cx))
+                },
+            )),
     )
+}
+
+/// Whether Oreyard says when friends come, and what that looks like.
+fn notifications(shell: &Shell, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let servers = shell.servers.read(cx);
+    let on = servers.notifications;
+    let switch = {
+        let servers = shell.servers.clone();
+        Switch::new("notifications", on).on_toggle(move |on, _event, _window, cx| {
+            servers.update(cx, |servers, cx| servers.set_notifications(on, cx));
+        })
+    };
+    let entry = shell
+        .selected_name(cx)
+        .and_then(|name| servers.entry(&name));
+    // Not you: you'd know.
+    let friend = entry.and_then(|entry| {
+        let mut friends = entry.friends.iter().map(|friend| friend.name.as_str());
+        friends.find(|name| servers.owner() != Some(*name))
+    });
+    let example = entry
+        .zip(friend)
+        .map(|(entry, friend)| notification(friend, entry.server.title(), on, &theme));
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(row("Show notifications", switch))
+        .children(example)
+}
+
+/// One of the boxes that show in a corner of the screen.
+fn notification(friend: &str, world: &str, on: bool, theme: &Theme) -> Div {
+    div()
+        .w(px(360.))
+        .flex()
+        .items_center()
+        .gap_4()
+        .p_4()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover)
+        .when(!on, |example| example.opacity(0.5))
+        .child(crate::logo::mark(40.))
+        .child(
+            div()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("{friend} joined")),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("{world} · 1 playing")),
+                ),
+        )
+}
+
+/// You: your name in Minecraft, and what Oreyard tells its makers.
+fn you(shell: &Shell, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let servers = shell.servers.read(cx);
+    let owner = servers.owner().unwrap_or_default().to_string();
+    let change = Button::new("change-name", "Change name")
+        .on_click(cx.listener(|shell, _event, window, cx| shell.open_setup(true, window, cx)));
+    let name = div()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(Avatar::new(&owner, 48.))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(16.))
+                .line_height(px(24.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(owner),
+        );
+    let share = {
+        let servers = shell.servers.clone();
+        Switch::new("share-numbers", servers.read(cx).sharing).on_toggle(
+            move |on, _event, _window, cx| {
+                servers.update(cx, |servers, cx| servers.set_sharing(on, cx));
+            },
+        )
+    };
+    let numbers = div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child("Share anonymous numbers")
+        .child(
+            Link::new("whats-sent", "What\u{2019}s sent")
+                .quiet()
+                .on_click(|_event, _window, cx| cx.open_url(numbers::WHATS_SENT)),
+        );
+    rows([row(name, change).py_4(), row(numbers, share)], &theme)
 }

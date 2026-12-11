@@ -43,6 +43,17 @@ pub enum View {
     Field,
     /// A fire, a closed gate, and room for somebody outside it.
     Gate,
+    /// Home's land, small: a dot is only one pixel.
+    Small { under: f32 },
+}
+
+impl View {
+    fn dot(self) -> f32 {
+        match self {
+            View::Small { .. } => 1.,
+            _ => DOT,
+        }
+    }
 }
 
 /// What a picture of the land shows.
@@ -108,7 +119,7 @@ impl Scene {
     pub fn want(
         &mut self,
         wanted: Wanted,
-        scene: fn(&mut Shell) -> &mut Scene,
+        scene: impl Fn(&mut Shell) -> &mut Scene + 'static,
         cx: &mut Context<Shell>,
     ) {
         if self.wanted == Some(wanted) || wanted.width < 1. || wanted.height < 1. {
@@ -204,6 +215,29 @@ pub fn paint_for(entry: &ServerEntry, theme: &Theme) -> Paint {
     }
 }
 
+/// A small picture of a world's land (awake, with all that's built there) in any theme.
+pub fn small(
+    id: ThemeId,
+    entry: Option<&ServerEntry>,
+    width: f32,
+    height: f32,
+    scale: f32,
+) -> Wanted {
+    let play_secs = entry.map_or(0, |entry| entry.activity.total_play_secs(time::now()));
+    Wanted {
+        view: View::Small {
+            under: height * 0.42,
+        },
+        paint: Paint {
+            built: built(play_secs),
+            ..bare_land(&id.theme())
+        },
+        width,
+        height,
+        scale,
+    }
+}
+
 /// The land with nothing on it.
 pub fn bare_land(theme: &Theme) -> Paint {
     Paint {
@@ -251,14 +285,16 @@ fn built(play_secs: u64) -> u8 {
 
 fn paint(wanted: Wanted) -> Painted {
     // A dot is a whole number of real pixels, or it would be blurry.
-    let dot = (DOT * wanted.scale).round().max(1.) as u32;
+    let dot = (wanted.view.dot() * wanted.scale).round().max(1.) as u32;
     let real = |length: f32| ((length * wanted.scale).round() as u32).max(1);
     let dots = |length: f32| real(length).div_ceil(dot);
     let (width, height) = (real(wanted.width), real(wanted.height));
     let (w, h) = (dots(wanted.width), dots(wanted.height));
     let no_gate = |land| (land, 0..0);
     let (land, gate) = match wanted.view {
-        View::Home { under } => no_gate(oreyard_land::home(&wanted.paint, w, h, dots(under))),
+        View::Home { under } | View::Small { under } => {
+            no_gate(oreyard_land::home(&wanted.paint, w, h, dots(under)))
+        }
         View::Strip => no_gate(oreyard_land::strip(&wanted.paint, w, h)),
         View::Field => no_gate(oreyard_land::field(&wanted.paint, w, h)),
         View::Gate => oreyard_land::gate(&wanted.paint, w, h),
@@ -345,5 +381,15 @@ mod tests {
             // Every place on the page has ground under it.
             assert!(painted.ground(0.) > 0. && painted.ground(1021.) > 0.);
         }
+    }
+
+    #[test]
+    fn a_small_picture_has_small_dots() {
+        let wanted = small(ThemeId::Quartz, None, 300., 180., 2.);
+        let painted = paint(wanted);
+        let size = painted.image.size(0);
+        assert_eq!((size.width.0, size.height.0), (600, 360));
+        // One pixel on the page, two on this screen.
+        assert_eq!(painted.dot, 1.);
     }
 }
