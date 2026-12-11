@@ -163,10 +163,15 @@ impl Scene {
             };
             cx.background_executor().timer(wait + CHANGE).await;
             let _ = view.update(cx, |view, cx| {
-                if let Some(gone) = scene(view).before.take() {
-                    cx.drop_image(gone, None);
-                    cx.notify();
+                let scene = scene(view);
+                // It's in: coming back to this page doesn't bring it in again.
+                if let Some(painted) = &mut scene.painted {
+                    painted.comes_in = None;
                 }
+                if let Some(gone) = scene.before.take() {
+                    cx.drop_image(gone, None);
+                }
+                cx.notify();
             });
         }));
     }

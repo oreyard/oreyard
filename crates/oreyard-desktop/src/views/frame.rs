@@ -20,6 +20,9 @@ pub const BAR: f32 = 48.;
 /// The room for the world's name, unless there's more.
 const NAME: f32 = 232.;
 
+/// The narrowest panel with room to say how far the address reaches.
+const REACH: f32 = 1000.;
+
 /// How much room there is, worked out from the window's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
@@ -275,7 +278,8 @@ pub fn bar(
                 .map(|left| match room.wide() {
                     true => left.flex_1(),
                     false if room.small() => left.flex_none(),
-                    false => left.flex_none().w(px(NAME)),
+                    // In the last resort the name gives way, never the buttons.
+                    false => left.w(px(NAME)).flex_shrink(1.).min_w(px(40.)),
                 })
                 .child(who(entry, room, sky, cx)),
         )
@@ -300,7 +304,9 @@ fn who(
     let theme = *Theme::of(cx);
     let (word, color) = status::entry_label(entry, &theme);
     let title = entry.server.title().to_string();
+    // Friends need the same Minecraft.
     let state = status::since(entry).unwrap_or_else(|| word.to_string());
+    let state = format!("{state} · {}", entry.server.config.version);
     let icon = div()
         .id("world-icon")
         .flex_none()
@@ -381,8 +387,11 @@ fn way_in(
         button
             .on_sky(*sky)
             .bar()
-            .on_click(move |_event, _window, cx| {
-                servers.update(cx, |servers, cx| servers.stop(&name, cx))
+            .on_click(move |event, _window, cx| {
+                // Start was right here: the second click of a double click isn't for Stop.
+                if event.click_count() < 2 {
+                    servers.update(cx, |servers, cx| servers.stop(&name, cx))
+                }
             })
     });
     let address = entry.is_up().then(|| address(shell, entry, room, sky, cx));
@@ -428,10 +437,10 @@ fn address(
         .child(copy.on_click(
             cx.listener(move |shell, _event, _window, cx| shell.copy(to_copy.clone(), cx)),
         ));
-    let scope = (!room.small()).then(|| reach(shell, entry, sky, cx));
+    let scope = (room.width >= REACH).then(|| reach(shell, entry, sky, cx));
     div()
         .h(px(BAR))
-        .pl(px(if room.small() { 5. } else { 14. }))
+        .pl(px(if scope.is_some() { 14. } else { 5. }))
         .pr(px(5.))
         .flex()
         .flex_none()

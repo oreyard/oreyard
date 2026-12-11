@@ -1,7 +1,6 @@
 //! The window: what it shows and remembers. Around the pages is `frame`; each page draws
 //! itself.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,7 +9,7 @@ use gpui::{
     KeyDownEvent, ListAlignment, ListState, Subscription, Window, div, linear_color_stop,
     linear_gradient, prelude::*, px,
 };
-use oreyard_core::{FeedKind, FriendChange, Timestamp};
+use oreyard_core::{FeedKind, FriendChange};
 use oreyard_ui::{
     Button, IconName, InputEvent, InputKey, TextInput, Theme, Toast, dialog, dialog_title,
     hold_focus,
@@ -102,9 +101,6 @@ pub struct Shell {
     pub(crate) chat: Entity<TextInput>,
     /// The same on Home, over your own head.
     pub(crate) say: Entity<TextInput>,
-    /// Until when each world's chat has been seen, and since when Oreyard is open.
-    chat_seen: HashMap<String, Timestamp>,
-    opened_at: Timestamp,
     /// The land on Home, and on the strip over the other pages.
     pub(crate) land: Scene,
     pub(crate) strip: Scene,
@@ -234,8 +230,6 @@ impl Shell {
             command,
             chat,
             say,
-            chat_seen: HashMap::new(),
-            opened_at: time::now(),
             land: Scene::default(),
             strip: Scene::default(),
             pc_open: false,
@@ -595,16 +589,14 @@ impl Shell {
 
     /// How many messages from others there are that haven't been seen yet.
     pub(crate) fn unread(&self, entry: &ServerEntry, owner: Option<&str>) -> usize {
-        let seen = self.chat_seen.get(entry.name()).copied();
         entry
             .activity
-            .feed_since(seen.unwrap_or(self.opened_at) + 1)
+            .feed_since(entry.chat_seen + 1)
             .filter(|item| matches!(item.kind, FeedKind::Chat(_)))
             .filter(|item| !owner.is_some_and(|owner| item.player.eq_ignore_ascii_case(owner)))
             .count()
     }
 
-    /// Opens what there is to know about somebody.
     /// Opens this person on Friends. Somebody who was once here but isn't on the list any more
     /// has no page there.
     pub(crate) fn open_friend(&mut self, name: String, cx: &mut Context<Shell>) {
@@ -848,7 +840,8 @@ impl Shell {
         });
         let strip = room.strip(!paint.asleep);
         if self.page == Page::Chat {
-            self.chat_seen.insert(name.to_string(), time::now());
+            self.servers
+                .update(cx, |servers, _cx| servers.chat_seen(name, time::now()));
         }
         let content = if self.page == Page::Home {
             home::render(self, room, &sky, window, cx)

@@ -113,6 +113,8 @@ pub struct ServerEntry {
     pub properties: BTreeMap<String, String>,
     /// Friends being added right now: on the list at once, marked "Adding…".
     pub adding: Vec<String>,
+    /// Until when its chat has been seen.
+    pub chat_seen: i64,
     /// Who tried to join and couldn't.
     pub door: Door,
     /// Whether friends can reach it, the last time Oreyard tried. `None`: it hasn't yet.
@@ -592,6 +594,13 @@ impl Servers {
         }
     }
 
+    /// Its chat is on the screen right now. Called while drawing, so nothing is redrawn.
+    pub fn chat_seen(&mut self, name: &str, now: i64) {
+        if let Some(entry) = self.entry_mut(name) {
+            entry.chat_seen = now;
+        }
+    }
+
     /// A part of Oreyard was used, for the anonymous numbers.
     pub fn used(&self, part: &'static str) {
         if let Some(stats) = &self.stats {
@@ -713,6 +722,7 @@ impl Servers {
                     icon: None,
                     properties: BTreeMap::new(),
                     adding: Vec::new(),
+                    chat_seen: chrono::Utc::now().timestamp(),
                     door: Door::default(),
                     reach: None,
                     long_address: None,

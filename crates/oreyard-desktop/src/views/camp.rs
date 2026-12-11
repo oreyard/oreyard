@@ -504,11 +504,15 @@ fn at_the_gate(
         .line_height(px(20.))
         .hover(|style| style.opacity(0.85))
         .child(if quick { "Let in" } else { "Why?" })
-        .on_click(cx.listener(move |shell, _event, _window, cx| match quick {
-            true => servers.update(cx, |servers, cx| {
-                servers.change_friends(&server, FriendChange::Add(added.clone()), cx);
-            }),
-            false => shell.open_friend(opened.clone(), cx),
+        .on_click(cx.listener(move |shell, _event, _window, cx| {
+            // Not a click on the tag it's in, too.
+            cx.stop_propagation();
+            match quick {
+                true => servers.update(cx, |servers, cx| {
+                    servers.change_friends(&server, FriendChange::Add(added.clone()), cx);
+                }),
+                false => shell.open_friend(opened.clone(), cx),
+            }
         }));
     let opened = player.to_string();
     let label = tag(sky)

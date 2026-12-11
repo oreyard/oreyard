@@ -174,6 +174,22 @@ struct Came {
     played: Option<i64>,
 }
 
+/// Who was here today: whoever came, and after midnight whoever has stayed.
+fn came_today(entry: &ServerEntry, feed: &[&FeedItem]) -> Vec<Came> {
+    let mut came = who_came(feed);
+    for (player, since) in entry.activity.online() {
+        if !came.iter().any(|seen| seen.player == player) {
+            came.push(Came {
+                time: since,
+                player,
+                first_time: false,
+                played: None,
+            });
+        }
+    }
+    came
+}
+
 /// Who came today, newest first, each person once (their latest visit). `feed`: today's
 /// feed, oldest first.
 fn who_came(feed: &[&FeedItem]) -> Vec<Came> {
@@ -259,7 +275,7 @@ fn today(
     theme: &Theme,
     cx: &Context<Shell>,
 ) -> Vec<AnyElement> {
-    let came = who_came(feed);
+    let came = came_today(entry, feed);
     if came.is_empty() {
         let before = entry.activity.players_by_last_seen();
         let nobody = before.is_empty().then(|| {
@@ -577,7 +593,10 @@ fn low(title: &'static str, body: impl IntoElement, theme: &Theme) -> Div {
 }
 
 fn low_today(entry: &ServerEntry, feed: &[&FeedItem], theme: &Theme) -> Div {
-    let came: Vec<String> = who_came(feed).into_iter().map(|came| came.player).collect();
+    let came: Vec<String> = came_today(entry, feed)
+        .into_iter()
+        .map(|came| came.player)
+        .collect();
     let (title, names) = match came.is_empty() {
         false => ("Came today", came),
         true => (
