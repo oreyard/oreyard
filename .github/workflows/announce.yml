@@ -1,0 +1,79 @@
+name: announce
+
+# Posts a release in the Discord #releases channel, as a card with that version's CHANGELOG
+# section. The release workflow calls this after publishing. Run it by hand to post one again.
+#
+# Needs the repository secret DISCORD_RELEASE_WEBHOOK: the address of the #releases channel's
+# webhook (Discord: Edit Channel → Integrations → Webhooks). Without it, nothing is posted.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      DISCORD_RELEASE_WEBHOOK:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to post, like v0.1.5
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: post the release on Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::notice::No DISCORD_RELEASE_WEBHOOK secret, so nothing was posted on Discord."
+            exit 0
+          fi
+
+          # Discord shows every line break, so wrapped lines are joined back into one.
+          notes="$(scripts/changelog-section.sh "${TAG#v}" | perl -0pe 's/\n  +(?=\S)/ /g')"
+          if [ -z "$notes" ]; then
+            echo "::error::CHANGELOG.md has no section for ${TAG#v}"
+            exit 1
+          fi
+
+          # The title links to the release, and the colour is the logo's orange, #F0752B.
+          jq -n \
+            --arg title "Oreyard ${TAG#v}" \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            --arg notes "$notes" \
+            '{
+              embeds: [{
+                title: $title,
+                url: $url,
+                description: (
+                  if ($notes | length) > 4000 then
+                    $notes[0:3900] + "\n\n[Everything that changed](" + $url + ")"
+                  else
+                    $notes
+                  end
+                ),
+                color: 15758635
+              }],
+              allowed_mentions: {parse: []}
+            }' |
+          curl --fail-with-body --silent --show-error \
+            --request POST \
+            --header "Content-Type: application/json" \
+            --data @- \
+            "$DISCORD_WEBHOOK_URL"
+          echo "Posted $TAG on Discord."
