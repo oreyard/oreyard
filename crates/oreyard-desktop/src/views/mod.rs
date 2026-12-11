@@ -14,7 +14,6 @@ mod land;
 mod memory_card;
 mod pc;
 mod people;
-mod scenery;
 mod settings;
 mod setup;
 mod shelf;
