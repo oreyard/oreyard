@@ -16,8 +16,8 @@ use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
     FriendChange, Java, Link, Live, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
-    ProcessUsage, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, local_address,
-    player_event, with_port,
+    ProcessUsage, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, TurnedAway,
+    local_address, player_event, with_port,
 };
 use oreyard_ui::{Console, Tone};
 
@@ -887,8 +887,8 @@ impl Servers {
 
     // ----- Friends -----
 
-    /// Adds, removes or changes a friend. On a server the app runs, through console commands
-    /// (the server updates its own files); on a stopped server, by editing the files.
+    /// Adds, removes or changes a friend. On a server the app runs, the core starts the change
+    /// and console commands finish it; on a stopped server, by editing the files.
     /// Makes a change to the friends list. Gives back whether it was taken on: `false` when
     /// the name can't be right or the server is busy (a message says why).
     ///
@@ -908,6 +908,7 @@ impl Servers {
             self.say(name, reason, false, cx);
             return false;
         }
+        let oreyard = self.oreyard.clone();
         let Some(entry) = self.entry_mut(name) else {
             return false;
         };
@@ -924,11 +925,21 @@ impl Servers {
         }
         entry.change_refused = false;
         cx.notify();
-        if entry.takes_commands() {
-            let Ok(commands) = change.commands() else {
-                return false;
-            };
-            self.send_all(name, &commands, cx);
+        if let Some(oreyard) = oreyard.filter(|_| entry.takes_commands()) {
+            let playing = change.player().is_some_and(|player| {
+                let online = entry.activity.online();
+                online.iter().any(|(p, _)| p.eq_ignore_ascii_case(player))
+            });
+            match oreyard.change_running_friends(name, &change, playing) {
+                Ok(commands) => self.send_all(name, &commands, cx),
+                Err(error) => {
+                    done_adding(entry, &change);
+                    self.say(name, sentence(&error.to_string()), false, cx);
+                    return false;
+                }
+            }
+            // The core may have made the change itself already.
+            self.reread(name);
             self.watch_change(name.to_string(), change, cx);
             return true;
         }
@@ -1815,7 +1826,10 @@ fn player_notice(
                 false,
             )
         }
-        PlayerEvent::NotOnList(player) => (
+        PlayerEvent::TurnedAway {
+            player,
+            why: TurnedAway::NotOnList,
+        } => (
             format!("{player} can't join {title}"),
             "They aren't on your friends list.".to_string(),
             Page::Friends,
@@ -1841,7 +1855,10 @@ fn player_number(event: &PlayerEvent, owner: Option<&str>) -> Option<&'static st
             let is_owner = owner.is_some_and(|owner| owner.eq_ignore_ascii_case(player));
             (!is_owner).then_some("friend_joined")
         }
-        PlayerEvent::NotOnList(_) => Some("not_on_list"),
+        PlayerEvent::TurnedAway {
+            why: TurnedAway::NotOnList,
+            ..
+        } => Some("not_on_list"),
         _ => None,
     }
 }
@@ -1875,6 +1892,13 @@ fn oreyard_line(text: &str, tone: Tone) -> oreyard_ui::ConsoleLine {
 mod tests {
     use super::*;
 
+    fn turned_away(player: &str) -> PlayerEvent {
+        PlayerEvent::TurnedAway {
+            player: player.into(),
+            why: TurnedAway::NotOnList,
+        }
+    }
+
     #[test]
     fn the_owner_is_not_their_own_friend() {
         let joined = |player: &str| PlayerEvent::Joined(player.into());
@@ -1882,10 +1906,7 @@ mod tests {
         assert_eq!(number(joined("Riya")), Some("friend_joined"));
         assert_eq!(number(joined("owner")), None);
         assert_eq!(number(PlayerEvent::Left("Riya".into())), None);
-        assert_eq!(
-            number(PlayerEvent::NotOnList("Max".into())),
-            Some("not_on_list")
-        );
+        assert_eq!(number(turned_away("Max")), Some("not_on_list"));
     }
 
     #[test]
@@ -1911,7 +1932,7 @@ mod tests {
         // The owner knows they joined: no notification, whatever the capitals.
         assert!(notice(&mut activity, PlayerEvent::Joined("alex".into()), 400).is_none());
 
-        let blocked = notice(&mut activity, PlayerEvent::NotOnList("Max".into()), 500).unwrap();
+        let blocked = notice(&mut activity, turned_away("Max"), 500).unwrap();
         assert_eq!(blocked.summary, "Max can't join Sunny Hills");
         assert!(blocked.let_in);
         assert!(matches!(blocked.page, Page::Friends));
