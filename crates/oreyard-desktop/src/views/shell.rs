@@ -385,9 +385,9 @@ impl Shell {
         let setup = cx.new(|cx| Setup::new(servers, welcome, window, cx));
         let subscription = cx.subscribe(&setup, |shell, _setup, event: &SetupEvent, cx| {
             let SetupEvent::Done(server) = event;
-            if let Some(name) = server {
+            if let Some((name, page)) = server {
                 shell.selected = Some(name.clone());
-                shell.page = Page::Home;
+                shell.page = *page;
             }
             shell.setup = None;
             cx.notify();
@@ -1000,6 +1000,6 @@ impl Shell {
 }
 
 /// Digits that are all equally wide, so numbers that change don't wobble.
-fn equal_digits() -> FontFeatures {
+pub(crate) fn equal_digits() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }

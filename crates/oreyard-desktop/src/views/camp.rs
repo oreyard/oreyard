@@ -17,7 +17,7 @@ use crate::views::shell::{Page, Shell};
 use crate::views::time;
 
 /// Where friends stand, in pixels from the fire, the best places first.
-const PLACES: [f32; 6] = [-104., -220., 220., 340., -336., 456.];
+pub const PLACES: [f32; 6] = [-104., -220., 220., 340., -336., 456.];
 /// Where you stand.
 pub const YOURS: f32 = 104.;
 /// The same on the strip over the other pages.
@@ -92,7 +92,7 @@ pub fn friends(here: &[Here]) -> (usize, Option<&str>) {
 }
 
 /// Where the friends stand in this much room, and how many don't fit.
-fn places(friends: usize, all: &[f32], left: f32, right: f32) -> (Vec<f32>, usize) {
+pub fn places(friends: usize, all: &[f32], left: f32, right: f32) -> (Vec<f32>, usize) {
     let fitting = all.iter().copied().filter(|at| (left..=right).contains(at));
     let places: Vec<f32> = fitting.take(friends).collect();
     let rest = friends - places.len();
@@ -327,7 +327,7 @@ fn figure(
 }
 
 /// Falls faster and faster, and bounces a little. Goes from 0 (in the air) to 1 (landed).
-fn landing(t: f32) -> f32 {
+pub fn landing(t: f32) -> f32 {
     match t < 0.7 {
         true => (t / 0.7).powi(2),
         false => {
@@ -338,7 +338,7 @@ fn landing(t: f32) -> f32 {
 }
 
 /// The chip over somebody's head.
-pub(super) fn tag(sky: &Sky) -> Div {
+pub fn tag(sky: &Sky) -> Div {
     div()
         .h(px(24.))
         .px(px(9.))
@@ -355,7 +355,7 @@ pub(super) fn tag(sky: &Sky) -> Div {
         .whitespace_nowrap()
 }
 
-pub(super) fn name_tag(name: &str, first_time: bool, sky: &Sky) -> Div {
+pub fn name_tag(name: &str, first_time: bool, sky: &Sky) -> Div {
     tag(sky)
         .max_w(px(EACH - 4.))
         .child(div().min_w_0().truncate().child(name.to_string()))
@@ -371,7 +371,7 @@ pub(super) fn name_tag(name: &str, first_time: bool, sky: &Sky) -> Div {
 }
 
 /// Something over a head, with a little tail of two blocks.
-fn over_head(body: impl IntoElement, color: gpui::Hsla, level: usize) -> Div {
+pub fn over_head(body: impl IntoElement, color: gpui::Hsla, level: usize) -> Div {
     div()
         .mb(px(4. + level as f32 * 44.))
         .flex()
