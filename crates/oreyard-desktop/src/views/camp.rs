@@ -440,6 +440,7 @@ fn say(shell: &Shell, sky: &Sky, window: &Window, cx: &Context<Shell>) -> impl I
         .rounded(px(13.))
         .bg(sky.panel)
         .text_color(sky.foreground)
+        .shadow_lg()
         .when(focused, |field| field.shadow(ring))
         .child(div().flex_1().min_w_0().child(shell.say.clone()))
         .child(

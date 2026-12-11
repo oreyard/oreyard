@@ -20,7 +20,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
 fn move_focus(next: bool, cx: &mut App) {
     // The window is busy with the key right now; it's free a moment later.
     cx.defer(move |cx| {
-        if let Some(window) = cx.active_window() {
+        // Some desktops don't say which window is in front; the app has only one.
+        let windows = cx.windows();
+        if let Some(window) = cx.active_window().or(windows.first().copied()) {
             let _ = window.update(cx, |_, window, cx| match next {
                 true => window.focus_next(cx),
                 false => window.focus_prev(cx),
