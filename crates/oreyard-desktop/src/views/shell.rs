@@ -84,6 +84,9 @@ pub enum Confirm {
     Remove(String),
 }
 
+/// How much of the ground doesn't show on the page without a world.
+const GROUND_LEFT_OUT: f32 = 190.;
+
 pub struct Shell {
     pub(crate) servers: Entity<Servers>,
     /// The server chosen in the sidebar, by name.
@@ -742,10 +745,7 @@ impl Render for Shell {
         let quitting = self.servers.read(cx).quitting;
         let panel = match &selected {
             Some(name) => self.panel(name, &room, window, cx),
-            None => {
-                let error = self.servers.read(cx).error.clone();
-                empty_state(error, &theme, cx).into_any_element()
-            }
+            None => self.empty_land(&room, window, cx),
         };
 
         div()
@@ -889,55 +889,109 @@ impl Shell {
     }
 }
 
-/// Digits that are all equally wide, so numbers that change don't wobble.
-fn equal_digits() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
-}
+impl Shell {
+    /// No world yet: empty land, you beside the fire, and the button that makes one.
+    fn empty_land(
+        &mut self,
+        room: &Room,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> AnyElement {
+        let theme = *Theme::of(cx);
+        let sky = theme.sky;
+        let wanted = Wanted {
+            view: View::Field,
+            paint: land::bare_land(&theme),
+            width: room.width,
+            // Taller than the page: a lot of this picture is ground, and nothing lies on that here.
+            height: room.height + GROUND_LEFT_OUT,
+            scale: window.scale_factor(),
+        };
+        let mut scene = std::mem::take(&mut self.land);
+        scene.want(wanted, |shell| &mut shell.land, cx);
+        let servers = self.servers.read(cx);
+        let (owner, error) = (servers.owner().map(str::to_string), servers.error.clone());
+        let you = scene.painted().zip(owner).map(|(painted, owner)| {
+            let at = painted.fire() + camp::YOURS;
+            div()
+                .absolute()
+                .left(px(at - land::TALL / 4.))
+                .top(px(painted.ground(at) - land::TALL))
+                .child(land::little_person(&owner, land::TALL, -1, window, cx))
+        });
+        let picture = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            // Down to where the panel's round corners begin: below that it's all one colour.
+            .h(px(room.height) - theme.radius_panel)
+            .overflow_hidden()
+            .children(scene.draw(theme.radius_panel));
+        self.land = scene;
 
-fn empty_state(
-    error: Option<String>,
-    theme: &Theme,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
-    let can_make = error.is_none();
-    let (title, text) = match error {
-        Some(error) => ("Couldn't read your worlds".to_string(), Some(error)),
-        None => ("You don't have a world yet".to_string(), None),
-    };
-    div().flex_1().flex().items_center().justify_center().child(
-        div()
-            .w(px(440.))
+        let small = room.small() || room.low();
+        let (top, size, line) = if small {
+            (76., 24., 32.)
+        } else {
+            (108., 40., 48.)
+        };
+        let title = match error {
+            Some(_) => "Couldn't read your worlds",
+            None => "Make your world",
+        };
+        let button = match error {
+            Some(_) => Button::new("read-again", "Try again").on_click(cx.listener(
+                |shell, _event, _window, cx| {
+                    shell.servers.update(cx, |servers, cx| servers.refresh(cx));
+                },
+            )),
+            None => Button::new("make-world", "New world")
+                .icon(IconName::Plus)
+                .on_click(
+                    cx.listener(|shell, _event, window, cx| shell.open_setup(false, window, cx)),
+                ),
+        };
+        let words = div()
+            .absolute()
+            .left(px(room.side()))
+            .top(px(top))
+            .max_w(px(room.width - 2. * room.side()))
+            .text_color(sky.foreground)
             .flex()
             .flex_col()
-            .gap_2()
-            .p_6()
-            .rounded(theme.radius)
-            .bg(theme.card)
-            .border_1()
-            .border_color(theme.border)
+            .items_start()
             .child(
                 div()
-                    .text_lg()
+                    .text_size(px(size))
+                    .line_height(px(line))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .children(text.map(|text| {
+            .children(error.map(|error| {
                 div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(text)
+                    .mt_2()
+                    .max_w(px(640.))
+                    .text_size(px(16.))
+                    .line_height(px(24.))
+                    .child(error)
             }))
-            .when(can_make, |card| {
-                card.child(
-                    div().pt_3().child(
-                        Button::new("make-world", "Make my world")
-                            .primary()
-                            .icon(IconName::Plus)
-                            .on_click(cx.listener(|shell, _event, window, cx| {
-                                shell.open_setup(false, window, cx)
-                            })),
-                    ),
-                )
-            }),
-    )
+            .child(
+                div()
+                    .mt(px(if small { 12. } else { 16. }))
+                    .child(button.primary().huge()),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .child(picture)
+            .children(you)
+            .child(words)
+            .into_any_element()
+    }
+}
+
+/// Digits that are all equally wide, so numbers that change don't wobble.
+fn equal_digits() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }

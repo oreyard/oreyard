@@ -19,7 +19,7 @@ use crate::views::time;
 /// Where friends stand, in pixels from the fire, the best places first.
 const PLACES: [f32; 6] = [-104., -220., 220., 340., -336., 456.];
 /// Where you stand.
-const YOURS: f32 = 104.;
+pub const YOURS: f32 = 104.;
 /// The same on the strip over the other pages.
 const SMALL_PLACES: [f32; 7] = [-38., -76., 76., 114., -114., 152., -152.];
 const YOURS_SMALL: f32 = 38.;
