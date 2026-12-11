@@ -7,8 +7,8 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
     fill, point, prelude::*, px, relative, size,
@@ -97,6 +97,8 @@ pub struct TextInput {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// How far text that's longer than the field has slid to the left, to show the cursor.
+    slid: Pixels,
     is_selecting: bool,
     /// Faint text shown right after what's typed, e.g. the rest of a suggested command.
     ghost: Option<SharedString>,
@@ -117,6 +119,7 @@ impl TextInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            slid: px(0.),
             is_selecting: false,
             ghost: None,
             bare: false,
@@ -183,6 +186,11 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        self.send(cx);
+    }
+
+    /// The same as pressing Enter in it (for a button next to it).
+    pub fn send(&mut self, cx: &mut Context<Self>) {
         let text = self.take(cx);
         cx.emit(InputEvent::Submit(text));
     }
@@ -540,6 +548,7 @@ struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
+    slid: Pixels,
 }
 
 impl IntoElement for TextElement {
@@ -594,9 +603,10 @@ impl Element for TextElement {
         let (display_text, text_color) = if content.is_empty() {
             (
                 input.placeholder.clone(),
-                match input.bare {
-                    true => style.color.opacity(0.7),
-                    false => theme.muted_foreground,
+                // On the land, where the page's quiet colour can't be read, a softer white.
+                match style.color == theme.foreground {
+                    true => theme.muted_foreground,
+                    false => style.color.opacity(0.7),
                 },
             )
         } else {
@@ -665,11 +675,27 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
+        // Text longer than the field slides along, just far enough to keep the cursor in sight.
+        let cursor_at = line.x_for_index(cursor);
+        let room = (bounds.size.width - px(2.)).max(px(0.));
+        let furthest = (line.width - room).max(px(0.));
+        let slid = match input.content.is_empty() {
+            true => px(0.),
+            false => input
+                .slid
+                .max(cursor_at - room)
+                .min(cursor_at)
+                .min(furthest)
+                .max(px(0.)),
+        };
+        let bounds = Bounds::new(point(bounds.left() - slid, bounds.top()), bounds.size);
+
         let (selection, cursor) = if selected_range.is_empty() {
             let x = line.x_for_index(cursor);
             let cursor = fill(
                 Bounds::new(
-                    point(bounds.left() + x, bounds.top()),
+                    // Between two letters, not over the next one.
+                    point(bounds.left() + x - px(1.), bounds.top()),
                     size(px(2.), bounds.bottom() - bounds.top()),
                 ),
                 style.color,
@@ -695,6 +721,7 @@ impl Element for TextElement {
             line: Some(line),
             cursor,
             selection,
+            slid,
         }
     }
 
@@ -714,28 +741,36 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
-        }
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        let _ = line.paint(
-            bounds.origin,
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+        let start = point(bounds.left() - prepaint.slid, bounds.top());
+        // What's slid past an end of the field isn't drawn (with a little room for the cursor).
+        let mut seen = bounds;
+        seen.origin.x -= px(1.);
+        seen.size.width += px(1.);
+        window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection)
+            }
+            let _ = line.paint(
+                start,
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
-            input.last_bounds = Some(bounds);
+            input.last_bounds = Some(Bounds::new(start, bounds.size));
+            input.slid = prepaint.slid;
         });
     }
 }
@@ -772,10 +807,10 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
             .items_center()
-            .text_size(px(14.))
             .when(!self.bare, |field| {
                 field
                     .h(px(40.))
+                    .text_size(px(14.))
                     .px_3()
                     .rounded(theme.radius_small)
                     .border_1()
