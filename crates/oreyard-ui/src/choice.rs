@@ -1,6 +1,6 @@
 //! A card to pick, one of a few side by side: "Paper" or "Vanilla".
 
-use gpui::{App, ClickEvent, ElementId, FontWeight, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, ClickEvent, ElementId, FontWeight, Window, div, prelude::*, px};
 
 use crate::Theme;
 
@@ -13,6 +13,7 @@ pub struct ChoiceCard {
     id: ElementId,
     title: String,
     text: String,
+    picture: Option<AnyElement>,
     selected: bool,
     on_click: Option<OnClick>,
 }
@@ -23,6 +24,7 @@ impl ChoiceCard {
             id: id.into(),
             title: title.into(),
             text: String::new(),
+            picture: None,
             selected: false,
             on_click: None,
         }
@@ -31,6 +33,12 @@ impl ChoiceCard {
     /// The line under the title.
     pub fn text(mut self, text: impl Into<String>) -> ChoiceCard {
         self.text = text.into();
+        self
+    }
+
+    /// A small picture, before the title.
+    pub fn picture(mut self, picture: impl IntoElement) -> ChoiceCard {
+        self.picture = Some(picture.into_any_element());
         self
     }
 
@@ -53,7 +61,8 @@ impl RenderOnce for ChoiceCard {
         let theme = Theme::of(cx);
         let on = self.selected;
         let mark = div()
-            .mt(px(2.))
+            // On the title's line; next to a picture, in the middle.
+            .when(self.picture.is_none(), |mark| mark.mt(px(2.)))
             .size(px(18.))
             .flex_none()
             .flex()
@@ -77,7 +86,9 @@ impl RenderOnce for ChoiceCard {
             .border_color(if on { theme.accent } else { theme.border })
             .bg(theme.surface)
             .cursor_pointer()
+            .when(self.picture.is_some(), |card| card.items_center())
             .child(mark)
+            .children(self.picture)
             .child(
                 div()
                     .flex_1()
