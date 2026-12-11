@@ -22,6 +22,8 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 - **First run:** finds your Minecraft name and version in your launcher (the official one or
   TLauncher), so your friends match. Paper or Vanilla, memory, and the right Java, downloaded if
   you don't have it. Works for friends with bought accounts and for those without.
+- **Your own world:** start from one you already have: a single-player world, or a folder or .zip
+  from another server. Your original stays as it is, and you keep your items.
 - **Invite:** copy the server's address with one click and send it to your friends. The ones on your
   Wi-Fi join straight away.
 - **From anywhere:** one click gives each server an address that works from any network, through

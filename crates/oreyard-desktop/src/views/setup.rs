@@ -4,6 +4,8 @@
 //! It covers the whole window while it's open. The slow work (downloads, creating the world)
 //! runs on a background thread that reports each step; the screen draws what it reported.
 
+mod bring;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -15,13 +17,14 @@ use gpui::{
 };
 use oreyard_core::{
     Catalog, DEFAULT_PORT, FriendChange, GameVersion, Launcher, MIN_MEMORY_MB, NewServerOptions,
-    Oreyard, ServerKind, ServerState, max_server_memory_mb, valid_player_name, with_port,
+    Oreyard, ServerKind, ServerState, World, max_server_memory_mb, valid_player_name, with_port,
 };
 use oreyard_ui::{
     Avatar, Button, Card, Checkbox, ChoiceCard, Field, Icon, IconName, InputEvent, Link, Pill,
     ProgressBar, Slider, TextInput, Theme, section_label,
 };
 
+use self::bring::Bring;
 use crate::servers::{Servers, Status, sentence};
 use crate::views::status;
 
@@ -67,12 +70,16 @@ enum VersionFrom {
     Picked,
     /// The newest one Paper has, picked by choosing Paper.
     PaperNewest,
+    /// The one the world they already have was last played in.
+    World,
 }
 
 /// The steps the background thread goes through before the server first starts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Download,
+    /// Only with a world they already have.
+    World,
     Java,
     Owner,
 }
@@ -102,7 +109,11 @@ pub struct Setup {
     player: Entity<TextInput>,
     world: Entity<TextInput>,
     friend: Entity<TextInput>,
+    /// A world they already have, instead of a new one.
+    bring: Bring,
     version: Version,
+    /// Counts the look-ups, so that a slow one can't come in over a newer one.
+    look_ups: usize,
     /// The version being looked up after a click, shown as picked meanwhile.
     wanted_version: Option<String>,
     /// All the version families are shown, not just the newest few.
@@ -124,7 +135,7 @@ pub struct Setup {
     /// The world's title ("Surani's World") and its server's name (`suranis-world`).
     title: String,
     server: Option<String>,
-    steps: [StepState; 3],
+    steps: [StepState; 4],
     /// Set by Cancel; the background thread checks it between steps.
     cancel: Arc<AtomicBool>,
     /// The Copy button says "Copied" for a moment.
@@ -196,7 +207,9 @@ impl Setup {
             player,
             world,
             friend,
+            bring: Bring::default(),
             version: Version::Looking,
+            look_ups: 0,
             wanted_version: None,
             before_paper: None,
             all_versions: false,
@@ -209,13 +222,14 @@ impl Setup {
             error: None,
             title: String::new(),
             server: None,
-            steps: [StepState::Waiting; 3],
+            steps: [StepState::Waiting; 4],
             cancel: Arc::new(AtomicBool::new(false)),
             copied: false,
             _subscriptions: subscriptions,
         };
         setup.look_up_version(None, cx);
         setup.fetch_versions(cx);
+        setup.find_worlds(cx);
         if welcome {
             let focus = setup.player.focus_handle(cx);
             window.focus(&focus, cx);
@@ -268,16 +282,23 @@ impl Setup {
 
     fn enter_make_world(&mut self, cx: &mut Context<Setup>) {
         if self.world.read(cx).text().is_empty() {
+            self.name_world(None, cx);
+        }
+    }
+
+    /// Fills in the world's name: `title`, or else the owner's.
+    fn name_world(&mut self, title: Option<String>, cx: &mut Context<Setup>) {
+        let title = title.unwrap_or_else(|| {
             let owner = self
                 .oreyard(cx)
                 .and_then(|oreyard| oreyard.player_name())
                 .or_else(|| self.launcher.player.clone());
-            let title = match owner {
+            match owner {
                 Some(owner) => format!("{owner}'s World"),
                 None => "My World".to_string(),
-            };
-            self.world.update(cx, |input, cx| input.set_text(title, cx));
-        }
+            }
+        });
+        self.world.update(cx, |input, cx| input.set_text(title, cx));
     }
 
     fn back(&mut self, cx: &mut Context<Setup>) {
@@ -294,6 +315,8 @@ impl Setup {
     /// launcher's, or the newest.
     fn look_up_version(&mut self, wanted: Option<(String, VersionFrom)>, cx: &mut Context<Setup>) {
         self.version = Version::Looking;
+        self.look_ups += 1;
+        let look_up = self.look_ups;
         let from_launcher = self.launcher.version.clone();
         let (sender, receiver) = async_channel::bounded(1);
         thread::spawn(move || {
@@ -302,6 +325,9 @@ impl Setup {
         cx.spawn(async move |setup, cx| {
             if let Ok(found) = receiver.recv().await {
                 let _ = setup.update(cx, |setup, cx| {
+                    if setup.look_ups != look_up {
+                        return;
+                    }
                     if let Version::Found { paper, .. } = &found {
                         setup.kind = if *paper && setup.prefer_paper {
                             ServerKind::Paper
@@ -377,7 +403,7 @@ impl Setup {
                 },
                 ServerKind::Paper,
             ) => {
-                if let Some(newest) = self.paper_newest.clone() {
+                if let Some(newest) = self.paper_newest.clone().filter(|v| self.fits(v)) {
                     self.before_paper = Some((version.clone(), *from));
                     self.wanted_version = Some(newest.clone());
                     self.look_up_version(Some((newest, VersionFrom::PaperNewest)), cx);
@@ -405,6 +431,10 @@ impl Setup {
             return;
         };
         let version = version.clone();
+        let world = self.world_to_bring().cloned();
+        if world.is_none() && self.bring.on || !self.fits(&version) {
+            return;
+        }
         let (Some(oreyard), Some(player)) = (
             self.oreyard(cx),
             self.oreyard(cx).and_then(|oreyard| oreyard.player_name()),
@@ -422,7 +452,7 @@ impl Setup {
         let name = oreyard.free_server_name(&title);
         self.title = title.clone();
         self.server = Some(name.clone());
-        self.steps = [StepState::Waiting; 3];
+        self.steps = [StepState::Waiting; 4];
         self.error = None;
         self.stage = Stage::Building;
         self.cancel = Arc::new(AtomicBool::new(false));
@@ -432,6 +462,7 @@ impl Setup {
             name,
             title,
             player,
+            world,
             kind: self.kind,
             version,
             options: NewServerOptions {
@@ -578,6 +609,8 @@ struct Build {
     name: String,
     title: String,
     player: String,
+    /// The world to bring; `None` makes a new one.
+    world: Option<World>,
     kind: ServerKind,
     version: String,
     options: NewServerOptions,
@@ -631,6 +664,25 @@ impl Build {
     }
 
     fn finish(&self, catalog: &Catalog, step: &impl Fn(Step, StepState)) -> Result<bool, String> {
+        if let Some(world) = &self.world {
+            step(Step::World, StepState::Doing(None));
+            let mut last = u8::MAX;
+            let copied = self
+                .oreyard
+                .bring_world(&self.name, world, |bytes, total| {
+                    let percent = (bytes * 100 / total.max(1)).min(100) as u8;
+                    if percent != last {
+                        last = percent;
+                        step(Step::World, StepState::Doing(Some(percent)));
+                    }
+                    !self.cancel.load(Ordering::Relaxed)
+                })
+                .map_err(|e| e.to_string())?;
+            if !copied {
+                return Ok(false);
+            }
+            step(Step::World, StepState::Done);
+        }
         if self.cancel.load(Ordering::Relaxed) {
             return Ok(false);
         }
@@ -664,6 +716,11 @@ impl Build {
         self.oreyard
             .welcome_owner(&self.name, &self.player, &self.title)
             .map_err(|e| e.to_string())?;
+        if self.world.is_some() {
+            self.oreyard
+                .keep_owner_items(&self.name, &self.player)
+                .map_err(|e| e.to_string())?;
+        }
         step(Step::Owner, StepState::Done);
         Ok(!self.cancel.load(Ordering::Relaxed))
     }
@@ -767,7 +824,12 @@ impl Setup {
     }
 
     fn make_world(&mut self, theme: &Theme, cx: &mut Context<Setup>) -> impl IntoElement + use<> {
-        let can_create = self.eula && matches!(self.version, Version::Found { .. });
+        let version_fits = match &self.version {
+            Version::Found { version, .. } => self.fits(version),
+            _ => false,
+        };
+        let has_world = !self.bring.on || self.world_to_bring().is_some();
+        let can_create = self.eula && version_fits && has_world;
 
         // Who are the friends? Two cards, one picked.
         let question = Field::new("Do all your friends have a bought Minecraft account?")
@@ -884,6 +946,7 @@ impl Setup {
                             .child("Make your world"),
                     ),
             )
+            .child(self.bring_section(theme, cx))
             .child(Field::new("Name").child(self.world.clone()))
             .child(question)
             .child(kind)
@@ -892,12 +955,19 @@ impl Setup {
             .child(eula)
             .children(self.error.clone().map(|error| error_text(error, theme)))
             .child(
-                Button::new("create", "Create my world")
-                    .primary()
-                    .large()
-                    .full_width()
-                    .disabled(!can_create)
-                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| setup.create(cx))),
+                Button::new(
+                    "create",
+                    if self.bring.on {
+                        "Bring my world"
+                    } else {
+                        "Create my world"
+                    },
+                )
+                .primary()
+                .large()
+                .full_width()
+                .disabled(!can_create)
+                .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| setup.create(cx))),
             )
     }
 
@@ -942,7 +1012,13 @@ impl Setup {
         };
         let failed = matches!(self.version, Version::Failed(_));
 
-        let families = version_families(&self.versions);
+        let versions: Vec<String> = self
+            .versions
+            .iter()
+            .filter(|version| self.fits(version))
+            .cloned()
+            .collect();
+        let families = version_families(&versions);
         let shown = if self.all_versions {
             families.len()
         } else {
@@ -1070,7 +1146,8 @@ impl Setup {
                                     line.child(
                                         Button::new("retry-version", "Try again").small().on_click(
                                             cx.listener(|setup, _: &ClickEvent, _, cx| {
-                                                setup.look_up_version(None, cx);
+                                                let wanted = setup.version_of_world();
+                                                setup.look_up_version(wanted, cx);
                                                 if setup.versions.is_empty() {
                                                     setup.fetch_versions(cx);
                                                 }
@@ -1090,7 +1167,8 @@ impl Setup {
             Version::Found { version, .. } => version.clone(),
             _ => String::new(),
         };
-        let [download, java, owner] = self.steps;
+        let [download, copy, java, owner] = self.steps;
+        let brought = self.world_to_bring().is_some();
         let servers = self.servers.read(cx);
         let entry = self.server.as_deref().and_then(|name| servers.entry(name));
         let started = entry.is_some_and(|entry| entry.is_ours());
@@ -1111,6 +1189,15 @@ impl Setup {
                 None,
                 theme,
             ))
+            .when(brought, |list| {
+                list.child(step_row(
+                    copy,
+                    "Copying your world",
+                    "Copied your world",
+                    None,
+                    theme,
+                ))
+            })
             .child(step_row(
                 java,
                 "Getting Java, which Minecraft needs to run",
@@ -1131,8 +1218,16 @@ impl Setup {
                 } else {
                     world_state.0
                 },
-                "Creating the world",
-                "Created the world",
+                if brought {
+                    "Opening the world"
+                } else {
+                    "Creating the world"
+                },
+                if brought {
+                    "Opened the world"
+                } else {
+                    "Created the world"
+                },
                 (!world_state.1.is_empty()).then_some(world_state.1),
                 theme,
             ));

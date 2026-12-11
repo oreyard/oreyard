@@ -5,6 +5,11 @@ style.
 
 ## [Unreleased]
 
+### Added
+
+- "A world you have" when making a server: pick one of your single-player worlds, or a folder or
+  .zip from another server. The server gets a copy, and in a single-player world you keep your items.
+
 ## [0.1.5] - 2026-12-11
 
 ### Security
