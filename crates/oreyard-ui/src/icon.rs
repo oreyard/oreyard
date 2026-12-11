@@ -12,6 +12,8 @@ pub enum IconName {
     /// Made by itself, at some moment.
     Clock,
     Copy,
+    /// No: closes something, or says it failed.
+    Cross,
     Diamond,
     Download,
     Eye,
@@ -20,10 +22,13 @@ pub enum IconName {
     Game,
     /// The world: reachable from anywhere.
     Globe,
+    /// A question mark.
+    Help,
     Image,
     Info,
     Out,
     Person,
+    Phone,
     Play,
     Plus,
     Server,
@@ -44,6 +49,7 @@ impl IconName {
             IconName::Check => "icons/check.svg",
             IconName::Clock => "icons/clock.svg",
             IconName::Copy => "icons/copy.svg",
+            IconName::Cross => "icons/cross.svg",
             IconName::Diamond => "icons/diamond.svg",
             IconName::Download => "icons/download.svg",
             IconName::Eye => "icons/eye.svg",
@@ -51,10 +57,12 @@ impl IconName {
             IconName::Folder => "icons/folder.svg",
             IconName::Game => "icons/game.svg",
             IconName::Globe => "icons/globe.svg",
+            IconName::Help => "icons/help.svg",
             IconName::Image => "icons/image.svg",
             IconName::Info => "icons/info.svg",
             IconName::Out => "icons/out.svg",
             IconName::Person => "icons/person.svg",
+            IconName::Phone => "icons/phone.svg",
             IconName::Play => "icons/play.svg",
             IconName::Plus => "icons/plus.svg",
             IconName::Server => "icons/server.svg",

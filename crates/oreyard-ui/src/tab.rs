@@ -1,8 +1,10 @@
 //! One tab in a row of tabs, like "Overview" or "Console".
 
-use gpui::{App, ClickEvent, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    App, ClickEvent, ElementId, FontWeight, Hsla, SharedString, Window, div, prelude::*, px,
+};
 
-use crate::Theme;
+use crate::{Theme, status_dot};
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -12,6 +14,7 @@ pub struct Tab {
     id: ElementId,
     label: SharedString,
     selected: bool,
+    dot: Option<Hsla>,
     on_click: Option<OnClick>,
 }
 
@@ -21,8 +24,15 @@ impl Tab {
             id: id.into(),
             label: label.into(),
             selected,
+            dot: None,
             on_click: None,
         }
+    }
+
+    /// A dot of this colour next to the word: something in there wants a look.
+    pub fn dot(mut self, color: Option<Hsla>) -> Tab {
+        self.dot = color;
+        self
     }
 
     pub fn on_click(
@@ -45,6 +55,9 @@ impl RenderOnce for Tab {
         let hover = theme.text;
         let tab = div()
             .id(self.id)
+            .flex()
+            .items_center()
+            .gap_2()
             .py_3()
             .border_b(px(2.))
             .border_color(line)
@@ -53,7 +66,8 @@ impl RenderOnce for Tab {
             .text_color(text)
             .cursor_pointer()
             .hover(move |style| style.text_color(hover))
-            .child(self.label);
+            .child(self.label)
+            .children(self.dot.map(status_dot));
         match self.on_click {
             Some(on_click) => tab.on_click(on_click),
             None => tab,
