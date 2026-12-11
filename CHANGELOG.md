@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-12
+
 ### Added
 
 - A whole new look. Home is now your world itself, in pixels: your friends stand round the fire, what
