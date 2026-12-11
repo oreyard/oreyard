@@ -5,12 +5,13 @@
 //! shown; until it's ready, the one before stays.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, Context, Div, ElementId, Global, Hsla, ObjectFit, Pixels,
-    RenderImage, Rgba, Task, Window, div, ease_out_quint, img, prelude::*, px,
+    Animation, AnimationExt, App, Context, Corners, Div, ElementId, Global, Hsla, ObjectFit,
+    Pixels, RenderImage, Rgba, Task, Window, div, ease_out_quint, img, prelude::*, px,
 };
 use image::{Frame, RgbaImage};
 use oreyard_land::{Land, Paint, Place};
@@ -40,6 +41,8 @@ pub enum View {
     Strip,
     /// Empty land, for making a world.
     Field,
+    /// A fire, a closed gate, and room for somebody outside it.
+    Gate,
 }
 
 /// What a picture of the land shows.
@@ -61,6 +64,8 @@ pub struct Painted {
     dot: f32,
     fire: (u32, u32),
     ground: Vec<u32>,
+    /// The columns the gate takes up, if there is one.
+    gate: Range<u32>,
     /// It comes in slowly (a change worth seeing), or it's there at once (another size).
     comes_in: Option<Duration>,
 }
@@ -75,6 +80,11 @@ impl Painted {
     pub fn ground(&self, x: f32) -> f32 {
         let column = (x / self.dot).clamp(0., self.ground.len() as f32 - 1.) as usize;
         self.ground[column] as f32 * self.dot
+    }
+
+    /// Where the gate ends, from the left.
+    pub fn after_gate(&self) -> f32 {
+        self.gate.end as f32 * self.dot
     }
 }
 
@@ -144,8 +154,9 @@ impl Scene {
         }));
     }
 
-    /// The picture, for the top left of the panel. `round`: its corners there.
-    pub fn draw(&self, round: Pixels) -> Option<Div> {
+    /// The picture, for the top left of where it belongs. `round`: its corners there.
+    pub fn draw(&self, round: impl Into<Corners<Pixels>>) -> Option<Div> {
+        let round = round.into();
         let painted = self.painted.as_ref()?;
         let Wanted { width, height, .. } = painted.wanted;
         let picture = |image: Arc<RenderImage>| {
@@ -156,7 +167,10 @@ impl Scene {
                 .w(px(width))
                 .h(px(height))
                 .object_fit(ObjectFit::Fill)
-                .rounded(round)
+                .rounded_tl(round.top_left)
+                .rounded_tr(round.top_right)
+                .rounded_bl(round.bottom_left)
+                .rounded_br(round.bottom_right)
         };
         let now = picture(painted.image.clone());
         let now = match painted.comes_in {
@@ -242,21 +256,25 @@ fn paint(wanted: Wanted) -> Painted {
     let dots = |length: f32| real(length).div_ceil(dot);
     let (width, height) = (real(wanted.width), real(wanted.height));
     let (w, h) = (dots(wanted.width), dots(wanted.height));
+    let no_gate = |land| (land, 0..0);
+    let (land, gate) = match wanted.view {
+        View::Home { under } => no_gate(oreyard_land::home(&wanted.paint, w, h, dots(under))),
+        View::Strip => no_gate(oreyard_land::strip(&wanted.paint, w, h)),
+        View::Field => no_gate(oreyard_land::field(&wanted.paint, w, h)),
+        View::Gate => oreyard_land::gate(&wanted.paint, w, h),
+    };
     let Land {
         picture,
         fire,
         ground,
-    } = match wanted.view {
-        View::Home { under } => oreyard_land::home(&wanted.paint, w, h, dots(under)),
-        View::Strip => oreyard_land::strip(&wanted.paint, w, h),
-        View::Field => oreyard_land::field(&wanted.paint, w, h),
-    };
+    } = land;
     Painted {
         wanted,
         image: blown_up(&picture, dot, width, height),
         dot: dot as f32 / wanted.scale,
         fire,
         ground,
+        gate,
         comes_in: None,
     }
 }
