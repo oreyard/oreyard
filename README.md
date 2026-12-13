@@ -7,6 +7,12 @@
 
 <p align="center">Make a Minecraft world on your own PC and play it with your friends.</p>
 
+<p align="center">
+  <a href="https://oreyard.suraniharsh.com/github"><b>Website</b></a> ·
+  <a href="https://github.com/oreyard/oreyard/releases/latest"><b>Download</b></a> ·
+  <a href="https://discord.gg/vnRXtwZqG2"><b>Discord</b></a>
+</p>
+
 Oreyard sets up a Minecraft server for you and keeps it running: no commands, no config
 files, no Java to install. Type your Minecraft name, pick a version, and a minute later your world
 is ready, with your friends on the list.
@@ -98,7 +104,8 @@ you. It's all in [one file](https://github.com/oreyard/oreyard-core/blob/main/cr
 
 ## Install
 
-Get the newest version from [Releases](https://github.com/oreyard/oreyard/releases).
+Get the newest version from [the website](https://oreyard.suraniharsh.com/download) or from
+[Releases](https://github.com/oreyard/oreyard/releases).
 
 - **Windows 10 or 11:** download the `Setup.exe` and double-click it. Windows doesn't know Oreyard
   yet, so it may say it protected your PC: click More info → Run anyway. The first time a server
@@ -162,6 +169,12 @@ cargo test
 cargo clippy --all-targets
 cargo run -p oreyard-desktop --example gate   # the GPUI prototype checked first
 ```
+
+## Help and ideas
+
+Questions, ideas, or a world to show off: come to the [Oreyard Discord](https://discord.gg/vnRXtwZqG2).
+Found something broken? [Open an issue](https://github.com/oreyard/oreyard/issues). Guides about
+Minecraft servers, and how to use Oreyard, are on [the website](https://oreyard.suraniharsh.com/guide).
 
 ## Thanks
 
