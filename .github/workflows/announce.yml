@@ -51,7 +51,7 @@ jobs:
             exit 1
           fi
 
-          # The title links to the release, and the colour is the logo's orange, #F0752B.
+          # The title links to the release, and the colour is the logo's green, #5FC655.
           jq -n \
             --arg title "Oreyard ${TAG#v}" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" \
