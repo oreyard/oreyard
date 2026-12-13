@@ -7,6 +7,12 @@
 
 <p align="center">Create, run and back up Minecraft servers from your terminal.</p>
 
+<p align="center">
+  <a href="https://oreyard.suraniharsh.com/github"><b>Website</b></a> ·
+  <a href="https://github.com/oreyard/oreyard-core/releases/latest"><b>Download</b></a> ·
+  <a href="https://discord.gg/vnRXtwZqG2"><b>Discord</b></a>
+</p>
+
 Oreyard sets up a Paper or Vanilla server with one command: it downloads the server, checks it, and
 gets the right Java for it, so you never install Java by hand. Then it runs the server with its live
 console and stops it safely, and it backs up and restores your worlds.
@@ -148,6 +154,12 @@ cargo test -p oreyard-core -- --ignored      # also checks the live Mojang, TLau
 cargo clippy --all-targets
 cargo run -p oreyard -- list                 # run without installing
 ```
+
+## Help and ideas
+
+Questions, ideas, or a world to show off: come to the [Oreyard Discord](https://discord.gg/vnRXtwZqG2).
+Found something broken? [Open an issue](https://github.com/oreyard/oreyard-core/issues). Guides about
+Minecraft servers are on [the website](https://oreyard.suraniharsh.com/learn).
 
 ## Licence
 
