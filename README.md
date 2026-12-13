@@ -43,6 +43,10 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 - **Friends:** only people on your list can join. Add someone by their Minecraft name, see who's
   playing and how much each friend played this week, and make them an admin with one switch.
   Everyone shows up with their Minecraft face.
+- **Friend can't join?** When the server turns someone away, Friends says who and why: not on your
+  list, their account couldn't be checked, their game gave up joining, banned, or the server is
+  full. "Friend can't join?" checks the way from your friend to your world step by step, and when
+  that's all fine, lists what to try on their side, with a message you can send them.
 - **Console:** every line the server prints, and a command box that suggests commands, player
   names and items as you type (Tab fills in).
 - **Backups:** one look tells you whether your world is safe. They're made by themselves when the
