@@ -121,10 +121,11 @@ whitelist add <name>
 ├── java/<version>/   Java that Oreyard downloaded itself
 ├── faces/            players' faces, for the app
 ├── playit/           the app's playit.gg key and addresses
-└── profile.toml      the app's settings (your Minecraft name, notifications)
+├── profile.toml      the app's settings (your Minecraft name, theme, notifications, sharing numbers)
+└── stats.json        the anonymous numbers the app has sent
 ```
 
-On Windows, the folder is `%LOCALAPPDATA%\oreyard`.
+On Windows, the folder is `%LOCALAPPDATA%\oreyard`. The `oreyard` command itself sends nothing.
 
 Set `OREYARD_HOME` to use another folder, e.g. to try things out:
 
