@@ -14,6 +14,7 @@ use super::Setup;
 use super::scene::Space;
 use crate::views::Page;
 use crate::views::land::TALL;
+use crate::views::shell::Copied;
 
 /// From the grass up to over your name.
 const YOU: f32 = TALL + 6. + 24.;
@@ -114,11 +115,28 @@ impl Setup {
                 with_port("localhost", port)
             });
         let anywhere = entry.is_some_and(|entry| servers.internet_address(entry).is_some());
+        let invite = entry
+            .and_then(|entry| servers.invite_for(entry))
+            .map(|message| {
+                let invited = self.copied == Some(Copied::Invite);
+                let button = Button::new("invite", if invited { "Copied" } else { "Invite" })
+                    .large()
+                    .on_sky(sky)
+                    .icon(if invited {
+                        IconName::Check
+                    } else {
+                        IconName::People
+                    })
+                    .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
+                        setup.copy(message.clone(), Copied::Invite, cx);
+                    }));
+                div().w(px(112.)).flex_none().child(button.full_width())
+            });
         let (icon, reach) = match anywhere {
             true => (IconName::Globe, "From anywhere"),
             false => (IconName::Wifi, "Your Wi\u{2011}Fi only"),
         };
-        let copied = self.copied;
+        let copied = self.copied == Some(Copied::Address);
         let to_copy = address.clone();
         let copy = Button::new("copy", if copied { "Copied" } else { "Copy" })
             .primary()
@@ -129,7 +147,7 @@ impl Setup {
                 IconName::Copy
             })
             .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
-                setup.copy(to_copy.clone(), cx);
+                setup.copy(to_copy.clone(), Copied::Address, cx);
             }));
         div()
             .max_w_full()
@@ -172,7 +190,14 @@ impl Setup {
                     )),
             )
             // The same width, whichever word is on it.
-            .child(div().w(px(112.)).flex_none().child(copy.full_width()))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(div().w(px(112.)).flex_none().child(copy.full_width()))
+                    .children(invite),
+            )
     }
 
     /// Friends on other networks can't join yet: the button that changes that.

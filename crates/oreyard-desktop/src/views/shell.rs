@@ -26,6 +26,13 @@ use crate::views::{
     shelf, theme_page, time,
 };
 
+/// What was copied a moment ago, so that button says "Copied".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Copied {
+    Address,
+    Invite,
+}
+
 /// The pages of a world.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -123,8 +130,8 @@ pub struct Shell {
     pub(crate) motd: Entity<TextInput>,
     /// Which server's message is in the box, so switching servers loads the right one.
     pub(crate) motd_for: Option<String>,
-    /// "Copied" shows on the Copy button for a moment after copying.
-    pub(crate) copied: bool,
+    /// "Copied" shows on the button just used for a moment after copying.
+    pub(crate) copied: Option<Copied>,
     pub(crate) confirm: Option<Confirm>,
     /// The part of the Settings tab that's open.
     pub(crate) section: settings::Section,
@@ -251,7 +258,7 @@ impl Shell {
             join_check: None,
             motd,
             motd_for: None,
-            copied: false,
+            copied: None,
             pick: 0,
             pick_for: String::new(),
             picked_by_keys: false,
@@ -717,17 +724,29 @@ impl Shell {
         }
     }
 
-    /// Copies text and shows "Copied" on the button for two seconds.
+    /// Copies the address and shows "Copied" on its button for two seconds.
     pub(crate) fn copy(&mut self, text: String, cx: &mut Context<Shell>) {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         self.servers.read(cx).used("copy_address");
-        self.copied = true;
+        self.put_on_clipboard(text, Copied::Address, cx);
+    }
+
+    /// Copies an invite to send a friend, and shows "Copied" on its button.
+    pub(crate) fn copy_invite(&mut self, text: String, cx: &mut Context<Shell>) {
+        self.put_on_clipboard(text, Copied::Invite, cx);
+    }
+
+    fn put_on_clipboard(&mut self, text: String, what: Copied, cx: &mut Context<Shell>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.copied = Some(what);
         cx.notify();
         cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = shell.update(cx, |shell, cx| {
-                shell.copied = false;
-                cx.notify();
+                // Only if nothing else was copied since.
+                if shell.copied == Some(what) {
+                    shell.copied = None;
+                    cx.notify();
+                }
             });
         })
         .detach();
