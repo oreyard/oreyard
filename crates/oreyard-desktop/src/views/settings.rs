@@ -14,7 +14,7 @@ use crate::numbers;
 use crate::servers::{ServerEntry, Servers};
 use crate::views::frame::Room;
 use crate::views::people::server_icon;
-use crate::views::shell::{Confirm, Page, Shell};
+use crate::views::shell::{Confirm, Copied, Page, Shell};
 use crate::views::{memory_card, theme_page};
 
 /// Minecraft's own defaults, for settings missing from `server.properties`.
@@ -436,7 +436,7 @@ fn from_anywhere(shell: &Shell, name: &str, cx: &Context<Shell>) -> Div {
     ) {
         (Some(address), _) => {
             let to_copy = address.clone();
-            let icon = match shell.copied {
+            let icon = match shell.copied == Some(Copied::Address) {
                 true => IconName::Check,
                 false => IconName::Copy,
             };

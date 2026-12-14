@@ -31,7 +31,8 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 - **Your own world:** start from one you already have: a single-player world, or a folder or .zip
   from another server. Your original stays as it is, and you keep your items.
 - **Invite:** copy the server's address with one click and send it to your friends. The ones on your
-  Wi-Fi join straight away.
+  Wi-Fi join straight away. Or press Invite: it copies a short message with the address, the
+  version and a link to a page that shows your friend how to join, and what to do if it fails.
 - **From anywhere:** one click gives each server an address that works from any network, through
   [playit.gg](https://playit.gg) (a free account; you approve Oreyard in your browser once). No
   router settings, nothing to install: Oreyard runs playit.gg's open-source agent itself.

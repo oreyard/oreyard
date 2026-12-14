@@ -16,7 +16,7 @@ use crate::servers::ServerEntry;
 use crate::views::home::capitalized;
 use crate::views::join_check::{self, JoinCheck, Who};
 use crate::views::land::{self, Painted, Scene, TALL, View, Wanted, little_person};
-use crate::views::shell::{Confirm, Page, Shell};
+use crate::views::shell::{Confirm, Copied, Page, Shell};
 use crate::views::{camp, settings, time};
 
 /// From this page width on, the list and the person are next to each other.
@@ -987,19 +987,36 @@ fn profile(shell: &Shell, server: &str, person: &Person, picture: Div, cx: &Cont
     };
     // Somebody who has never been here needs the address.
     let invite = (numbers.is_none() && entry.is_up()).then(|| {
-        let address = shell.servers.read(cx).address_for_friends(entry);
-        let (word, icon) = match shell.copied {
+        let servers = shell.servers.read(cx);
+        let address = servers.address_for_friends(entry);
+        let (word, icon) = match shell.copied == Some(Copied::Address) {
             true => ("Copied", IconName::Check),
             false => ("Copy address", IconName::Copy),
         };
-        div().flex().child(
-            Button::new("copy-for-them", word)
+        let invite = servers.invite_for(entry).map(|message| {
+            let (word, icon) = match shell.copied == Some(Copied::Invite) {
+                true => ("Copied", IconName::Check),
+                false => ("Copy invite", IconName::People),
+            };
+            Button::new("invite-them", word)
                 .icon(icon)
                 .large()
-                .on_click(
-                    cx.listener(move |shell, _event, _window, cx| shell.copy(address.clone(), cx)),
-                ),
-        )
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    shell.copy_invite(message.clone(), cx)
+                }))
+        });
+        div()
+            .flex()
+            .gap_2()
+            .child(
+                Button::new("copy-for-them", word)
+                    .icon(icon)
+                    .large()
+                    .on_click(cx.listener(move |shell, _event, _window, cx| {
+                        shell.copy(address.clone(), cx)
+                    })),
+            )
+            .children(invite)
     });
     // Asking whether to remove them happens in the title, so that nothing moves.
     let asked = format!("{name}?");

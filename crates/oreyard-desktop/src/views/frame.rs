@@ -9,7 +9,7 @@ use oreyard_ui::{Avatar, Button, Icon, IconName, Nav, NavItem, Sky, Theme, fade,
 
 use crate::servers::ServerEntry;
 use crate::views::people::server_icon;
-use crate::views::shell::{Page, Shell};
+use crate::views::shell::{Copied, Page, Shell};
 use crate::views::{settings, status};
 
 /// The space between the panel and the window's edge.
@@ -419,7 +419,7 @@ fn address(
     let servers = shell.servers.read(cx);
     let address = servers.address_for_friends(entry);
     let to_copy = address.clone();
-    let copied = shell.copied;
+    let copied = shell.copied == Some(Copied::Address);
     // On Home, with the world on, this is the one thing to do.
     let copy =
         Button::new("copy-address", if copied { "Copied" } else { "Copy" }).icon(if copied {
@@ -437,6 +437,24 @@ fn address(
         .child(copy.on_click(
             cx.listener(move |shell, _event, _window, cx| shell.copy(to_copy.clone(), cx)),
         ));
+    // The address, plus a link that shows a friend how to join.
+    let invite = servers.invite_for(entry).map(|message| {
+        let invited = shell.copied == Some(Copied::Invite);
+        let icon = if invited {
+            IconName::Check
+        } else {
+            IconName::People
+        };
+        let button = match room.wide() {
+            true => {
+                Button::new("copy-invite", if invited { "Copied" } else { "Invite" }).icon(icon)
+            }
+            false => Button::only_icon("copy-invite", icon, "Copy invite"),
+        };
+        button.on_sky(*sky).on_click(
+            cx.listener(move |shell, _event, _window, cx| shell.copy_invite(message.clone(), cx)),
+        )
+    });
     let scope = (room.width >= REACH).then(|| reach(shell, entry, sky, cx));
     div()
         .h(px(BAR))
@@ -470,6 +488,7 @@ fn address(
             )
         })
         .child(copy)
+        .children(invite)
         .into_any_element()
 }
 

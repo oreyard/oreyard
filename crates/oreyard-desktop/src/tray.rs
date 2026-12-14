@@ -112,6 +112,7 @@ impl TrayState {
             )];
             if server.has_address {
                 items.push(Item::action("Copy address", AppAction::CopyAddress(name())));
+                items.push(Item::action("Copy invite", AppAction::CopyInvite(name())));
             }
             if server.can_start {
                 items.push(Item::action("Start", AppAction::Start(name())));

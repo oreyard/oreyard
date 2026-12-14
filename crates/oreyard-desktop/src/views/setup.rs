@@ -33,6 +33,7 @@ use self::scene::Space;
 use crate::servers::{Servers, Status, sentence};
 use crate::views::Page;
 use crate::views::land::Scene;
+use crate::views::shell::Copied;
 use crate::views::shell::equal_digits;
 
 const DEFAULT_MEMORY_MB: u32 = 2048;
@@ -144,8 +145,8 @@ pub struct Setup {
     steps: [StepState; 4],
     /// Set by Cancel; the background thread checks it between steps.
     cancel: Arc<AtomicBool>,
-    /// The Copy button says "Copied" for a moment.
-    copied: bool,
+    /// The button just used says "Copied" for a moment.
+    copied: Option<Copied>,
     /// The field, and the same at night, for while the world is being built.
     land: Scene,
     night: Scene,
@@ -257,7 +258,7 @@ impl Setup {
             server: None,
             steps: [StepState::Waiting; 4],
             cancel: Arc::new(AtomicBool::new(false)),
-            copied: false,
+            copied: None,
             land: Scene::default(),
             night: Scene::default(),
             step_since: RefCell::new(None),
@@ -612,16 +613,20 @@ impl Setup {
         })
     }
 
-    fn copy(&mut self, text: String, cx: &mut Context<Setup>) {
+    fn copy(&mut self, text: String, what: Copied, cx: &mut Context<Setup>) {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        self.servers.read(cx).used("copy_address");
-        self.copied = true;
+        if what == Copied::Address {
+            self.servers.read(cx).used("copy_address");
+        }
+        self.copied = Some(what);
         cx.notify();
         cx.spawn(async move |setup, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = setup.update(cx, |setup, cx| {
-                setup.copied = false;
-                cx.notify();
+                if setup.copied == Some(what) {
+                    setup.copied = None;
+                    cx.notify();
+                }
             });
         })
         .detach();
