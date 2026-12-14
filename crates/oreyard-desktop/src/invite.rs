@@ -13,6 +13,8 @@ pub struct Invite<'a> {
     pub world: &'a str,
     /// Minecraft's version, e.g. "26.3".
     pub version: &'a str,
+    /// The kind of server: "Paper" or "Vanilla". Friends join both with normal Minecraft.
+    pub kind: &'a str,
     /// The address to join at.
     pub address: &'a str,
     /// The same address with its port, for launchers that can't find the port (TLauncher).
@@ -26,10 +28,12 @@ pub struct Invite<'a> {
 impl Invite<'_> {
     /// The link to the invite page.
     pub fn link(&self) -> String {
+        let kind = self.kind.to_lowercase();
         let mut values = vec![
             ("address", self.address),
             ("world", self.world),
             ("version", self.version),
+            ("type", &kind),
         ];
         if let Some(with_port) = self.with_port.filter(|long| *long != self.address) {
             values.push(("port", with_port));
@@ -50,11 +54,12 @@ impl Invite<'_> {
         format!(
             "Come play Minecraft with me on {world}!\n\
              Address: {address}\n\
-             Version: Java Edition {version}\n\
+             Version: Java Edition {version} ({kind} server)\n\
              How to join: {link}",
             world = self.world,
             address = self.address,
             version = self.version,
+            kind = self.kind,
             link = self.link(),
         )
     }
@@ -82,6 +87,7 @@ mod tests {
         Invite {
             world: "Sunny Hills",
             version: "26.3",
+            kind: "Paper",
             address: "lr-struggle.tun.ply.gg",
             with_port: Some("lr-struggle.tun.ply.gg:41234"),
             from: Some("Surani"),
@@ -94,7 +100,7 @@ mod tests {
         assert_eq!(
             sunny().link(),
             "https://oreyard.suraniharsh.com/invite#address=lr-struggle.tun.ply.gg\
-             &world=Sunny%20Hills&version=26.3&port=lr-struggle.tun.ply.gg%3A41234\
+             &world=Sunny%20Hills&version=26.3&type=paper&port=lr-struggle.tun.ply.gg%3A41234\
              &from=Surani&account=any"
         );
     }
@@ -111,7 +117,7 @@ mod tests {
         assert_eq!(
             invite.link(),
             "https://oreyard.suraniharsh.com/invite#address=lr-struggle.tun.ply.gg\
-             &world=Riya%20%26%20Max%27s%20%231%20world&version=26.3&account=bought"
+             &world=Riya%20%26%20Max%27s%20%231%20world&version=26.3&type=paper&account=bought"
         );
         // Letters outside English are sent as UTF-8, which the page reads back.
         assert_eq!(
@@ -136,7 +142,7 @@ mod tests {
         let lines: Vec<&str> = message.lines().collect();
         assert_eq!(lines[0], "Come play Minecraft with me on Sunny Hills!");
         assert_eq!(lines[1], "Address: lr-struggle.tun.ply.gg");
-        assert_eq!(lines[2], "Version: Java Edition 26.3");
+        assert_eq!(lines[2], "Version: Java Edition 26.3 (Paper server)");
         assert!(lines[3].starts_with("How to join: https://oreyard.suraniharsh.com/invite#"));
         assert_eq!(lines.len(), 4);
     }

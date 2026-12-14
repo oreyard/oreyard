@@ -401,9 +401,11 @@ impl Servers {
             .then(|| self.oreyard.as_ref()?.playit().direct_address(entry.name()))
             .flatten()
             .map(|(host, port)| format!("{host}:{port}"));
+        let kind = entry.server.config.kind.to_string();
         let invite = Invite {
             world: entry.server.title(),
             version: &entry.server.config.version,
+            kind: &kind,
             address: &address,
             with_port: with_port.as_deref(),
             from: self.owner(),
