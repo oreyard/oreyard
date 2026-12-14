@@ -23,6 +23,7 @@ use oreyard_ui::{Console, ThemeId, Tone};
 
 use crate::console_lines;
 use crate::door::Door;
+use crate::invite::Invite;
 use crate::notify::{self, Notice};
 use crate::views::Page;
 use crate::views::time;
@@ -389,6 +390,26 @@ impl Servers {
     pub fn address_for_friends(&self, entry: &ServerEntry) -> String {
         self.invite_address(entry)
             .unwrap_or_else(|| with_port("localhost", entry.port()))
+    }
+
+    /// The invite to send a friend: the address and a link with help for joining. `None` while
+    /// there's no address friends can use (no network).
+    pub fn invite_for(&self, entry: &ServerEntry) -> Option<String> {
+        let address = self.invite_address(entry)?;
+        let internet = self.internet_address(entry).is_some();
+        let with_port = internet
+            .then(|| self.oreyard.as_ref()?.playit().direct_address(entry.name()))
+            .flatten()
+            .map(|(host, port)| format!("{host}:{port}"));
+        let invite = Invite {
+            world: entry.server.title(),
+            version: &entry.server.config.version,
+            address: &address,
+            with_port: with_port.as_deref(),
+            from: self.owner(),
+            bought_only: entry.checks_accounts(),
+        };
+        Some(invite.message())
     }
 
     /// The server's address on the internet, if it has one.

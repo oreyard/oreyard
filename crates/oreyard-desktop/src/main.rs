@@ -9,6 +9,7 @@ mod console_lines;
 mod desktop_entry;
 mod door;
 mod faces;
+mod invite;
 mod logo;
 mod notify;
 mod numbers;
@@ -64,6 +65,8 @@ pub enum AppAction {
     Start(String),
     Stop(String),
     CopyAddress(String),
+    /// The address, plus a link that shows a friend how to join.
+    CopyInvite(String),
     /// Someone who couldn't join, added from their notification.
     AddFriend {
         server: String,
@@ -225,6 +228,15 @@ fn act(action: AppAction, cx: &mut App) {
             };
             if let Some(address) = servers.invite_address(entry) {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(address));
+            }
+        }
+        AppAction::CopyInvite(name) => {
+            let servers = servers.read(cx);
+            let Some(entry) = servers.entry(&name) else {
+                return;
+            };
+            if let Some(message) = servers.invite_for(entry) {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(message));
             }
         }
         AppAction::AddFriend { server, player } => {
