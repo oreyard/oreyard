@@ -5,6 +5,15 @@ style.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-14
+
+### Added
+
+- Invite, next to Copy: it copies a short message for your friends with the address, the Minecraft
+  version, Paper or Vanilla, and a link to a page that shows them how to join. If joining fails, that
+  page asks what they see and tells them what to do. It's also in the tray, on a new friend's profile
+  and on the screen that says your new world is ready. Copy still copies only the address.
+
 ## [0.1.6] - 2026-12-12
 
 ### Added

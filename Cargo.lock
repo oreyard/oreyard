@@ -4356,7 +4356,7 @@ dependencies = [
 [[package]]
 name = "oreyard-core"
 version = "0.1.6"
-source = "git+https://github.com/oreyard/oreyard-core#86cb7322723c61930610dcde28e0722e9e1b1051"
+source = "git+https://github.com/oreyard/oreyard-core#32019eefc6eb91c64362f8424bec2b534904bd2c"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4389,7 +4389,7 @@ dependencies = [
 
 [[package]]
 name = "oreyard-desktop"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "async-channel",
  "chrono",
@@ -4410,14 +4410,14 @@ dependencies = [
 
 [[package]]
 name = "oreyard-land"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "oreyard-ui"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "gpui",
  "image",
