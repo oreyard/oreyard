@@ -1,6 +1,6 @@
 # Tells the Oreyard admin panel (its alerts) when a ci or release run fails (never for pull requests; only the
-# first failure in a row), and when a release run succeeds. Signed with the organisation's secret
-# OREYARD_HOOK_SECRET (the same as the site's HOOK_SECRET); without it, nothing is sent.
+# first failure in a row), and when a release run succeeds. Signed with the repo secret OREYARD_HOOK_SECRET
+# (the same value as the site's HOOK_SECRET, in oreyard/oreyard-site); without it, nothing is sent.
 name: notify
 
 on:
