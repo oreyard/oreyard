@@ -175,6 +175,11 @@ cargo clippy --all-targets
 cargo run -p oreyard-desktop --example gate   # the GPUI prototype checked first
 ```
 
+## AI use
+
+Most of Oreyard's code is written with AI. I decide what goes in and test releases on my own
+servers. If something looks wrong, please [open an issue](https://github.com/oreyard/oreyard/issues).
+
 ## Help and ideas
 
 Questions, ideas, or a world to show off: come to the [Oreyard Discord](https://discord.gg/vnRXtwZqG2).
