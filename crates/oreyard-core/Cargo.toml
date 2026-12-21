@@ -38,3 +38,5 @@ zstd = "0.14.5"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# A small web server that plays Google in the Drive tests.
+tiny_http = "0.12"
