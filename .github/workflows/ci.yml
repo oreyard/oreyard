@@ -74,6 +74,11 @@ jobs:
           cache-on-failure: true
 
       - name: build
+        env:
+          # Oreyard's app ID with Google, for Google Drive backups (repository or organisation
+          # secrets). Without them the app is built without Google Drive.
+          OREYARD_GOOGLE_CLIENT_ID: ${{ secrets.OREYARD_GOOGLE_CLIENT_ID }}
+          OREYARD_GOOGLE_CLIENT_SECRET: ${{ secrets.OREYARD_GOOGLE_CLIENT_SECRET }}
         run: cargo build --release --locked --package oreyard-desktop
 
       # Named after the version when it's a release, after the commit otherwise.
@@ -126,6 +131,11 @@ jobs:
 
       - name: build
         if: github.event_name != 'pull_request'
+        env:
+          # Oreyard's app ID with Google, for Google Drive backups (repository or organisation
+          # secrets). Without them the app is built without Google Drive.
+          OREYARD_GOOGLE_CLIENT_ID: ${{ secrets.OREYARD_GOOGLE_CLIENT_ID }}
+          OREYARD_GOOGLE_CLIENT_SECRET: ${{ secrets.OREYARD_GOOGLE_CLIENT_SECRET }}
         run: cargo build --release --locked --package oreyard-desktop
 
       - name: make the installer

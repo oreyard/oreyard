@@ -38,6 +38,8 @@ jobs:
   build:
     needs: version
     uses: ./.github/workflows/ci.yml
+    # Google's app ID, for the release's Google Drive backups.
+    secrets: inherit
 
   publish:
     name: publish the release
