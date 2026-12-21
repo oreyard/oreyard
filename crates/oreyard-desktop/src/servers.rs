@@ -22,11 +22,14 @@ use oreyard_core::{
 use oreyard_ui::{Console, ThemeId, Tone};
 
 use crate::console_lines;
+
+mod cloud;
 use crate::door::Door;
 use crate::invite::Invite;
 use crate::notify::{self, Notice};
 use crate::views::Page;
 use crate::views::time;
+pub use cloud::{Cloud, Mark};
 
 /// Console lines kept per server.
 const MAX_LINES: usize = 5_000;
@@ -245,6 +248,9 @@ pub struct Servers {
     pub pc_usage: VecDeque<PcUsage>,
     /// Friends joining from anywhere, through playit.gg.
     pub internet: Internet,
+    /// Backups in the player's own Google Drive. `None` in a copy built without Google's
+    /// app ID.
+    cloud: Option<Cloud>,
     /// A newer Oreyard to update to, if there is one.
     pub newer: Option<NewVersion>,
     /// Desktop notifications are wanted (from `profile.toml`; on unless turned off).
@@ -347,6 +353,7 @@ impl Servers {
             monitor: Monitor::new(),
             pc_usage: VecDeque::new(),
             internet: Internet::default(),
+            cloud: None,
             newer: None,
             notifications: true,
             sharing: false,
@@ -365,12 +372,14 @@ impl Servers {
             let playit = oreyard.playit();
             servers.internet.linked = playit.is_linked();
             servers.internet.addresses = playit.addresses();
+            servers.cloud = Cloud::new(oreyard);
         }
         cx.set_reduce_motion(servers.less_motion);
         // Before the first window opens, so it never shows in another theme first.
         servers.theme = servers.saved_theme();
         cx.set_global(servers.theme.theme());
         servers.start_tunnels(cx);
+        servers.start_cloud(cx);
         crate::updates::watch(cx);
         crate::faces::show_kept(&servers, cx);
         crate::faces::watch(cx);
@@ -979,6 +988,10 @@ impl Servers {
                 }
                 servers.reread(&name);
                 done(servers, &name, result, cx);
+                // A new backup: the newest of its day goes to Google Drive.
+                if task == Task::BackingUp {
+                    servers.plan_uploads(&name, cx);
+                }
                 servers.quit_if_done(cx);
                 cx.notify();
             });
