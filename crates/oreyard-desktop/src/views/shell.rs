@@ -87,6 +87,8 @@ pub enum Confirm {
     Delete { name: String, everything: bool },
     /// Disconnect Oreyard from playit.gg?
     Unlink,
+    /// Disconnect Google Drive?
+    DisconnectDrive,
     /// Take this friend off the list?
     Remove(String),
 }

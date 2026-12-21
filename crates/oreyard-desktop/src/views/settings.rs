@@ -1,6 +1,7 @@
 //! The Settings page: on the left a menu, on the right what's picked in it. First what's
 //! about this world (how it looks in Minecraft's list, the game's rules, friends on other
-//! networks, the server itself), then what's about Oreyard (its theme, notifications, you).
+//! networks, the server itself), then what's about Oreyard (its theme, notifications, Google
+//! Drive, you).
 
 use std::path::PathBuf;
 
@@ -15,7 +16,7 @@ use crate::servers::{ServerEntry, Servers};
 use crate::views::frame::Room;
 use crate::views::people::server_icon;
 use crate::views::shell::{Confirm, Copied, Page, Shell};
-use crate::views::{memory_card, theme_page};
+use crate::views::{memory_card, status, theme_page};
 
 /// Minecraft's own defaults, for settings missing from `server.properties`.
 const DEFAULT_MOTD: &str = "A Minecraft Server";
@@ -54,6 +55,7 @@ pub enum Section {
     Server,
     Theme,
     Notifications,
+    Drive,
     You,
 }
 
@@ -65,7 +67,12 @@ impl Section {
         Section::Anywhere,
         Section::Server,
     ];
-    const OREYARD: [Section; 3] = [Section::Theme, Section::Notifications, Section::You];
+    const OREYARD: [Section; 4] = [
+        Section::Theme,
+        Section::Notifications,
+        Section::Drive,
+        Section::You,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -75,6 +82,7 @@ impl Section {
             Section::Server => "Server",
             Section::Theme => "Theme",
             Section::Notifications => "Notifications",
+            Section::Drive => "Google Drive",
             Section::You => "You",
         }
     }
@@ -87,6 +95,7 @@ impl Section {
             Section::Server => IconName::Server,
             Section::Theme => IconName::Palette,
             Section::Notifications => IconName::Bell,
+            Section::Drive => IconName::Cloud,
             Section::You => IconName::Person,
         }
     }
@@ -107,6 +116,11 @@ pub fn render(shell: &mut Shell, width: f32, window: &Window, cx: &mut Context<S
     if world.is_none() && Section::WORLD.contains(&shell.section) {
         shell.section = Section::Theme;
     }
+    // A copy of Oreyard built without Google's app ID has no Google Drive.
+    let has_drive = shell.servers.read(cx).cloud().is_some();
+    if !has_drive && shell.section == Section::Drive {
+        shell.section = Section::Theme;
+    }
     let section = shell.section;
     let menu_width = if width < 860. { SMALL_MENU } else { MENU };
     let room = width - menu_width - GAP;
@@ -114,6 +128,7 @@ pub fn render(shell: &mut Shell, width: f32, window: &Window, cx: &mut Context<S
     let content = match (section, &world) {
         (Section::Theme, _) => theme_page::render(shell, room, window, cx),
         (Section::Notifications, _) => notifications(shell, cx),
+        (Section::Drive, _) => google_drive(shell, cx),
         (Section::You, _) => you(shell, cx),
         (Section::Look, Some(name)) => look(shell, name, cx),
         (Section::Game, Some(name)) => game(shell, name, cx),
@@ -140,13 +155,12 @@ pub fn render(shell: &mut Shell, width: f32, window: &Window, cx: &mut Context<S
         .min_h_0()
         .flex()
         .gap(px(GAP))
-        .child(
-            div()
-                .flex_none()
-                .w(px(menu_width))
-                .pt_3()
-                .child(menu(section, world.is_some(), cx)),
-        )
+        .child(div().flex_none().w(px(menu_width)).pt_3().child(menu(
+            section,
+            world.is_some(),
+            has_drive,
+            cx,
+        )))
         // The menu stays; what's picked in it scrolls when the window is short.
         .child(
             div()
@@ -188,9 +202,17 @@ pub fn without_a_world(
         .child(render(shell, width, window, cx).w_full())
 }
 
-fn menu(section: Section, has_world: bool, cx: &Context<Shell>) -> Menu {
+fn menu(section: Section, has_world: bool, has_drive: bool, cx: &Context<Shell>) -> Menu {
     let world: &[Section] = if has_world { &Section::WORLD } else { &[] };
-    let all: Vec<Section> = world.iter().copied().chain(Section::OREYARD).collect();
+    let oreyard: Vec<Section> = Section::OREYARD
+        .into_iter()
+        .filter(|part| has_drive || *part != Section::Drive)
+        .collect();
+    let all: Vec<Section> = world
+        .iter()
+        .copied()
+        .chain(oreyard.iter().copied())
+        .collect();
     let items = |sections: &[Section]| {
         let item = |part: &Section| MenuItem::new(part.icon(), part.label());
         sections.iter().map(item).collect::<Vec<_>>()
@@ -202,7 +224,7 @@ fn menu(section: Section, has_world: bool, cx: &Context<Shell>) -> Menu {
         false => menu,
     };
     let shell = cx.entity().downgrade();
-    menu.group("Oreyard", items(&Section::OREYARD))
+    menu.group("Oreyard", items(&oreyard))
         .on_pick(move |index, _window, cx| {
             let _ = shell.update(cx, |shell, cx| {
                 shell.section = all[index];
@@ -776,6 +798,171 @@ fn notification(friend: &str, world: &str, on: bool, theme: &Theme) -> Div {
                         .child(format!("{world} · 1 playing")),
                 ),
         )
+}
+
+/// Backups in the player's own Google Drive: connecting their account, what's there, and
+/// disconnecting.
+fn google_drive(shell: &Shell, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let servers = shell.servers.read(cx);
+    let Some(cloud) = servers.cloud() else {
+        return div();
+    };
+    let problem = cloud
+        .problem
+        .clone()
+        .map(|problem| div().pt_2().text_color(theme.danger).child(problem));
+    let Some(email) = cloud.email.clone() else {
+        let url = cloud.signing_in.as_ref().map(|(url, _)| url.clone());
+        let state = match url.is_some() {
+            true => ("Waiting for Google\u{2026}", theme.busy),
+            false => ("Not connected", theme.muted_foreground),
+        };
+        return div()
+            .flex()
+            .flex_col()
+            .child(rows(
+                [row(drive_state(state, &theme), connect_drive(shell, url))],
+                &theme,
+            ))
+            .children(problem);
+    };
+    let account = match shell.confirm == Some(Confirm::DisconnectDrive) {
+        true => disconnect_drive_question(cx),
+        false => {
+            let disconnect = Button::new("ask-disconnect-drive", "Disconnect").on_click(
+                cx.listener(|shell, _event, window, cx| {
+                    shell.confirm = Some(Confirm::DisconnectDrive);
+                    // For Escape.
+                    window.focus(&shell.dialog_focus, cx);
+                    cx.notify();
+                }),
+            );
+            row(drive_state(("Connected", theme.live), &theme), disconnect)
+        }
+    };
+    let muted = |text: String| div().text_color(theme.muted_foreground).child(text);
+    let in_drive = match &cloud.files {
+        None => muted("\u{2026}".into()),
+        Some(files) => {
+            let all = files.values().flatten();
+            let (count, size) = all.fold((0, 0), |(count, size), b| (count + 1, size + b.size));
+            muted(match count {
+                0 => "None yet".into(),
+                1 => format!("1 \u{b7} {}", status::size(size)),
+                n => format!("{n} \u{b7} {}", status::size(size)),
+            })
+        }
+    };
+    let now = cloud.moving.as_ref().map(|moving| {
+        let title = servers
+            .entry(&moving.world)
+            .map_or(moving.world.clone(), |entry| {
+                entry.server.title().to_string()
+            });
+        let what = match moving.up {
+            true => "Uploading",
+            false => "Downloading",
+        };
+        row(what, muted(format!("{title} \u{b7} {}%", moving.percent())))
+    });
+    let open = button_row(
+        "Open Google Drive",
+        Icon::new(IconName::Out).color(theme.muted_foreground),
+        &theme,
+        true,
+        |_event, _window, cx| cx.open_url(DRIVE_PAGE),
+    );
+    let mut list = vec![
+        account,
+        row("Account", muted(email)),
+        row("Backups in Drive", in_drive),
+    ];
+    list.extend(now);
+    list.push(open);
+    let list = list
+        .into_iter()
+        .enumerate()
+        .map(|(index, row)| row.when(index > 0, |row| row.border_t_1().border_color(theme.border)));
+    div()
+        .flex()
+        .flex_col()
+        .child(div().flex().flex_col().children(list))
+        .children(problem)
+}
+
+/// Google Drive's own page, where the backups are in a folder of their own.
+const DRIVE_PAGE: &str = "https://drive.google.com/drive/my-drive";
+
+/// "Google Drive", and whether it's connected.
+fn drive_state((word, color): (&'static str, gpui::Hsla), theme: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child("Google Drive")
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_color(theme.muted_foreground)
+                .child(status_dot(color))
+                .child(word),
+        )
+}
+
+/// Connect; once clicked, Cancel and the way back to Google's page.
+fn connect_drive(shell: &Shell, url: Option<String>) -> Div {
+    let servers = shell.servers.clone();
+    let Some(url) = url else {
+        return div().child(
+            Button::new("connect-drive", "Connect")
+                .icon(IconName::Cloud)
+                .on_click(move |_event, _window, cx| {
+                    let url = servers.update(cx, |servers, cx| servers.connect_drive(cx));
+                    if let Some(url) = url {
+                        cx.open_url(&url);
+                    }
+                }),
+        );
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(Button::new("cancel-drive", "Cancel").ghost().on_click(
+            move |_event, _window, cx| {
+                servers.update(cx, |servers, cx| servers.cancel_drive_sign_in(cx))
+            },
+        ))
+        .child(
+            Button::new("open-google", "Open Google")
+                .icon(IconName::Out)
+                .on_click(move |_event, _window, cx| cx.open_url(&url)),
+        )
+}
+
+fn disconnect_drive_question(cx: &Context<Shell>) -> Div {
+    let cancel = Button::new("disconnect-drive-cancel", "Cancel").on_click(cx.listener(
+        |shell, _event, _window, cx| {
+            shell.confirm = None;
+            cx.notify();
+        },
+    ));
+    let disconnect = Button::new("disconnect-drive", "Disconnect")
+        .danger()
+        .on_click(cx.listener(|shell, _event, _window, cx| {
+            shell.confirm = None;
+            shell
+                .servers
+                .update(cx, |servers, cx| servers.disconnect_drive(cx));
+        }));
+    row(
+        "Backups stop going to Google Drive. The ones there stay.",
+        // Cancel where "Disconnect" was, so that clicking there twice doesn't disconnect.
+        div().flex().gap_2().child(disconnect).child(cancel),
+    )
 }
 
 /// You: your name in Minecraft, and what Oreyard tells its makers.
