@@ -5,6 +5,7 @@ mod activity;
 mod backup;
 mod bring;
 mod catalog;
+mod drive;
 mod error;
 mod face;
 mod icon;
@@ -36,6 +37,9 @@ pub use backup::{
 };
 pub use bring::World;
 pub use catalog::{Catalog, Checksum, JavaDownload, ServerJar};
+pub use drive::{
+    Drive, DriveBackup, Endpoints, FOLDER_NAME, GoogleApp, KEPT_IN_DRIVE, SCOPE, SignIn, to_remove,
+};
 pub use error::{Error, Result};
 pub use face::{FIGURE, figure_beside};
 pub use icon::ICON_FILE;

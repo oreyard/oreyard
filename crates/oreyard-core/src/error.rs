@@ -152,6 +152,27 @@ pub enum Error {
 
     #[error("{} isn't a picture Oreyard can read (use a PNG or JPG)", path.display())]
     BadPicture { path: PathBuf },
+
+    #[error("this copy of Oreyard can't use Google Drive (it was built without Google's app ID)")]
+    DriveUnavailable,
+
+    #[error("Google Drive isn't connected")]
+    DriveNotConnected,
+
+    #[error("Google Drive needs you to connect again")]
+    DriveSignedOut,
+
+    #[error("Google didn't allow Oreyard to use your Drive")]
+    DriveRefused,
+
+    #[error("connecting Google Drive was stopped")]
+    DriveCancelled,
+
+    #[error("your Google Drive is full")]
+    DriveFull,
+
+    #[error("Google Drive: {0}")]
+    Drive(String),
 }
 
 /// Shorthand: `Result<T>` in the core means `Result<T, Error>`.
