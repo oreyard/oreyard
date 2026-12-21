@@ -6,11 +6,12 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use oreyard_core::{
-    Activity, AfterStop, Backup, BackupKind, BackupRules, FeedItem, FeedKind, KeepFor, Timestamp,
+    Activity, AfterStop, Backup, BackupKind, BackupRules, DriveBackup, FeedItem, FeedKind, KeepFor,
+    Timestamp,
 };
 use oreyard_ui::{Button, Icon, IconName, Segmented, Theme, fade, tip};
 
-use crate::servers::{ServerEntry, Task};
+use crate::servers::{Cloud, Mark, ServerEntry, Task};
 use crate::views::shell::{Confirm, Shell};
 use crate::views::{people, status, time};
 
@@ -24,6 +25,8 @@ const NARROW: f32 = 800.;
 /// On a page lower than this, the whole page scrolls instead of only the list.
 const LOW: f32 = 480.;
 const ROW: f32 = 44.;
+/// The column for a backup's Google Drive mark.
+const MARK: f32 = 32.;
 /// At most this many faces on one line.
 const FACES: usize = 4;
 const AFTER_STOP: [(&str, AfterStop); 3] = [
@@ -51,7 +54,8 @@ pub fn render(
         return div().into_any_element();
     };
     let narrow = width < NARROW;
-    let nothing = entry.backups.is_empty();
+    let only_in_drive = !drive_only(shell, entry, cx).is_empty();
+    let nothing = entry.backups.is_empty() && !only_in_drive;
     let beside = width >= ROOMY;
     let list_scrolls = height >= LOW || nothing;
 
@@ -165,8 +169,17 @@ fn banner(shell: &Shell, entry: &ServerEntry, narrow: bool, cx: &Context<Shell>)
     let last = entry.backups.first()?;
     let made: Vec<NaiveDateTime> = entry.backups.iter().map(|backup| backup.created).collect();
 
-    let line = match entry.task {
-        Some(Task::Restoring) => "Putting your world back\u{2026}".to_string(),
+    let coming_down = shell
+        .servers
+        .read(cx)
+        .cloud()
+        .and_then(|cloud| cloud.moving.clone())
+        .filter(|moving| !moving.up && moving.world == entry.name());
+    let line = match (entry.task, coming_down) {
+        (Some(Task::Restoring), Some(moving)) => {
+            format!("Getting it from Google Drive\u{2026} {}%", moving.percent())
+        }
+        (Some(Task::Restoring), None) => "Putting your world back\u{2026}".to_string(),
         _ => {
             let ago = time::ago(time::timestamp_of(last.created), time::now());
             format!("Backed up {ago}")
@@ -269,18 +282,45 @@ fn list(
     let theme = *Theme::of(cx);
     let today = Local::now().date_naive();
     let who = who_played_before(&entry.backups, &visits(&entry.activity, time::now()));
-    let rows: Vec<(NaiveDate, AnyElement)> = entry
-        .backups
-        .iter()
-        .zip(who)
-        .map(|(backup, who)| {
-            let confirming = shell.confirm == Some(Confirm::Restore(backup.file_name.clone()));
-            let row = match confirming {
-                true => question(shell, entry, backup, today, cx),
-                false => row(entry, backup, &who, narrow, cx),
-            };
-            (backup.created.date(), row)
-        })
+    let servers = shell.servers.read(cx);
+    let cloud = servers.cloud();
+    // What's on this PC, and what's only in Google Drive, newest first.
+    let mut items: Vec<(NaiveDateTime, &str, AnyElement)> = Vec::new();
+    for (backup, who) in entry.backups.iter().zip(who) {
+        let mark = cloud.map_or(Mark::Off, |cloud| {
+            cloud.mark(entry.name(), &backup.file_name)
+        });
+        let item = Item {
+            file_name: &backup.file_name,
+            made: backup.created,
+            kind: backup.kind,
+            size: backup.size,
+            mark,
+        };
+        items.push((
+            backup.created,
+            &backup.file_name,
+            item_row(shell, entry, item, &who, narrow, today, cx),
+        ));
+    }
+    for backup in drive_only(shell, entry, cx) {
+        let item = Item {
+            file_name: &backup.file_name,
+            made: backup.made,
+            kind: backup.kind,
+            size: backup.size,
+            mark: Mark::OnlyThere,
+        };
+        items.push((
+            backup.made,
+            &backup.file_name,
+            item_row(shell, entry, item, &[], narrow, today, cx),
+        ));
+    }
+    items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
+    let rows: Vec<(NaiveDate, AnyElement)> = items
+        .into_iter()
+        .map(|(made, _, row)| (made.date(), row))
         .collect();
     let mut days: Vec<(NaiveDate, Vec<AnyElement>)> = Vec::new();
     for (day, row) in rows {
@@ -325,16 +365,70 @@ fn list(
         )
 }
 
-/// One backup: when, why, who had played, how big, and the way back to it.
-fn row(
+/// A backup in the list: on this PC, in Google Drive, or both.
+struct Item<'a> {
+    file_name: &'a str,
+    made: NaiveDateTime,
+    kind: BackupKind,
+    size: u64,
+    mark: Mark,
+}
+
+/// The backups only in Google Drive (made on another PC, or gone from this one), newest first.
+fn drive_only<'a>(
+    shell: &Shell,
     entry: &ServerEntry,
-    backup: &Backup,
+    cx: &'a Context<Shell>,
+) -> Vec<&'a DriveBackup> {
+    let Some(cloud) = shell
+        .servers
+        .read(cx)
+        .cloud()
+        .filter(|cloud| cloud.connected())
+    else {
+        return Vec::new();
+    };
+    cloud
+        .of(entry.name())
+        .iter()
+        .filter(|there| {
+            !entry
+                .backups
+                .iter()
+                .any(|here| here.file_name == there.file_name)
+        })
+        .collect()
+}
+
+/// A backup's row, or the question before going back to it.
+fn item_row(
+    shell: &Shell,
+    entry: &ServerEntry,
+    item: Item,
+    who: &[String],
+    narrow: bool,
+    today: NaiveDate,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    match shell.confirm == Some(Confirm::Restore(item.file_name.to_string())) {
+        true => question(shell, entry, item.file_name, item.made, today, cx),
+        false => row(shell, entry, item, who, narrow, cx),
+    }
+}
+
+/// One backup: when, why, who had played, whether it's in Google Drive, how big, and the way
+/// back to it.
+fn row(
+    shell: &Shell,
+    entry: &ServerEntry,
+    backup: Item,
     who: &[String],
     narrow: bool,
     cx: &Context<Shell>,
 ) -> AnyElement {
     let theme = *Theme::of(cx);
-    let file = backup.file_name.clone();
+    let file = backup.file_name.to_string();
+    let mark = cloud_mark(shell, entry, &backup, cx);
     let wash = theme.hover;
     div()
         .id(SharedString::from(format!("backup-{file}")))
@@ -352,7 +446,7 @@ fn row(
                 .w(px(48.))
                 .flex_none()
                 .font_weight(FontWeight::MEDIUM)
-                .child(backup.created.format("%H:%M").to_string()),
+                .child(backup.made.format("%H:%M").to_string()),
         )
         .child(
             div()
@@ -363,6 +457,7 @@ fn row(
         )
         .children(people::faces(who, 24., FACES, &theme))
         .child(div().flex_1())
+        .children(mark)
         .child(
             div()
                 .flex_none()
@@ -384,6 +479,95 @@ fn row(
         .into_any_element()
 }
 
+/// How a backup stands with Google Drive: a small cloud, the same width whatever it says.
+/// `None` when Google Drive isn't connected.
+fn cloud_mark(
+    shell: &Shell,
+    entry: &ServerEntry,
+    backup: &Item,
+    cx: &Context<Shell>,
+) -> Option<AnyElement> {
+    let theme = *Theme::of(cx);
+    let id = |what: &str| SharedString::from(format!("{what}-{}", backup.file_name));
+    let icon = |name: IconName, color| Icon::new(name).color(color);
+    let shown = |id: SharedString, inside: AnyElement, words: String| {
+        div()
+            .id(id)
+            .w(px(MARK))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(inside)
+            .tooltip(tip(words))
+            .into_any_element()
+    };
+    let (servers, name, file) = (
+        shell.servers.clone(),
+        entry.name().to_string(),
+        backup.file_name.to_string(),
+    );
+    let mark = match &backup.mark {
+        Mark::Off => return None,
+        Mark::InDrive => shown(
+            id("in-drive"),
+            icon(IconName::CloudCheck, theme.muted_foreground).into_any_element(),
+            "In Google Drive".into(),
+        ),
+        Mark::OnlyThere => shown(
+            id("only-drive"),
+            icon(IconName::Cloud, theme.muted_foreground).into_any_element(),
+            "Only in Google Drive".into(),
+        ),
+        Mark::Waiting => shown(
+            id("waiting"),
+            icon(IconName::CloudUp, theme.busy).into_any_element(),
+            "Waiting to upload".into(),
+        ),
+        Mark::Uploading(percent) => shown(
+            id("uploading"),
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(theme.busy)
+                .child(format!("{percent}%"))
+                .into_any_element(),
+            "Uploading to Google Drive".into(),
+        ),
+        Mark::Failed(why) => div()
+            .w(px(MARK))
+            .flex_none()
+            .child(
+                Button::only_icon(
+                    id("retry"),
+                    IconName::CloudCross,
+                    format!("{why} Try again"),
+                )
+                .quiet()
+                .small()
+                .icon_color(theme.danger)
+                .on_click(move |_event, _window, cx| {
+                    servers.update(cx, |servers, cx| servers.upload_now(&name, &file, cx))
+                }),
+            )
+            .into_any_element(),
+        Mark::NotThere => div()
+            .w(px(MARK))
+            .flex_none()
+            .child(
+                Button::only_icon(id("upload"), IconName::CloudUp, "Upload to Google Drive")
+                    .quiet()
+                    .small()
+                    .disabled(entry.task.is_some())
+                    .on_click(move |_event, _window, cx| {
+                        servers.update(cx, |servers, cx| servers.upload_now(&name, &file, cx))
+                    }),
+            )
+            .into_any_element(),
+    };
+    Some(mark)
+}
+
 /// What made a backup.
 fn why(kind: BackupKind) -> &'static str {
     match kind {
@@ -398,7 +582,8 @@ fn why(kind: BackupKind) -> &'static str {
 fn question(
     shell: &Shell,
     entry: &ServerEntry,
-    backup: &Backup,
+    file_name: &str,
+    made: NaiveDateTime,
     today: NaiveDate,
     cx: &Context<Shell>,
 ) -> AnyElement {
@@ -408,17 +593,18 @@ fn question(
         false => "What you have now is saved first.",
     };
     let (servers, name) = (shell.servers.clone(), entry.name().to_string());
-    let file = backup.file_name.clone();
+    let file = file_name.to_string();
     let words = div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_wrap()
         .gap_x_2()
-        .child(div().font_weight(FontWeight::MEDIUM).child(format!(
-            "Go back to {}?",
-            day_and_time(backup.created, today)
-        )))
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(format!("Go back to {}?", day_and_time(made, today))),
+        )
         .child(div().text_color(theme.muted_foreground).child(what_happens));
     let cancel = Button::new("restore-no", "Cancel")
         .small()
@@ -432,7 +618,7 @@ fn question(
         .on_click(cx.listener(move |shell, _event, _window, cx| {
             shell.confirm = None;
             let file = file.clone();
-            servers.update(cx, |servers, cx| servers.restore(&name, file, cx));
+            servers.update(cx, |servers, cx| servers.restore_backup(&name, file, cx));
         }));
     let row = div()
         .min_h(px(ROW))
@@ -461,7 +647,7 @@ fn question(
                 .child(restore)
                 .child(cancel),
         );
-    fade(format!("question-{}", backup.file_name), row).into_any_element()
+    fade(format!("question-{file_name}"), row).into_any_element()
 }
 
 /// "today, 12:59", "Wednesday, 23:06", "2 Dec, 20:31", inside a sentence.
@@ -549,13 +735,21 @@ fn rules(
                 .when(!beside, |size| size.h(px(38.)).flex().items_center())
                 .child(status::size(total)),
         );
+    // A narrow bar has no room for it: each row's cloud says how it's doing, and Settings
+    // has Connect.
+    let drive = match narrow {
+        true => None,
+        false => drive_line(shell, entry, beside, cx),
+    };
     let folder = shell
         .servers
         .read(cx)
         .oreyard()
         .map(|oreyard| oreyard.backups_dir(entry.name()))
         .map(|folder| {
-            let button = match narrow {
+            // In the bar, with Google Drive beside it, only its icon fits.
+            let small = narrow || (!beside && drive.is_some());
+            let button = match small {
                 true => Button::only_icon("open-backups", IconName::Folder, "Open folder"),
                 false => Button::new("open-backups", "Open folder").icon(IconName::Folder),
             };
@@ -582,6 +776,7 @@ fn rules(
                         .flex_col()
                         .gap_4()
                         .child(space)
+                        .children(drive)
                         .children(folder),
                 )
             });
@@ -595,7 +790,75 @@ fn rules(
         .child(when)
         .child(keep)
         .child(div().flex_1())
-        .when(!nothing, |bar| bar.child(space).children(folder))
+        .when(!nothing, |bar| {
+            bar.child(space).children(drive).children(folder)
+        })
+}
+
+/// Google Drive, beside the rules: Connect, or how this world's backups there are doing.
+/// `None` in a copy of Oreyard without Google Drive.
+fn drive_line(
+    shell: &Shell,
+    entry: &ServerEntry,
+    beside: bool,
+    cx: &Context<Shell>,
+) -> Option<Div> {
+    let theme = *Theme::of(cx);
+    let cloud: &Cloud = shell.servers.read(cx).cloud()?;
+    let state: AnyElement = match &cloud.email {
+        None => {
+            let servers = shell.servers.clone();
+            let waiting = cloud.signing_in.is_some();
+            Button::new("backups-connect-drive", "Connect")
+                .small()
+                .icon(IconName::Cloud)
+                .busy(waiting)
+                .on_click(move |_event, _window, cx| {
+                    let url = servers.update(cx, |servers, cx| servers.connect_drive(cx));
+                    if let Some(url) = url {
+                        cx.open_url(&url);
+                    }
+                })
+                .into_any_element()
+        }
+        Some(_) => {
+            let moving = cloud
+                .moving
+                .as_ref()
+                .filter(|m| m.up && m.world == entry.name());
+            let failed = cloud.failed.keys().any(|(world, _)| world == entry.name());
+            let there = cloud.of(entry.name()).len();
+            let (words, color) = match (moving, failed, &cloud.files) {
+                (Some(moving), _, _) => (format!("Uploading {}%", moving.percent()), theme.busy),
+                (None, true, _) => ("Couldn't upload".to_string(), theme.danger),
+                (None, false, None) => ("\u{2026}".to_string(), theme.muted_foreground),
+                (None, false, Some(_)) => match there {
+                    0 => ("None yet".to_string(), theme.muted_foreground),
+                    1 => ("1 backup".to_string(), theme.muted_foreground),
+                    n => (format!("{n} backups"), theme.muted_foreground),
+                },
+            };
+            div()
+                .w(px(112.))
+                .when(beside, |state| state.flex().justify_end())
+                .text_color(color)
+                .child(words)
+                .into_any_element()
+        }
+    };
+    Some(
+        div()
+            .flex()
+            .when(beside, |line| line.justify_between().items_center())
+            .when(!beside, |line| line.flex_col().gap_2())
+            .child(div().font_weight(FontWeight::MEDIUM).child("Google Drive"))
+            .child(
+                div()
+                    // In the middle of the line the controls beside it are on.
+                    .when(!beside, |state| state.h(px(38.)).flex().items_center())
+                    .child(state),
+            ),
+    )
 }
 
 /// Somebody who was on, from when to when.
