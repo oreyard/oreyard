@@ -833,11 +833,18 @@ impl SignIn {
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| v.as_str())
         };
-        let result = if get("state") != Some(self.state.as_str()) {
-            Err(Error::Drive(
-                "the answer from Google didn't match; try again".into(),
-            ))
-        } else if let Some(code) = get("code") {
+        // Only Google's answer for this sign-in counts. Anything else (a reload, a visit
+        // without it, an answer meant for another sign-in) gets a short page, and the wait
+        // goes on.
+        if get("state") != Some(self.state.as_str()) {
+            let page = page(
+                "Not this sign-in",
+                "Go back to Oreyard and connect again from there.",
+            );
+            let _ = stream.write_all(html(&page).as_bytes());
+            return None;
+        }
+        let result = if let Some(code) = get("code") {
             Ok(code.to_string())
         } else if get("error") == Some("access_denied") {
             Err(Error::DriveRefused)
@@ -860,20 +867,25 @@ impl SignIn {
                 "Go back to Oreyard and try again. You can close this tab.",
             ),
         };
-        let page = format!(
-            "<!doctype html><meta charset=utf-8><title>Oreyard</title>\
-             <body style=\"font:16px system-ui;background:#0c0f0e;color:#f2f5f2;display:grid;place-items:center;height:90vh\">\
-             <div><h1 style=\"font-weight:600\">{title}</h1><p>{line}</p></div>"
-        );
-        let _ = stream.write_all(
-            format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                page.len()
-            )
-            .as_bytes(),
-        );
+        let _ = stream.write_all(html(&page(title, line)).as_bytes());
         Some(result)
     }
+}
+
+/// The small page the browser shows after Google.
+fn page(title: &str, line: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><title>Oreyard</title>\
+         <body style=\"font:16px system-ui;background:#0c0f0e;color:#f2f5f2;display:grid;place-items:center;height:90vh\">\
+         <div><h1 style=\"font-weight:600\">{title}</h1><p>{line}</p></div>"
+    )
+}
+
+fn html(page: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        page.len()
+    )
 }
 
 #[derive(Deserialize)]

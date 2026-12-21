@@ -431,19 +431,32 @@ fn saying_no_on_googles_page_is_its_own_answer() {
 }
 
 #[test]
-fn an_answer_that_doesnt_match_the_sign_in_is_refused() {
+fn a_visit_without_this_sign_ins_answer_is_ignored() {
     let fake = Fake::start();
     let temp = tempfile::tempdir().unwrap();
     let drive = fake.drive(temp.path());
     let sign_in = drive.begin_sign_in().unwrap();
-    let redirect = query_of(&sign_in.url)["redirect_uri"].clone();
+    let fields = query_of(&sign_in.url);
+    fake.state.lock().unwrap().challenge = fields["code_challenge"].clone();
+    let redirect = fields["redirect_uri"].clone();
+    let good = format!("{redirect}/?code={CODE}&state={}", encode(&fields["state"]));
     let browser = thread::spawn(move || {
-        let _ = ureq::get(&format!("{redirect}/?code={CODE}&state=someone-else")).call();
+        // A reload with nothing after the address, and an answer meant for another
+        // sign-in: both get a page, and the wait goes on.
+        for stray in ["/", "/?code=stolen&state=someone-else"] {
+            let page = ureq::get(&format!("{redirect}{stray}"))
+                .call()
+                .unwrap()
+                .into_body()
+                .read_to_string()
+                .unwrap();
+            assert!(page.contains("Not this sign-in"), "{page}");
+        }
+        let _ = ureq::get(&good).call();
     });
-    let result = sign_in.finish(&drive, &AtomicBool::new(false));
+    let email = sign_in.finish(&drive, &AtomicBool::new(false)).unwrap();
     browser.join().unwrap();
-    assert!(matches!(result, Err(Error::Drive(_))), "{result:?}");
-    assert_eq!(drive.connected(), None);
+    assert_eq!(email, EMAIL);
 }
 
 #[test]
