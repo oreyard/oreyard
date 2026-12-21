@@ -112,6 +112,20 @@ pub struct Endpoints {
     pub upload: String,
 }
 
+impl Endpoints {
+    /// Everything under one address, the way a stand-in for Google lays it out:
+    /// `/auth`, `/token`, `/revoke`, `/drive/v3`, `/upload/drive/v3`.
+    pub fn under(base: &str) -> Endpoints {
+        Endpoints {
+            auth: format!("{base}/auth"),
+            token: format!("{base}/token"),
+            revoke: format!("{base}/revoke"),
+            api: format!("{base}/drive/v3"),
+            upload: format!("{base}/upload/drive/v3"),
+        }
+    }
+}
+
 impl Default for Endpoints {
     fn default() -> Self {
         Endpoints {
@@ -161,9 +175,16 @@ pub struct Drive {
 }
 
 impl Oreyard {
-    /// Google Drive for this Oreyard folder, with Google's real addresses.
+    /// Google Drive for this Oreyard folder, with Google's real addresses. Debug builds may
+    /// talk to a stand-in instead, named by `OREYARD_DEV_GOOGLE_API=<address>`.
     pub fn drive(&self, app: GoogleApp) -> Drive {
-        Drive::new(&self.root.join("google"), app, Endpoints::default())
+        let mut at = Endpoints::default();
+        if cfg!(debug_assertions)
+            && let Ok(base) = std::env::var("OREYARD_DEV_GOOGLE_API")
+        {
+            at = Endpoints::under(base.trim_end_matches('/'));
+        }
+        Drive::new(&self.root.join("google"), app, at)
     }
 
     /// Downloads a backup from Drive into the world's backups folder, where it then shows up

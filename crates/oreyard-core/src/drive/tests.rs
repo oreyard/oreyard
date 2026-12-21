@@ -82,13 +82,7 @@ impl Fake {
     }
 
     fn endpoints(&self) -> Endpoints {
-        Endpoints {
-            auth: format!("{}/auth", self.base),
-            token: format!("{}/token", self.base),
-            revoke: format!("{}/revoke", self.base),
-            api: format!("{}/drive/v3", self.base),
-            upload: format!("{}/upload/drive/v3", self.base),
-        }
+        Endpoints::under(&self.base)
     }
 
     fn drive(&self, dir: &Path) -> Drive {
