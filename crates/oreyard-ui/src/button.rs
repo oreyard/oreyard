@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, BoxShadow, ClickEvent, ElementId, FontWeight, SharedString,
+    Animation, AnimationExt, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, SharedString,
     SpringAnimation, Window, black, div, ease_in_out, prelude::*, px, relative, transparent_black,
     white,
 };
@@ -47,6 +47,8 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     icon: Option<IconName>,
+    /// The icon's own colour, when it says something the words don't (a red cloud: it failed).
+    icon_color: Option<Hsla>,
     /// Only the icon shows; the label is the word that shows under the mouse.
     icon_only: bool,
     look: Look,
@@ -66,6 +68,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             icon: None,
+            icon_color: None,
             icon_only: false,
             look: Look::Plain,
             size: Size::Normal,
@@ -124,6 +127,12 @@ impl Button {
     }
 
     /// A shorter button, for rows of quick actions.
+    /// Colours the icon (a role from the theme), when its colour means something.
+    pub fn icon_color(mut self, color: Hsla) -> Button {
+        self.icon_color = Some(color);
+        self
+    }
+
     pub fn small(mut self) -> Button {
         self.size = Size::Small;
         self
@@ -301,10 +310,11 @@ impl RenderOnce for Button {
                 FontWeight::MEDIUM
             })
             .whitespace_nowrap()
-            .children(
-                self.icon
-                    .map(|icon| Icon::new(icon).size(px(icon_size)).color(text)),
-            )
+            .children(self.icon.map(|icon| {
+                Icon::new(icon)
+                    .size(px(icon_size))
+                    .color(self.icon_color.unwrap_or(text))
+            }))
             .when(!self.icon_only, |button| button.child(self.label.clone()));
 
         if self.disabled {

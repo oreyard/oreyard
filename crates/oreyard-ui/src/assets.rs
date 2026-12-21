@@ -13,6 +13,22 @@ const JETBRAINS_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono.ttf"
 /// `include_bytes!` copies each file into the program when it's compiled.
 const FILES: &[(&str, &[u8])] = &[
     ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
+    (
+        "icons/cloud.svg",
+        include_bytes!("../assets/icons/cloud.svg"),
+    ),
+    (
+        "icons/cloud-check.svg",
+        include_bytes!("../assets/icons/cloud-check.svg"),
+    ),
+    (
+        "icons/cloud-cross.svg",
+        include_bytes!("../assets/icons/cloud-cross.svg"),
+    ),
+    (
+        "icons/cloud-up.svg",
+        include_bytes!("../assets/icons/cloud-up.svg"),
+    ),
     ("icons/chat.svg", include_bytes!("../assets/icons/chat.svg")),
     ("icons/moon.svg", include_bytes!("../assets/icons/moon.svg")),
     ("icons/sun.svg", include_bytes!("../assets/icons/sun.svg")),
