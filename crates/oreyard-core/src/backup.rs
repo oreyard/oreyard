@@ -89,7 +89,7 @@ impl BackupKind {
     }
 
     /// The kind, and the name without tag and extension, from a backup's file name.
-    fn from_file_name(file_name: &str) -> (BackupKind, &str) {
+    pub(crate) fn from_file_name(file_name: &str) -> (BackupKind, &str) {
         let base = file_name.strip_suffix(EXTENSION).unwrap_or(file_name);
         for kind in [BackupKind::AfterStop, BackupKind::BeforeRestore] {
             if let Some(rest) = base.strip_suffix(kind.tag()) {
@@ -347,7 +347,7 @@ impl Oreyard {
 }
 
 /// How the date is written in a backup's file name.
-const STAMP: &str = "%Y-%m-%d_%H-%M-%S";
+pub(crate) const STAMP: &str = "%Y-%m-%d_%H-%M-%S";
 
 /// A [`Backup`] for a file: its kind and date come from its name.
 fn describe(
