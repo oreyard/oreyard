@@ -667,11 +667,20 @@ impl Drive {
             };
             file.seek(SeekFrom::Start(sent)).map_err(read)?;
             file.read_exact(&mut buffer[..length]).map_err(read)?;
+            // Read out as it's sent, so the bar moves inside a piece too: on a slow connection
+            // one piece can take a minute.
+            let mut piece = Counting {
+                left: &buffer[..length],
+                sent,
+                total: size,
+                progress: &mut *progress,
+            };
             let answer = self
                 .agent
                 .put(&session)
                 .header("Content-Range", range)
-                .send(&buffer[..length]);
+                .header("Content-Length", length.to_string())
+                .send(ureq::SendBody::from_reader(&mut piece));
             match self.after_piece(answer, size)? {
                 Piece::Done(file) => {
                     progress(size, size);
@@ -742,6 +751,26 @@ impl Drive {
                 Err(drive_error(status, &text))
             }
         }
+    }
+}
+
+/// A piece of an upload, telling how far it got as it's read.
+struct Counting<'a> {
+    left: &'a [u8],
+    /// Bytes of the file sent before this piece, then as they go.
+    sent: u64,
+    total: u64,
+    progress: &'a mut dyn FnMut(u64, u64),
+}
+
+impl Read for Counting<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.left.read(buffer)?;
+        if read > 0 {
+            self.sent += read as u64;
+            (self.progress)(self.sent, self.total);
+        }
+        Ok(read)
     }
 }
 
