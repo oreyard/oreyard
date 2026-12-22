@@ -740,6 +740,8 @@ impl Build {
                 return Ok(false);
             }
             step(Step::World, StepState::Done);
+            // A world from Google Drive was unpacked just to be copied from.
+            self.oreyard.clear_from_drive();
         }
         if self.cancel.load(Ordering::Relaxed) {
             return Ok(false);

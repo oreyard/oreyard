@@ -1,5 +1,5 @@
-//! "Make your world" with a world someone already has: one from single player on this PC, or
-//! from a folder or .zip they pick.
+//! "Make your world" with a world someone already has: one from single player on this PC,
+//! from a folder or .zip they pick, or from their Google Drive.
 
 use std::path::PathBuf;
 use std::thread;
@@ -8,16 +8,26 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, PathPromptOptions, SharedString, div, prelude::*,
     px,
 };
-use oreyard_core::World;
+use oreyard_core::{DriveBackup, World};
 use oreyard_ui::{Button, Icon, IconName, Link, Segmented, Theme, focus_ring, status_dot};
 
 use super::{Setup, VersionFrom};
-use crate::servers::sentence;
+use crate::servers::{Cloud, sentence};
 use crate::views::people::picture;
-use crate::views::time;
+use crate::views::{status, time};
 
 /// The worlds shown before "Show all".
 const SHOWN_WORLDS: usize = 3;
+
+/// How Google Drive stands, for the Bring screen (copied out, so the screen can be drawn
+/// while it's being changed).
+struct DriveState {
+    problem: Option<String>,
+    signing_in: bool,
+    connected: bool,
+    /// What's in it has been read.
+    read: bool,
+}
 
 #[derive(Default)]
 pub(super) struct Bring {
@@ -29,6 +39,12 @@ pub(super) struct Bring {
     /// A folder or zip is being looked into.
     opening: bool,
     error: Option<String>,
+    /// "Google Drive" was pressed: the worlds kept there show, once Drive is connected and read.
+    drive_shown: bool,
+    /// A world coming down from Drive: which (its server name), and how far (0 to 100).
+    fetching: Option<(String, u8)>,
+    /// Worlds from Drive already among `worlds`, by server name.
+    from_drive: Vec<String>,
 }
 
 impl Setup {
@@ -162,22 +178,112 @@ impl Setup {
             let _ = setup.update(cx, |setup, cx| {
                 setup.bring.opening = false;
                 match opened {
-                    Ok(world) => {
-                        let worlds = &mut setup.bring.worlds;
-                        let known = worlds.iter().position(|w| w.path() == world.path());
-                        let index = known.unwrap_or_else(|| {
-                            worlds.insert(0, world);
-                            0
-                        });
-                        // One further down the list: show it.
-                        setup.bring.all_shown |= index >= SHOWN_WORLDS;
-                        setup.bring.on = true;
-                        setup.pick_world(index, cx);
-                    }
+                    Ok(world) => setup.add_world(world, cx),
                     Err(error) => setup.bring.error = Some(sentence(&error.to_string())),
                 }
                 cx.notify();
             });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Puts a world that was opened at the top of the list (unless it's there already), and
+    /// picks it.
+    fn add_world(&mut self, world: World, cx: &mut Context<Setup>) {
+        let worlds = &mut self.bring.worlds;
+        let known = worlds.iter().position(|w| w.path() == world.path());
+        let index = known.unwrap_or_else(|| {
+            worlds.insert(0, world);
+            0
+        });
+        // One further down the list: show it.
+        self.bring.all_shown |= index >= SHOWN_WORLDS;
+        self.bring.on = true;
+        self.pick_world(index, cx);
+    }
+
+    /// "Google Drive": connects it first if it isn't (Google's page opens in the browser), then
+    /// the worlds kept there show in the list.
+    fn show_drive(&mut self, cx: &mut Context<Setup>) {
+        self.bring.drive_shown = true;
+        self.bring.error = None;
+        let connected = self.servers.read(cx).cloud().is_some_and(Cloud::connected);
+        if !connected
+            && let Some(url) = self
+                .servers
+                .update(cx, |servers, cx| servers.connect_drive(cx))
+        {
+            cx.open_url(&url);
+        }
+        cx.notify();
+    }
+
+    /// The worlds in Drive that this PC doesn't have: the newest backup of each, the most
+    /// recent first. Empty until Drive has been read.
+    fn drive_worlds(&self, cx: &gpui::App) -> Vec<DriveBackup> {
+        let servers = self.servers.read(cx);
+        let Some(files) = servers.cloud().and_then(|cloud| cloud.files.as_ref()) else {
+            return Vec::new();
+        };
+        let mut newest: Vec<DriveBackup> = files
+            .iter()
+            .filter(|(world, _)| servers.entry(world).is_none())
+            .filter(|(world, _)| !self.bring.from_drive.contains(world))
+            .filter_map(|(_, backups)| backups.first().cloned())
+            .collect();
+        newest.sort_by_key(|backup| std::cmp::Reverse(backup.made));
+        newest
+    }
+
+    /// Downloads a world from Drive on a background thread, then picks it like any other.
+    fn bring_from_drive(&mut self, backup: DriveBackup, cx: &mut Context<Setup>) {
+        if self.bring.fetching.is_some() {
+            return;
+        }
+        let drive = self.servers.read(cx).cloud().map(Cloud::drive);
+        let (Some(oreyard), Some(drive)) = (self.oreyard(cx), drive) else {
+            return;
+        };
+        let world_name = backup.world.clone();
+        self.bring.fetching = Some((world_name.clone(), 0));
+        self.bring.error = None;
+        let (sender, receiver) = async_channel::unbounded();
+        thread::spawn(move || {
+            let mut shown = 0;
+            let result = oreyard.world_from_drive(&drive, &backup, &mut |done, total| {
+                // Whole percents, and never 100 before it's really done.
+                let percent = (done.saturating_mul(100) / total.max(1)).min(99) as u8;
+                if percent != shown {
+                    shown = percent;
+                    let _ = sender.send_blocking(Err(percent));
+                }
+            });
+            let _ = sender.send_blocking(Ok(result.map_err(|error| error.to_string())));
+        });
+        cx.spawn(async move |setup, cx| {
+            while let Ok(news) = receiver.recv().await {
+                let over = news.is_ok();
+                let _ = setup.update(cx, |setup, cx| {
+                    match news {
+                        Err(percent) => setup.bring.fetching = Some((world_name.clone(), percent)),
+                        Ok(result) => {
+                            setup.bring.fetching = None;
+                            match result {
+                                Ok(world) => {
+                                    setup.bring.from_drive.push(world_name.clone());
+                                    setup.add_world(world, cx);
+                                }
+                                Err(error) => setup.bring.error = Some(sentence(&error)),
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+                if over {
+                    break;
+                }
+            }
         })
         .detach();
         cx.notify();
@@ -213,6 +319,18 @@ impl Setup {
 
     /// The worlds found on this PC, and buttons to find one that isn't among them.
     fn worlds(&self, theme: &Theme, cx: &mut Context<Setup>) -> impl IntoElement + use<> {
+        let cloud = self.servers.read(cx).cloud();
+        let signing_in = cloud.is_some_and(|cloud| cloud.signing_in.is_some());
+        let cloud = cloud.map(|cloud| DriveState {
+            problem: cloud.problem.clone(),
+            signing_in: cloud.signing_in.is_some(),
+            connected: cloud.connected(),
+            read: cloud.files.is_some(),
+        });
+        let drive_worlds = match self.bring.drive_shown {
+            true => self.drive_worlds(cx),
+            false => Vec::new(),
+        };
         let count = self.bring.worlds.len();
         let shown = if self.bring.all_shown {
             count
@@ -238,16 +356,18 @@ impl Setup {
                     },
                 )))
         });
+        let busy = self.bring.opening || self.bring.fetching.is_some();
         let find = |id: &'static str, label: &'static str, icon: IconName, folder: bool| {
             Button::new(id, label)
                 .icon(icon)
-                .disabled(self.bring.opening)
+                .disabled(busy)
                 .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
                     setup.choose_world(folder, cx);
                 }))
         };
         let buttons = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .child(find(
@@ -257,9 +377,54 @@ impl Setup {
                 true,
             ))
             .child(find("world-zip", "Choose a zip", IconName::Archive, false))
+            .children(cloud.is_some().then(|| {
+                Button::new("world-drive", "Google Drive")
+                    .icon(IconName::Cloud)
+                    .disabled(busy || signing_in)
+                    .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| setup.show_drive(cx)))
+            }))
             .when(self.bring.opening, |row| {
                 row.child(div().text_color(theme.muted_foreground).child("Opening…"))
             });
+        let drive_rows: Vec<AnyElement> = drive_worlds
+            .iter()
+            .map(|backup| self.drive_row(backup, theme, cx))
+            .collect();
+        // Where Drive is at, once "Google Drive" was pressed: one quiet line, or why not.
+        let drive_line = cloud.filter(|_| self.bring.drive_shown).and_then(|cloud| {
+            let quiet = |words: &'static str| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(theme.muted_foreground)
+                    .child(words)
+            };
+            if let Some(problem) = &cloud.problem {
+                return Some(Err(problem.clone()));
+            }
+            let line = if cloud.signing_in {
+                quiet("Waiting for Google\u{2026}").child(
+                    Link::new("drive-cancel", "Cancel")
+                        .quiet()
+                        .on_click(cx.listener(|setup, _: &ClickEvent, _, cx| {
+                            setup.bring.drive_shown = false;
+                            setup
+                                .servers
+                                .update(cx, |servers, cx| servers.cancel_drive_sign_in(cx));
+                        })),
+                )
+            } else if !cloud.connected {
+                return None;
+            } else if !cloud.read {
+                quiet("Looking in Google Drive\u{2026}")
+            } else if drive_worlds.is_empty() {
+                quiet("No other worlds in Google Drive")
+            } else {
+                return None;
+            };
+            Some(Ok(line))
+        });
         let mods = self.world_to_bring().and_then(|world| world.mods);
         let note = |color, words: String| {
             div()
@@ -283,6 +448,9 @@ impl Setup {
                         .children(more),
                 )
             })
+            .when(!drive_rows.is_empty(), |section| {
+                section.child(div().flex().flex_col().gap_1().children(drive_rows))
+            })
             .children(mods.map(|mods| {
                 note(
                     theme.busy,
@@ -290,6 +458,10 @@ impl Setup {
                 )
             }))
             .child(buttons)
+            .children(drive_line.map(|line| match line {
+                Ok(line) => line,
+                Err(problem) => note(theme.danger, problem),
+            }))
             .children(
                 self.bring
                     .error
@@ -359,6 +531,78 @@ impl Setup {
                 if setup.bring.picked != Some(index) {
                     setup.pick_world(index, cx);
                 }
+            }))
+            .into_any_element()
+    }
+}
+
+impl Setup {
+    /// A world in Google Drive: its name, when it was backed up and how big it is. Picking it
+    /// downloads it.
+    fn drive_row(
+        &self,
+        backup: &DriveBackup,
+        theme: &Theme,
+        cx: &mut Context<Setup>,
+    ) -> AnyElement {
+        let fetching = self
+            .bring
+            .fetching
+            .as_ref()
+            .filter(|(world, _)| *world == backup.world)
+            .map(|(_, percent)| *percent);
+        let ago = time::ago(time::timestamp_of(backup.made), time::now());
+        let about = format!("Backed up {ago} \u{b7} {}", status::size(backup.size));
+        let (wash, ring) = (theme.hover, focus_ring(theme));
+        let busy = self.bring.fetching.is_some();
+        let picked = backup.clone();
+        div()
+            .id(SharedString::from(format!("drive-world-{}", backup.world)))
+            .h(px(52.))
+            .flex_none()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(theme.radius_small)
+            .when(!busy, |row| {
+                row.cursor_pointer()
+                    .tab_index(0)
+                    .focus_visible(move |style| style.shadow(ring))
+                    .hover(move |style| style.bg(wash))
+            })
+            .child(picture(None, &backup.title, 36., theme.radius_inner, theme))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(backup.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(theme.muted_foreground)
+                            .child(about),
+                    ),
+            )
+            .child(match fetching {
+                Some(percent) => div()
+                    .flex_none()
+                    .text_color(theme.busy)
+                    .child(format!("{percent}%"))
+                    .into_any_element(),
+                None => Icon::new(IconName::Cloud)
+                    .color(theme.muted_foreground)
+                    .into_any_element(),
+            })
+            .on_click(cx.listener(move |setup, _: &ClickEvent, _, cx| {
+                setup.bring_from_drive(picked.clone(), cx);
             }))
             .into_any_element()
     }

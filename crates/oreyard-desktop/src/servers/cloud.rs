@@ -145,6 +145,11 @@ impl Cloud {
         self.email.is_some()
     }
 
+    /// Drive itself, for work done outside the queue (bringing a world to this PC).
+    pub fn drive(&self) -> Arc<Drive> {
+        self.drive.clone()
+    }
+
     /// The backups of a world in Drive, newest first.
     pub fn of(&self, world: &str) -> &[DriveBackup] {
         self.files
