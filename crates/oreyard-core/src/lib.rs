@@ -26,6 +26,7 @@ mod tunnel;
 mod update;
 mod usage;
 mod world;
+mod world_zip;
 
 use std::fs;
 use std::io::ErrorKind;
@@ -60,6 +61,7 @@ pub use tunnel::{Link, Playit, TunnelEvent, Tunnels};
 pub use update::NewVersion;
 pub use usage::{Monitor, PcUsage, ProcessUsage};
 pub use world::WorldFacts;
+pub use world_zip::zip_folder_name;
 
 /// Oreyard's data folder, normally `~/.local/share/oreyard/`, and everything kept in it.
 /// Cheap to clone: it only holds the folder's path, so each thread can have its own.
@@ -392,10 +394,10 @@ impl Oreyard {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn paper_config() -> ServerConfig {
+    pub(crate) fn paper_config() -> ServerConfig {
         ServerConfig {
             kind: ServerKind::Paper,
             version: String::from("1.21.4"),
