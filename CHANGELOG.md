@@ -5,6 +5,20 @@ style.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-22
+
+### Added
+
+- Backups in your own Google Drive. Connect your Google account in Settings, and the newest backup
+  of each day goes up by itself; the newest five of each world are kept there. Upload now is on the
+  Backups page, and a backup that's only in Drive can be restored from there too.
+- Bring a world from Google Drive when you set up Oreyard on another PC.
+- Save a backup as a .zip, to give your world to a friend: it opens as a single-player world.
+- Rename a world, in Settings › Look.
+- Update in one click: Oreyard downloads the new version, checks it, and restarts into it, after
+  stopping and saving your worlds. This works from 0.1.8 on, so updating to 0.1.8 is still done by
+  hand.
+
 ## [0.1.7] - 2026-12-14
 
 ### Added
