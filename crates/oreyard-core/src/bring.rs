@@ -726,7 +726,7 @@ fn copy_all<From>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::nbt::testing::*;
     use crate::players::{FriendChange, offline_uuid};
@@ -757,7 +757,7 @@ mod tests {
     }
 
     /// A world's `level.dat`, as it is on disk.
-    fn level_dat(values: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn level_dat(values: &[Vec<u8>]) -> Vec<u8> {
         zipped(&level(values))
     }
 

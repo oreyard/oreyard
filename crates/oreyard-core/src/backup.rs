@@ -443,7 +443,7 @@ fn append_world<W: Write>(
 }
 
 /// Unpacks a backup into `dest`. `tar` refuses entries that would land outside `dest`.
-fn unpack(archive: &Path, dest: &Path) -> Result<()> {
+pub(crate) fn unpack(archive: &Path, dest: &Path) -> Result<()> {
     let unpack_error = |source| Error::Unpack {
         path: archive.to_path_buf(),
         source,

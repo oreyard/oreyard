@@ -488,6 +488,7 @@ fn a_backup_goes_up_into_its_worlds_folder_and_comes_back_the_same() {
     assert_eq!(seen.last(), Some(&(backup.size, backup.size)));
     assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0));
     assert_eq!(up.world, "survival");
+    assert_eq!(up.title, "Sunny Hills");
     assert_eq!(up.file_name, backup.file_name);
     assert_eq!(up.kind, BackupKind::AfterStop);
     assert_eq!(up.made, backup.created);
@@ -639,6 +640,7 @@ fn to_remove_never_touches_pinned_backups() {
         id: format!("{d}-{pinned}"),
         file_name: format!("w-{d}"),
         world: "w".into(),
+        title: "W".into(),
         size: 1,
         made: day(d),
         kind: BackupKind::Manual,
@@ -678,6 +680,57 @@ fn a_backup_from_drive_lands_among_the_worlds_backups() {
     assert_eq!(here.kind, BackupKind::AfterStop);
     assert_eq!(here.created, up.made);
     assert_eq!(oreyard.backups("survival").unwrap(), vec![here]);
+}
+
+#[test]
+fn a_world_from_drive_can_be_brought_to_a_new_pc() {
+    let fake = Fake::start();
+    let temp = tempfile::tempdir().unwrap();
+    let drive = connected(&fake, &temp.path().join("google"));
+
+    // The old PC: a world, backed up and uploaded.
+    let old = Oreyard::at(temp.path().join("old"));
+    let dir = old.server_dir("survival");
+    fs::create_dir_all(dir.join("world/region")).unwrap();
+    crate::ServerConfig {
+        kind: crate::ServerKind::Vanilla,
+        version: "1.21.10".into(),
+        memory_mb: 2048,
+        java: 21,
+        title: Some("Sunny Hills".into()),
+        backups: Default::default(),
+    }
+    .save(&dir.join(crate::CONFIG_FILE))
+    .unwrap();
+    fs::write(
+        dir.join("world/level.dat"),
+        crate::bring::tests::level_dat(&[]),
+    )
+    .unwrap();
+    fs::write(dir.join("world/region/r.0.0.mca"), b"the land").unwrap();
+    let backup = old.backup("survival").unwrap();
+    let up = drive
+        .upload("survival", "Sunny Hills", &backup, false, &mut |_, _| {})
+        .unwrap();
+
+    // The new PC has nothing yet.
+    let new = Oreyard::at(temp.path().join("new"));
+    let mut seen = 0;
+    let world = new
+        .world_from_drive(&drive, &up, &mut |done, _| seen = done)
+        .unwrap();
+    assert_eq!(seen, up.size);
+    assert_eq!(world.title, "Sunny Hills");
+    let unpacked = new.root().join(FROM_DRIVE_DIR);
+    assert!(world.path().starts_with(unpacked.canonicalize().unwrap()));
+    assert!(!unpacked.join(&up.file_name).exists());
+    assert_eq!(
+        fs::read(world.path().join("region/r.0.0.mca")).unwrap(),
+        b"the land"
+    );
+
+    new.clear_from_drive();
+    assert!(!unpacked.exists());
 }
 
 #[test]
