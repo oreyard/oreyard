@@ -12,18 +12,27 @@ images=("$@")
 
 inside='
 set -e
+echo "Installing a pretend screen and graphics card"
 if command -v apt-get; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends xvfb x11-utils ca-certificates \
         libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers libegl1 libgl1-mesa-dri
 elif command -v dnf; then
-    dnf install -y -q xorg-x11-server-Xvfb xwininfo libxkbcommon-x11 \
-        vulkan-loader mesa-vulkan-drivers mesa-dri-drivers libglvnd-egl
+    # Fedora'"'"'s mirrors can stall a download for good: give each try 3 minutes, and 3 tries.
+    installed=
+    for try in 1 2 3; do
+        timeout 180 dnf install -y -q --setopt=timeout=30 --setopt=retries=5 \
+            xorg-x11-server-Xvfb xwininfo libxkbcommon-x11 \
+            vulkan-loader mesa-vulkan-drivers mesa-dri-drivers libglvnd-egl && { installed=1; break; }
+        dnf clean all
+    done
+    [ -n "$installed" ]
 else
     pacman -Syu --noconfirm --noprogressbar xorg-server-xvfb xorg-xwininfo libxkbcommon-x11 \
         vulkan-icd-loader vulkan-swrast mesa
-fi >/dev/null 2>&1
+fi >/dev/null 2>&1 || { echo "Couldn'"'"'t install them"; exit 1; }
+echo "Opening Oreyard"
 useradd --create-home player
 chmod 755 /Oreyard.AppImage
 cat > /open.sh <<"OPEN"
