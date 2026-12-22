@@ -255,6 +255,10 @@ pub struct Servers {
     cloud: Option<Cloud>,
     /// A newer Oreyard to update to, if there is one.
     pub newer: Option<NewVersion>,
+    /// Where updating to it is, once the update button was clicked.
+    pub updating: Option<crate::updates::Updating>,
+    /// "Restart to update": the new version's file, put in place as Oreyard quits.
+    pub install_on_quit: Option<PathBuf>,
     /// Desktop notifications are wanted (from `profile.toml`; on unless turned off).
     pub notifications: bool,
     /// Anonymous numbers about how Oreyard is used are shared (from `profile.toml`).
@@ -357,6 +361,8 @@ impl Servers {
             internet: Internet::default(),
             cloud: None,
             newer: None,
+            updating: None,
+            install_on_quit: None,
             notifications: true,
             sharing: false,
             theme: ThemeId::default(),
@@ -1618,6 +1624,9 @@ impl Servers {
 
     fn quit_if_done(&self, cx: &mut Context<Servers>) {
         if self.quitting && self.running() == 0 {
+            if let Some(file) = &self.install_on_quit {
+                crate::updates::install(file);
+            }
             cx.quit();
         }
     }
