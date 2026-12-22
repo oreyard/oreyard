@@ -31,9 +31,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::Oreyard;
 use crate::backup::{Backup, BackupKind, STAMP};
 use crate::error::{Error, Result};
+use crate::{Oreyard, World};
 
 /// The one permission Oreyard asks for: only files Oreyard made.
 pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
@@ -41,6 +41,8 @@ pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 pub const KEPT_IN_DRIVE: usize = 5;
 /// The folder in the player's Drive that holds a folder per world.
 pub const FOLDER_NAME: &str = "Oreyard backups";
+/// Where a world from Drive is unpacked before it is brought (in the Oreyard folder).
+const FROM_DRIVE_DIR: &str = ".from-drive";
 
 const FOLDER_TYPE: &str = "application/vnd.google-apps.folder";
 /// Google wants pieces in multiples of 256 KiB. 8 MiB: few requests, and not much lost if one
@@ -146,6 +148,9 @@ pub struct DriveBackup {
     pub file_name: String,
     /// The server name of the world it belongs to.
     pub world: String,
+    /// The world's name as people see it ("Sky Islands"). Backups uploaded before this was
+    /// kept give the server name.
+    pub title: String,
     pub size: u64,
     /// When the backup was made, in the PC's local time (as in its file name).
     pub made: NaiveDateTime,
@@ -201,6 +206,34 @@ impl Oreyard {
             drive.download(backup, &dest, progress)?;
         }
         self.find_backup(&backup.world, &backup.file_name)
+    }
+
+    /// A world from Drive for "Bring a world" on a PC that doesn't have it: its backup is
+    /// downloaded and unpacked into a folder of its own (emptied first), and the world in it
+    /// opened, with the name it has in Drive. Call [`Oreyard::clear_from_drive`] once it has
+    /// been brought.
+    pub fn world_from_drive(
+        &self,
+        drive: &Drive,
+        backup: &DriveBackup,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<World> {
+        self.clear_from_drive();
+        let dir = self.root.join(FROM_DRIVE_DIR);
+        let archive = dir.join(&backup.file_name);
+        drive.download(backup, &archive, progress)?;
+        let unpacked = dir.join("world");
+        crate::backup::unpack(&archive, &unpacked)?;
+        // Only the unpacked world is needed from here on.
+        let _ = fs::remove_file(&archive);
+        let mut world = World::open(&unpacked)?;
+        world.title = backup.title.clone();
+        Ok(world)
+    }
+
+    /// Removes what [`Oreyard::world_from_drive`] downloaded.
+    pub fn clear_from_drive(&self) {
+        let _ = fs::remove_dir_all(self.root.join(FROM_DRIVE_DIR));
     }
 }
 
@@ -319,6 +352,7 @@ impl Drive {
             "appProperties": {
                 "oreyard": "backup",
                 "oreyard_world": world,
+                "oreyard_title": title,
                 "oreyard_made": made,
                 "oreyard_kind": kind_word(backup.kind),
                 "oreyard_pinned": if pinned { "1" } else { "0" },
@@ -981,10 +1015,16 @@ pub fn to_remove(all: &[DriveBackup]) -> Vec<&DriveBackup> {
 fn to_backup(file: &Value) -> Option<DriveBackup> {
     let labels = &file["appProperties"];
     let made = NaiveDateTime::parse_from_str(labels["oreyard_made"].as_str()?, STAMP).ok()?;
+    let world = labels["oreyard_world"].as_str()?.to_string();
     Some(DriveBackup {
         id: file["id"].as_str()?.to_string(),
         file_name: file["name"].as_str()?.to_string(),
-        world: labels["oreyard_world"].as_str()?.to_string(),
+        title: labels["oreyard_title"]
+            .as_str()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or(&world)
+            .to_string(),
+        world,
         // Drive sends sizes as text.
         size: file["size"]
             .as_str()
