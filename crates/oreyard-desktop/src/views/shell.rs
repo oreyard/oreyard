@@ -156,6 +156,8 @@ pub struct Shell {
     history_at: Option<usize>,
     /// The window's close button was pressed while a server runs: ask what to do.
     closing: bool,
+    /// "Restart to update" was clicked while worlds are on: they'd stop.
+    restarting: bool,
     /// The pictures of the themes in the settings, and the one being tried on.
     pub(crate) themes: theme_page::ThemePage,
     /// Holds the keyboard while a question is open over the page, for Enter and Escape.
@@ -284,6 +286,7 @@ impl Shell {
             setup: None,
             facts: None,
             closing: false,
+            restarting: false,
             themes: theme_page::ThemePage::default(),
             dialog_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -392,6 +395,73 @@ impl Shell {
                     "escape" => cancel(shell, cx),
                     _ => {}
                 }
+            },
+        ))
+    }
+
+    /// "Restart to update": straight away with every world off, else after asking.
+    pub(crate) fn ask_to_restart(&mut self, window: &mut Window, cx: &mut Context<Shell>) {
+        let on = self
+            .servers
+            .read(cx)
+            .entries
+            .iter()
+            .any(ServerEntry::is_ours);
+        if on {
+            self.restarting = true;
+            window.focus(&self.dialog_focus, cx);
+            cx.notify();
+        } else {
+            self.servers.update(cx, crate::updates::restart);
+        }
+    }
+
+    /// The question before updating stops the worlds that are on.
+    fn restart_question(&self, theme: &Theme, cx: &mut Context<Shell>) -> impl IntoElement {
+        let servers = self.servers.read(cx);
+        let on: Vec<&ServerEntry> = servers
+            .entries
+            .iter()
+            .filter(|entry| entry.is_ours())
+            .collect();
+        let title = match on.as_slice() {
+            [entry] => format!("Stop {} to update?", entry.server.title()),
+            _ => format!("Stop {} worlds to update?", on.len()),
+        };
+        let playing = people::who_is_playing(&on, servers.owner(), theme);
+        let update = |shell: &mut Shell, cx: &mut Context<Shell>| {
+            shell.restarting = false;
+            shell.servers.update(cx, crate::updates::restart);
+        };
+        let later = |shell: &mut Shell, cx: &mut Context<Shell>| {
+            shell.restarting = false;
+            cx.notify();
+        };
+        let buttons = div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("update-later", "Later")
+                    .ghost()
+                    .on_click(cx.listener(move |shell, _e, _w, cx| later(shell, cx))),
+            )
+            .child(
+                Button::new("update-now", "Stop and update")
+                    .primary()
+                    .on_click(cx.listener(move |shell, _e, _w, cx| update(shell, cx))),
+            );
+        let body = div()
+            .flex()
+            .flex_col()
+            .child(dialog_title(title))
+            .children(playing.map(|playing| playing.mt_2()))
+            .child(buttons.mt_6());
+        hold_focus(dialog(460., body, cx), &self.dialog_focus).on_key_down(cx.listener(
+            move |shell, event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
+                "enter" if shell.dialog_focus.is_focused(window) => update(shell, cx),
+                "escape" => later(shell, cx),
+                _ => {}
             },
         ))
     }
@@ -856,6 +926,9 @@ impl Render for Shell {
             _ => None,
         };
         let pc = self.pc_open.then(|| pc::render(self, window, cx));
+        let restarting = self
+            .restarting
+            .then(|| self.restart_question(&theme, cx).into_any_element());
         let room = Room::of(window);
         let selected = self.selected_name(cx);
         let rail = frame::rail(self, selected.as_deref(), &room, cx);
@@ -911,7 +984,7 @@ impl Render for Shell {
                             .border_color(theme.border),
                     ),
             )
-            .children(closing.or(deleting).or(pc))
+            .children(closing.or(restarting).or(deleting).or(pc))
     }
 }
 

@@ -8,6 +8,7 @@ use gpui::{
 use oreyard_ui::{Avatar, Button, Icon, IconName, Nav, NavItem, Sky, Theme, fade, focus_ring, tip};
 
 use crate::servers::ServerEntry;
+use crate::updates::Updating;
 use crate::views::people::server_icon;
 use crate::views::shell::{Copied, Page, Shell};
 use crate::views::{settings, status};
@@ -82,6 +83,43 @@ impl Room {
 }
 
 /// The rail: your worlds, a new one, an update, and you.
+/// The way to a newer Oreyard: download it (or its page, where Oreyard can't update itself),
+/// how far the download is, then restart into it.
+fn update_button(
+    newer: &oreyard_core::NewVersion,
+    updating: Option<Updating>,
+    cx: &mut Context<Shell>,
+) -> Button {
+    let version = &newer.version;
+    let start =
+        cx.listener(|shell, _event, _window, cx| shell.servers.update(cx, crate::updates::start));
+    match updating {
+        Some(Updating::Downloading(percent)) => Button::only_icon(
+            "update",
+            IconName::Download,
+            format!("Downloading\u{2026} {percent}%"),
+        )
+        .progress(f32::from(percent) / 100.),
+        Some(Updating::Ready(_)) => Button::only_icon(
+            "update",
+            IconName::Refresh,
+            format!("Restart to update to {version}"),
+        )
+        .primary()
+        .on_click(cx.listener(|shell, _event, window, cx| shell.ask_to_restart(window, cx))),
+        Some(Updating::Failed) => Button::only_icon(
+            "update",
+            IconName::Download,
+            format!("Couldn't download Oreyard {version}. Try again"),
+        )
+        .primary()
+        .on_click(start),
+        None => Button::only_icon("update", IconName::Download, format!("Update to {version}"))
+            .primary()
+            .on_click(start),
+    }
+}
+
 pub fn rail(
     shell: &Shell,
     selected: Option<&str>,
@@ -92,6 +130,7 @@ pub fn rail(
     let servers = shell.servers.read(cx);
     let owner = servers.owner().map(str::to_string);
     let newer = servers.newer.clone();
+    let updating = servers.updating.clone();
     let size = if room.rail < 72. { 36. } else { 44. };
     let worlds: Vec<AnyElement> = servers
         .entries
@@ -146,17 +185,7 @@ pub fn rail(
                 .children(worlds)
                 .child(new),
         )
-        .children(newer.map(|newer| {
-            div().pb_3().child(
-                Button::only_icon(
-                    "update",
-                    IconName::Download,
-                    format!("Update to {}", newer.version),
-                )
-                .primary()
-                .on_click(move |_event, _window, cx| cx.open_url(&crate::updates::page(&newer))),
-            )
-        }))
+        .children(newer.map(|newer| div().pb_3().child(update_button(&newer, updating, cx))))
         .children(owner.map(|owner| {
             div()
                 .id("owner")

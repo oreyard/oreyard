@@ -51,6 +51,14 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Oreyard.Desktop"; ValueType
 
 [Run]
 Filename: "{app}\Oreyard.exe"; Description: "{cm:LaunchProgram,Oreyard}"; Flags: nowait postinstall skipifsilent
+; Oreyard's own "Restart to update" runs this installer quietly with /RELAUNCH=1: open it again.
+Filename: "{app}\Oreyard.exe"; Flags: nowait; Check: Relaunch
 
 ; Uninstalling leaves the worlds and backups alone: they are in %LOCALAPPDATA%\oreyard, not in
 ; the program's own folder, and nothing here touches them.
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
