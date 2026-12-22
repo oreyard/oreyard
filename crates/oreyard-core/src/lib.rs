@@ -58,7 +58,7 @@ pub use server::{CONFIG_FILE, Server, ServerConfig, ServerKind};
 pub use stats::{Live, Stats};
 pub use system::{MIN_MEMORY_MB, free_memory_mb, max_server_memory_mb, total_memory_mb};
 pub use tunnel::{Link, Playit, TunnelEvent, Tunnels};
-pub use update::NewVersion;
+pub use update::{Installer, NewVersion, UpdateFile};
 pub use usage::{Monitor, PcUsage, ProcessUsage};
 pub use world::WorldFacts;
 pub use world_zip::zip_folder_name;
