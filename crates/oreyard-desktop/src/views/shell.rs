@@ -671,6 +671,53 @@ impl Shell {
         }
     }
 
+    /// "Save as .zip": the system's save dialog (in Downloads, named after the world), then
+    /// the zip is made there.
+    pub(crate) fn save_zip(&mut self, file_name: String, cx: &mut Context<Shell>) {
+        let Some(name) = self.selected_name(cx) else {
+            return;
+        };
+        let Some(title) = self
+            .servers
+            .read(cx)
+            .entry(&name)
+            .map(|entry| entry.server.title().to_string())
+        else {
+            return;
+        };
+        let home = std::env::home_dir().unwrap_or_default();
+        let downloads = home.join("Downloads");
+        let folder = if downloads.is_dir() { downloads } else { home };
+        let suggested = format!("{}.zip", oreyard_core::zip_folder_name(&title));
+        // Off-screen checks have no save dialog: debug builds can be told where to save.
+        #[cfg(debug_assertions)]
+        if let Some(dest) = std::env::var_os("OREYARD_DEV_SAVE_TO") {
+            let dest = std::path::PathBuf::from(dest).join(&suggested);
+            self.servers.update(cx, |servers, cx| {
+                servers.save_zip(&name, file_name, dest, cx)
+            });
+            return;
+        }
+        let picked = cx.prompt_for_new_path(&folder, Some(&suggested));
+        cx.spawn(async move |shell, cx| {
+            let Ok(Ok(Some(mut dest))) = picked.await else {
+                return;
+            };
+            if !dest
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+            {
+                dest.as_mut_os_string().push(".zip");
+            }
+            let _ = shell.update(cx, |shell, cx| {
+                shell.servers.update(cx, |servers, cx| {
+                    servers.save_zip(&name, file_name, dest, cx)
+                });
+            });
+        })
+        .detach();
+    }
+
     /// "Change icon": the system's file picker, then that picture becomes the icon.
     pub(crate) fn pick_icon(&mut self, cx: &mut Context<Shell>) {
         let Some(name) = self.selected_name(cx) else {
