@@ -5,6 +5,19 @@ style.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-22
+
+For the app; the `oreyard` command works as before.
+
+### Added
+
+- Backups can go to the owner's own Google Drive: sign in with Google, upload a backup, list,
+  download and delete them. Oreyard only sees the files it made itself.
+- A world can be brought to a new PC straight from a backup in Google Drive.
+- A backup can be saved as a .zip that opens as a single-player world, to give a world to a friend.
+- The update check also finds the file that installs the new version on this PC, and downloads it
+  checked against GitHub's SHA-256.
+
 ## [0.1.6] - 2026-12-12
 
 For the app; the `oreyard` command works as before.
