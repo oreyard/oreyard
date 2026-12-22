@@ -132,6 +132,9 @@ pub struct Shell {
     pub(crate) motd: Entity<TextInput>,
     /// Which server's message is in the box, so switching servers loads the right one.
     pub(crate) motd_for: Option<String>,
+    /// The Settings tab's box for the world's name, and whose name is in it.
+    pub(crate) title: Entity<TextInput>,
+    pub(crate) title_for: Option<String>,
     /// "Copied" shows on the button just used for a moment after copying.
     pub(crate) copied: Option<Copied>,
     pub(crate) confirm: Option<Confirm>,
@@ -167,6 +170,7 @@ impl Shell {
         let say = cx.new(|cx| TextInput::new("Say something\u{2026}", cx).bare());
         let friend_name = cx.new(|cx| TextInput::new("Minecraft name", cx).bare());
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
+        let title = cx.new(|cx| TextInput::new("Name", cx));
         let subscriptions = vec![
             // Redraw whenever the servers change.
             cx.observe(&servers, |_shell, _servers, cx| cx.notify()),
@@ -216,6 +220,12 @@ impl Shell {
                 // Enter empties the box (right for commands); put the saved message back.
                 shell.motd_for = None;
             }),
+            cx.subscribe(&title, |shell, _input, event: &InputEvent, cx| {
+                let InputEvent::Submit(text) = event else {
+                    return;
+                };
+                shell.rename(text, cx);
+            }),
         ];
         // Measure the PC and the servers every few seconds, for the System card. Redrawing
         // with each reading also keeps "On for 2 h 14 min" and "Playing now · 48 min" ticking.
@@ -260,6 +270,8 @@ impl Shell {
             join_check: None,
             motd,
             motd_for: None,
+            title,
+            title_for: None,
             copied: None,
             pick: 0,
             pick_for: String::new(),
@@ -724,6 +736,27 @@ impl Shell {
             self.motd
                 .update(cx, |input, cx| input.set_text(motd.to_string(), cx));
         }
+    }
+
+    /// Puts a world's name into the name box, once each time another world is shown.
+    pub(crate) fn load_title(&mut self, name: &str, title: &str, cx: &mut Context<Shell>) {
+        if self.title_for.as_deref() != Some(name) {
+            self.title_for = Some(name.to_string());
+            self.title
+                .update(cx, |input, cx| input.set_text(title.to_string(), cx));
+        }
+    }
+
+    /// Gives the world that's open the name in the box. Both boxes load again afterwards:
+    /// Enter empties a box, and the message may have followed the name.
+    pub(crate) fn rename(&mut self, title: &str, cx: &mut Context<Shell>) {
+        if let Some(name) = self.selected_name(cx) {
+            self.servers
+                .update(cx, |servers, cx| servers.set_title(&name, title, cx));
+        }
+        self.title_for = None;
+        self.motd_for = None;
+        cx.notify();
     }
 
     /// Copies the address and shows "Copied" on its button for two seconds.

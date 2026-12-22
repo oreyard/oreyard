@@ -260,14 +260,35 @@ fn rows<const N: usize>(rows: [Div; N], theme: &Theme) -> Div {
 /// How the world looks in Minecraft, in the list friends pick it from.
 fn look(shell: &mut Shell, name: &str, cx: &mut Context<Shell>) -> Div {
     let theme = *Theme::of(cx);
-    let saved = {
+    let (saved, saved_title) = {
         let Some(entry) = shell.servers.read(cx).entry(name) else {
             return div();
         };
-        entry.property("motd").unwrap_or(DEFAULT_MOTD).to_string()
+        let motd = entry.property("motd").unwrap_or(DEFAULT_MOTD).to_string();
+        (motd, entry.server.title().to_string())
     };
-    // The box starts with this world's message (once per world shown).
+    // The boxes start with this world's message and name (once per world shown).
     shell.load_motd(name, &saved, cx);
+    shell.load_title(name, &saved_title, cx);
+    let title_box = {
+        let typed = shell.title.read(cx).text().trim().to_string();
+        let edited = !typed.is_empty() && typed != saved_title;
+        let input = shell.title.clone();
+        let save = Button::new("save-title", "Save").on_click(cx.listener(
+            move |shell, _event, _window, cx| {
+                let text = input.read(cx).text().to_string();
+                shell.rename(&text, cx);
+            },
+        ));
+        div()
+            .w(px(340.))
+            .flex()
+            .items_center()
+            .gap_2()
+            // Enter saves it too.
+            .child(div().flex_1().min_w_0().child(shell.title.clone()))
+            .children(edited.then(|| fade("save-title", div().flex_none().child(save))))
+    };
     let Some(entry) = shell.servers.read(cx).entry(name) else {
         return div();
     };
@@ -297,7 +318,11 @@ fn look(shell: &mut Shell, name: &str, cx: &mut Context<Shell>) -> Div {
         .gap_2()
         .child(in_minecrafts_list(entry, message, &theme))
         .child(rows(
-            [row("Message", message_box), row("Icon", icon)],
+            [
+                row("Name", title_box),
+                row("Message", message_box),
+                row("Icon", icon),
+            ],
             &theme,
         ))
 }

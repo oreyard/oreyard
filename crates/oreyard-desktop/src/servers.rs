@@ -1413,6 +1413,35 @@ impl Servers {
         cx.notify();
     }
 
+    /// Gives the world another name. Only the name people see changes: its folder, address
+    /// and backups stay as they are. A message in Minecraft's list that was still the old
+    /// name (as new worlds start) becomes the new one.
+    pub fn set_title(&mut self, name: &str, title: &str, cx: &mut Context<Servers>) {
+        let title = title.trim();
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry(name) else {
+            return;
+        };
+        let old = entry.server.title().to_string();
+        // A world always has a name: an empty box keeps the one it has.
+        if title.is_empty() || title == old {
+            return;
+        }
+        let message_was_name = entry.property("motd") == Some(old.as_str());
+        if let Err(error) = oreyard.set_title(name, title) {
+            return self.say(name, sentence(&error.to_string()), false, cx);
+        }
+        if let Some(entry) = self.entry_mut(name) {
+            entry.server.config.title = Some(title.to_string());
+        }
+        if message_was_name {
+            self.set_property(name, "motd", title, cx);
+        }
+        cx.notify();
+    }
+
     /// Makes a picture the server's icon, on a background thread (big photos take a moment
     /// to shrink).
     pub fn set_icon(&mut self, name: &str, picture: PathBuf, cx: &mut Context<Servers>) {
