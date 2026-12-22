@@ -180,6 +180,10 @@ fn banner(shell: &Shell, entry: &ServerEntry, narrow: bool, cx: &Context<Shell>)
             format!("Getting it from Google Drive\u{2026} {}%", moving.percent())
         }
         (Some(Task::Restoring), None) => "Putting your world back\u{2026}".to_string(),
+        _ if entry.zipping.is_some() => {
+            let percent = entry.zipping.unwrap_or(0);
+            format!("Saving as a .zip\u{2026} {percent}%")
+        }
         _ => {
             let ago = time::ago(time::timestamp_of(last.created), time::now());
             format!("Backed up {ago}")
@@ -429,6 +433,19 @@ fn row(
     let theme = *Theme::of(cx);
     let file = backup.file_name.to_string();
     let mark = cloud_mark(shell, entry, &backup, cx);
+    // Only a backup on this PC can become a zip.
+    let zip = (backup.mark != Mark::OnlyThere).then(|| {
+        let file = file.clone();
+        Button::only_icon(
+            SharedString::from(format!("zip-{file}")),
+            IconName::Archive,
+            "Save as .zip",
+        )
+        .quiet()
+        .small()
+        .disabled(entry.zipping.is_some())
+        .on_click(cx.listener(move |shell, _event, _window, cx| shell.save_zip(file.clone(), cx)))
+    });
     let wash = theme.hover;
     div()
         .id(SharedString::from(format!("backup-{file}")))
@@ -464,6 +481,7 @@ fn row(
                 .text_color(theme.muted_foreground)
                 .child(status::size(backup.size)),
         )
+        .children(zip)
         .child(
             Button::new(SharedString::from(format!("restore-{file}")), "Restore")
                 .small()

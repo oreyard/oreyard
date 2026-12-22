@@ -132,6 +132,8 @@ pub struct ServerEntry {
     change_refused: bool,
     /// Its readings, one per PC reading (`None` while it wasn't running), oldest first.
     pub usage: VecDeque<Option<ProcessUsage>>,
+    /// "Save as .zip" is under way: how far it got (0 to 100).
+    pub zipping: Option<u8>,
 }
 
 impl ServerEntry {
@@ -762,6 +764,7 @@ impl Servers {
                     trying_reach: false,
                     change_refused: false,
                     usage: VecDeque::new(),
+                    zipping: None,
                 },
             };
             if !entry.is_ours() {
@@ -1322,6 +1325,74 @@ impl Servers {
             },
             cx,
         );
+    }
+
+    /// "Save as .zip": the world in a backup, as a .zip at `dest` for a friend. It only reads
+    /// the backup, so the world can start, stop and be backed up meanwhile.
+    pub fn save_zip(
+        &mut self,
+        name: &str,
+        file_name: String,
+        dest: PathBuf,
+        cx: &mut Context<Servers>,
+    ) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        if entry.zipping.is_some() {
+            return;
+        }
+        entry.zipping = Some(0);
+        let folder = oreyard_core::zip_folder_name(entry.server.title());
+        let saved_as = dest
+            .file_name()
+            .map(|file| file.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (sender, receiver) = async_channel::unbounded();
+        let owned_name = name.to_string();
+        thread::spawn(move || {
+            let mut shown = 0;
+            let result =
+                oreyard.backup_as_zip(&owned_name, &file_name, &folder, &dest, |read, all| {
+                    // Whole percents, and never 100 before it's really done.
+                    let percent = (read.saturating_mul(100) / all.max(1)).min(99) as u8;
+                    if percent != shown {
+                        shown = percent;
+                        let _ = sender.send_blocking(Err(percent));
+                    }
+                });
+            let _ = sender.send_blocking(Ok(result.map_err(|error| error.to_string())));
+        });
+        let name = name.to_string();
+        cx.spawn(async move |servers, cx| {
+            while let Ok(news) = receiver.recv().await {
+                let over = news.is_ok();
+                let _ = servers.update(cx, |servers, cx| {
+                    let Some(entry) = servers.entry_mut(&name) else {
+                        return;
+                    };
+                    match news {
+                        Err(percent) => entry.zipping = Some(percent),
+                        Ok(result) => {
+                            entry.zipping = None;
+                            match result {
+                                Ok(()) => servers.say(&name, format!("Saved {saved_as}"), true, cx),
+                                Err(error) => servers.say(&name, sentence(&error), false, cx),
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+                if over {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Puts a backup back. A running server is stopped first and started again after.
