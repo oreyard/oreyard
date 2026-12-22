@@ -11,6 +11,14 @@ pub enum IconName {
     Check,
     /// Made by itself, at some moment.
     Clock,
+    /// Google Drive: only there.
+    Cloud,
+    /// In Google Drive.
+    CloudCheck,
+    /// Couldn't go to Google Drive.
+    CloudCross,
+    /// Going up to Google Drive.
+    CloudUp,
     Copy,
     /// No: closes something, or says it failed.
     Cross,
@@ -81,6 +89,10 @@ impl IconName {
             IconName::Bolt => "icons/bolt.svg",
             IconName::Check => "icons/check.svg",
             IconName::Clock => "icons/clock.svg",
+            IconName::Cloud => "icons/cloud.svg",
+            IconName::CloudCheck => "icons/cloud-check.svg",
+            IconName::CloudCross => "icons/cloud-cross.svg",
+            IconName::CloudUp => "icons/cloud-up.svg",
             IconName::Copy => "icons/copy.svg",
             IconName::Cross => "icons/cross.svg",
             IconName::Diamond => "icons/diamond.svg",
