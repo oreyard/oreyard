@@ -263,7 +263,15 @@ impl RenderOnce for Button {
                     )
                     .into_any_element(),
             };
-            return div()
+            // A button that's only a picture stays one, and keeps saying what it's doing.
+            let inside = match (self.icon_only, self.icon) {
+                (true, Some(icon)) => Icon::new(icon)
+                    .size(px(icon_size))
+                    .color(theme.sky.foreground)
+                    .into_any_element(),
+                _ => self.label.clone().into_any_element(),
+            };
+            let button = div()
                 .id(self.id)
                 .relative()
                 .flex()
@@ -271,7 +279,10 @@ impl RenderOnce for Button {
                 .items_center()
                 .justify_center()
                 .h(px(height))
-                .px(px(padding))
+                .map(|button| match self.icon_only {
+                    true => button.w(px(height)),
+                    false => button.px(px(padding)),
+                })
                 .when(self.full_width, |button| button.w_full())
                 .rounded(round)
                 .border_1()
@@ -281,8 +292,13 @@ impl RenderOnce for Button {
                 .text_size(px(if self.size == Size::Huge { 16. } else { 14. }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
+                .overflow_hidden()
                 .child(fill)
-                .child(div().relative().child(self.label));
+                .child(div().relative().flex().child(inside));
+            return match self.icon_only {
+                true => button.tooltip(tip(self.label)),
+                false => button,
+            };
         }
 
         let button = div()
