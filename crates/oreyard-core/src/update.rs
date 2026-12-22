@@ -1,10 +1,13 @@
 //! Is there a newer Oreyard? Asks GitHub for a project's releases and picks out the one to
-//! offer. Nothing about the person or their servers is sent.
+//! offer, with the file that installs it on this PC. Nothing about the person or their servers
+//! is sent.
+
+use std::path::Path;
 
 use semver::Version;
 use serde::Deserialize;
 
-use crate::{Catalog, Result};
+use crate::{Catalog, Checksum, Result};
 
 /// A release on GitHub; only the fields Oreyard uses.
 #[derive(Deserialize)]
@@ -14,6 +17,55 @@ struct Release {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+/// A file of a release.
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
+    /// "sha256:<hex>", worked out by GitHub itself.
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+/// What a PC needs from a release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Installer {
+    /// `Oreyard-<version>-Setup.exe`
+    Windows,
+    /// `Oreyard-<version>-x86_64.AppImage`
+    AppImage,
+}
+
+impl Installer {
+    /// The one this build of Oreyard uses.
+    pub const HERE: Installer = if cfg!(windows) {
+        Installer::Windows
+    } else {
+        Installer::AppImage
+    };
+
+    fn fits(self, file_name: &str) -> bool {
+        match self {
+            Installer::Windows => file_name.ends_with("-Setup.exe"),
+            Installer::AppImage => file_name.ends_with("-x86_64.AppImage"),
+        }
+    }
+}
+
+/// The file that installs a new version, and how to tell it arrived whole and unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateFile {
+    /// "Oreyard-0.2.0-x86_64.AppImage"
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+    sha256: String,
 }
 
 /// A version to update to.
@@ -23,6 +75,8 @@ pub struct NewVersion {
     pub version: String,
     /// The release's tag on GitHub: "v0.2.0". Safe in a web address: it's a plain version.
     pub tag: String,
+    /// The file that installs it here, if the release has one GitHub vouches for.
+    pub file: Option<UpdateFile>,
 }
 
 impl Catalog {
@@ -30,13 +84,54 @@ impl Catalog {
     /// project's list of releases on GitHub:
     /// `https://api.github.com/repos/<owner>/<project>/releases`.
     pub fn newer_version(&self, releases_url: &str, current: &str) -> Result<Option<NewVersion>> {
-        Ok(newest(self.get_json(releases_url)?, current))
+        Ok(newest(
+            self.get_json(releases_url)?,
+            current,
+            Installer::HERE,
+        ))
     }
+
+    /// Downloads a new version's file to `dest`, through `<dest>.part`, and checks it against
+    /// GitHub's SHA-256: `dest` only ever holds the whole file, exactly as released.
+    pub fn download_update(
+        &self,
+        file: &UpdateFile,
+        dest: &Path,
+        on_progress: impl FnMut(u64),
+    ) -> Result<()> {
+        let checksum = Checksum::Sha256(file.sha256.clone());
+        self.download_file(&file.url, &checksum, dest, on_progress)
+    }
+}
+
+/// The file for `installer` among a release's, if GitHub gave its SHA-256. Only from a web
+/// address that's safe to fetch, and with a name that can be a file name as it is.
+fn file_for(assets: Vec<Asset>, installer: Installer) -> Option<UpdateFile> {
+    assets.into_iter().find_map(|asset| {
+        let sha256 = asset.digest?.strip_prefix("sha256:")?.to_ascii_lowercase();
+        let plain = !asset.name.is_empty()
+            && !asset.name.starts_with('.')
+            && asset
+                .name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        let ok = installer.fits(&asset.name)
+            && plain
+            && asset.browser_download_url.starts_with("https://")
+            && sha256.len() == 64
+            && sha256.chars().all(|c| c.is_ascii_hexdigit());
+        ok.then_some(UpdateFile {
+            name: asset.name,
+            url: asset.browser_download_url,
+            size: asset.size,
+            sha256,
+        })
+    })
 }
 
 /// The newest release worth offering to someone on `current`. Test versions are only offered
 /// to people already testing: on a test version, or on 0.x, which is all testing.
-fn newest(releases: Vec<Release>, current: &str) -> Option<NewVersion> {
+fn newest(releases: Vec<Release>, current: &str, installer: Installer) -> Option<NewVersion> {
     let current = Version::parse(current).ok()?;
     let testing = current.major == 0 || !current.pre.is_empty();
     releases
@@ -46,12 +141,17 @@ fn newest(releases: Vec<Release>, current: &str) -> Option<NewVersion> {
             // Tags that aren't a version ("nightly") are skipped.
             let version = Version::parse(release.tag_name.trim_start_matches('v')).ok()?;
             let test = release.prerelease || !version.pre.is_empty();
-            (version > current && (testing || !test)).then_some((version, release.tag_name))
+            (version > current && (testing || !test)).then_some((
+                version,
+                release.tag_name,
+                release.assets,
+            ))
         })
-        .max()
-        .map(|(version, tag)| NewVersion {
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(version, tag, assets)| NewVersion {
             version: version.to_string(),
             tag,
+            file: file_for(assets, installer),
         })
 }
 
@@ -61,7 +161,66 @@ mod tests {
 
     fn offered(current: &str, releases: &str) -> Option<String> {
         let releases = serde_json::from_str(releases).unwrap();
-        newest(releases, current).map(|new| new.tag)
+        newest(releases, current, Installer::AppImage).map(|new| new.tag)
+    }
+
+    const SHA: &str = "3f0064ac8516fcd8dbfbd805110846e29e1a2913297735e6799c9e384d01fc07";
+
+    fn release_with(assets: &str) -> Vec<Release> {
+        serde_json::from_str(&format!(
+            r#"[{{"tag_name": "v0.2.0", "assets": [{assets}]}}]"#
+        ))
+        .unwrap()
+    }
+
+    fn asset(name: &str, digest: &str) -> String {
+        format!(
+            r#"{{"name": "{name}", "size": 20, "digest": "{digest}",
+                "browser_download_url": "https://github.com/oreyard/oreyard/releases/download/v0.2.0/{name}"}}"#
+        )
+    }
+
+    #[test]
+    fn each_pc_gets_its_own_file() {
+        let both = format!(
+            "{},{},{}",
+            asset("Oreyard-0.2.0-Setup.exe", &format!("sha256:{SHA}")),
+            asset("Oreyard-0.2.0-x86_64.AppImage", &format!("sha256:{SHA}")),
+            asset("SHA256SUMS", &format!("sha256:{SHA}")),
+        );
+        let file = |installer| {
+            newest(release_with(&both), "0.1.0", installer)
+                .unwrap()
+                .file
+                .unwrap()
+        };
+        assert_eq!(file(Installer::Windows).name, "Oreyard-0.2.0-Setup.exe");
+        let image = file(Installer::AppImage);
+        assert_eq!(image.name, "Oreyard-0.2.0-x86_64.AppImage");
+        assert_eq!(image.size, 20);
+        assert_eq!(image.sha256, SHA);
+        assert!(image.url.ends_with("/v0.2.0/Oreyard-0.2.0-x86_64.AppImage"));
+    }
+
+    #[test]
+    fn no_file_without_githubs_checksum() {
+        let file = |assets: &str| {
+            newest(release_with(assets), "0.1.0", Installer::AppImage)
+                .unwrap()
+                .file
+        };
+        let name = "Oreyard-0.2.0-x86_64.AppImage";
+        // The version is still offered (as a page), just not installed in one click.
+        assert_eq!(file(""), None);
+        assert_eq!(file(&asset(name, "")), None);
+        assert_eq!(file(&asset(name, &format!("md5:{SHA}"))), None);
+        assert_eq!(file(&asset(name, "sha256:abc")), None);
+        assert_eq!(
+            file(&asset("../x-x86_64.AppImage", &format!("sha256:{SHA}"))),
+            None
+        );
+        let plain_http = asset(name, &format!("sha256:{SHA}")).replace("https://", "http://");
+        assert_eq!(file(&plain_http), None);
     }
 
     #[test]
@@ -107,5 +266,8 @@ mod tests {
         // Nothing is newer than this, but the list has to arrive and make sense.
         let newer = Catalog::new().newer_version(url, "9999.0.0").unwrap();
         assert_eq!(newer, None);
+        // And the newest release has a file this PC can install, with GitHub's checksum.
+        let newest = Catalog::new().newer_version(url, "0.0.1").unwrap().unwrap();
+        assert!(newest.file.is_some());
     }
 }
