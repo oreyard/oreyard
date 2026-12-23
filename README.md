@@ -67,7 +67,8 @@ Run `oreyard help` or `oreyard <command> --help` for every option.
 oreyard new survival --type paper --version 26.3 --memory 4096 --accept-eula
 ```
 
-- `--type paper` or `--type vanilla`. Paper is faster and supports plugins.
+- `--type paper`, `--type vanilla` or `--type fabric`. Paper is faster and supports plugins; Fabric is
+  Mojang's server with Fabric Loader, for mods.
 - `--version` defaults to the latest full release.
 - `--memory` is in megabytes (default 2048).
 - `--accept-eula` accepts [Mojang's EULA](https://aka.ms/MinecraftEULA), which every Minecraft server
