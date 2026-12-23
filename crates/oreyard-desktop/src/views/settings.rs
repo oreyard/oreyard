@@ -5,7 +5,8 @@
 
 use std::path::PathBuf;
 
-use gpui::{Context, Div, FontWeight, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, FontWeight, IntoElement, Window, div, prelude::*, px, rgb};
+use oreyard_core::ServerKind;
 use oreyard_ui::{
     Avatar, Button, Icon, IconName, Link, Menu, MenuItem, Segmented, Stepper, Switch, Theme, fade,
     focus_ring, section_label, status_dot,
@@ -650,6 +651,7 @@ fn server(shell: &Shell, name: &str, cx: &Context<Shell>) -> Div {
         .child(
             rows(
                 [
+                    kind(entry, &shell.servers, name, &theme),
                     file("World folder", world, &theme, cx),
                     file("Server folder", folder.clone(), &theme, cx),
                     file(
@@ -665,6 +667,50 @@ fn server(shell: &Shell, name: &str, cx: &Context<Shell>) -> Div {
             .border_t_1()
             .border_color(theme.border),
         )
+}
+
+/// Vanilla or Fabric (Fabric loads mods). Paper keeps its worlds in other folders, so a
+/// Paper world stays Paper.
+fn kind(entry: &ServerEntry, shell_servers: &Entity<Servers>, name: &str, theme: &Theme) -> Div {
+    let label = div()
+        .flex()
+        .flex_col()
+        .child("Type")
+        .children(entry.changing_to.map(|kind| {
+            let doing = match kind {
+                ServerKind::Fabric => "Adding Fabric\u{2026}",
+                _ => "Taking Fabric out\u{2026}",
+            };
+            div()
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(theme.muted_foreground)
+                .child(doing)
+        }));
+    let current = entry.changing_to.unwrap_or(entry.server.config.kind);
+    if current == ServerKind::Paper {
+        return row(
+            label,
+            div().text_color(theme.muted_foreground).child("Paper"),
+        );
+    }
+    let name = name.to_string();
+    let servers = shell_servers.clone();
+    let switch = Segmented::new(
+        "server-kind",
+        ["Vanilla", "Fabric"],
+        Some(usize::from(current == ServerKind::Fabric)),
+    )
+    // Only while the world is off and nothing else is going on.
+    .disabled(entry.is_running() || entry.task.is_some())
+    .on_select(move |index, _event, _window, cx| {
+        let kind = match index {
+            0 => ServerKind::Vanilla,
+            _ => ServerKind::Fabric,
+        };
+        servers.update(cx, |servers, cx| servers.change_kind(&name, kind, cx));
+    });
+    row(label, switch)
 }
 
 /// A row that's all one button. `color`: of its words and its icon, if they have one.

@@ -16,8 +16,8 @@ use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
     FriendChange, Java, Link, Live, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
-    ProcessUsage, Reach, Server, ServerEvent, ServerState, Stats, TunnelEvent, Tunnels, TurnedAway,
-    local_address, player_event, with_port,
+    ProcessUsage, Reach, Server, ServerEvent, ServerKind, ServerState, Stats, TunnelEvent, Tunnels,
+    TurnedAway, local_address, player_event, with_port,
 };
 use oreyard_ui::{Console, ThemeId, Tone};
 
@@ -134,6 +134,8 @@ pub struct ServerEntry {
     pub usage: VecDeque<Option<ProcessUsage>>,
     /// "Save as .zip" is under way: how far it got (0 to 100).
     pub zipping: Option<u8>,
+    /// Changing to this server type: Fabric's files are coming down, or going.
+    pub changing_to: Option<ServerKind>,
 }
 
 impl ServerEntry {
@@ -771,6 +773,7 @@ impl Servers {
                     change_refused: false,
                     usage: VecDeque::new(),
                     zipping: None,
+                    changing_to: None,
                 },
             };
             if !entry.is_ours() {
@@ -1396,6 +1399,57 @@ impl Servers {
                     break;
                 }
             }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Changes a world between Vanilla and Fabric, on a background thread: only while it's off.
+    pub fn change_kind(&mut self, name: &str, kind: ServerKind, cx: &mut Context<Servers>) {
+        if let Some(reason) = self.busy_reason(name) {
+            return self.say(name, reason, false, cx);
+        }
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        if entry.is_running() || entry.server.config.kind == kind {
+            return;
+        }
+        entry.task = Some(Task::Saving);
+        entry.changing_to = Some(kind);
+        let (sender, receiver) = async_channel::bounded(1);
+        let owned_name = name.to_string();
+        thread::spawn(move || {
+            let result = oreyard
+                .change_kind(&owned_name, kind, &Catalog::new(), |_| {})
+                .and_then(|()| oreyard.server(&owned_name));
+            let _ = sender.send_blocking(result.map_err(|error| error.to_string()));
+        });
+        let name = name.to_string();
+        cx.spawn(async move |servers, cx| {
+            let Ok(result) = receiver.recv().await else {
+                return;
+            };
+            let _ = servers.update(cx, |servers, cx| {
+                if let Some(entry) = servers.entry_mut(&name) {
+                    entry.task = None;
+                    entry.changing_to = None;
+                    if let Ok(server) = &result {
+                        entry.server = server.clone();
+                    }
+                }
+                match result {
+                    Ok(server) => {
+                        let words = format!("{} runs {} now", server.title(), server.config.kind);
+                        servers.say(&name, words, true, cx);
+                    }
+                    Err(error) => servers.say(&name, sentence(&error), false, cx),
+                }
+                cx.notify();
+            });
         })
         .detach();
         cx.notify();
