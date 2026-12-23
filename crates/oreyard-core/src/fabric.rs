@@ -31,7 +31,7 @@ pub(crate) fn install(
     let fabric = dir.join(FABRIC_DIR);
     let mut done = done_before;
     for library in &launch.libraries {
-        let dest = fabric.join(LIBRARIES_DIR).join(&library.path);
+        let dest = library_file(&fabric, &library.path);
         if let Some(folder) = dest.parent() {
             fs::create_dir_all(folder).map_err(|source| Error::Write {
                 path: folder.to_path_buf(),
@@ -65,13 +65,20 @@ pub(crate) fn start_arguments(dir: &Path) -> Result<Vec<OsString>> {
     arguments(&launch)
 }
 
+/// Where a library goes in `fabric` (the `.fabric` folder). Its path is a Maven one, with `/`
+/// between folders: each folder is joined on its own, so Windows gets `\` all the way.
+fn library_file(fabric: &Path, maven_path: &str) -> PathBuf {
+    let mut file = fabric.join(LIBRARIES_DIR);
+    file.extend(maven_path.split('/'));
+    file
+}
+
 fn arguments(launch: &FabricLaunch) -> Result<Vec<OsString>> {
     // Relative paths: Java starts in the server folder.
-    let jars = launch.libraries.iter().map(|library| {
-        Path::new(FABRIC_DIR)
-            .join(LIBRARIES_DIR)
-            .join(&library.path)
-    });
+    let jars = launch
+        .libraries
+        .iter()
+        .map(|library| library_file(Path::new(FABRIC_DIR), &library.path));
     let classpath = std::env::join_paths(jars).map_err(|_| Error::BadFabricLibrary {
         name: "a path with the classpath separator in it".to_string(),
     })?;
