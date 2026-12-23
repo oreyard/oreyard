@@ -504,6 +504,26 @@ impl Catalog {
     }
 }
 
+/// Whether the file at `path` is the one `expected` describes. A file that can't be read isn't.
+pub(crate) fn file_matches(path: &Path, expected: &Checksum) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut hasher = Hasher::new(expected);
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    let wanted = match expected {
+        Checksum::Sha1(hex) | Checksum::Sha256(hex) => hex,
+    };
+    hasher.finish_hex() == wanted.to_ascii_lowercase()
+}
+
 /// Copies `reader` into `writer` while hashing it, then checks the hash against `expected`.
 fn copy_verified(
     reader: &mut impl Read,

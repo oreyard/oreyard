@@ -82,6 +82,8 @@ fn arguments(launch: &FabricLaunch) -> Result<Vec<OsString>> {
         .filter(|option| option.starts_with("-XX:"))
         .map(OsString::from)
         .collect();
+    // No windows: when something's wrong, Fabric opens one instead of saying it in the console.
+    arguments.push("-Djava.awt.headless=true".into());
     arguments.push(format!("-Dfabric.gameJarPath={JAR_FILE}").into());
     arguments.push("-cp".into());
     arguments.push(classpath);
@@ -120,7 +122,14 @@ impl Oreyard {
                     .expect("a Fabric jar has Fabric's files");
                 // Anything half-done from an earlier try goes first.
                 remove_fabric(&dir)?;
-                install(&dir, launch, catalog, 0, &mut on_progress)?;
+                // Fabric needs Mojang's own jar. A world made some other way may have another.
+                let mut done = 0;
+                let server_jar = dir.join(JAR_FILE);
+                if !crate::catalog::file_matches(&server_jar, &jar.checksum) {
+                    catalog.download(&jar, &server_jar, &mut on_progress)?;
+                    done = jar.size;
+                }
+                install(&dir, launch, catalog, done, &mut on_progress)?;
             }
             (ServerKind::Fabric, ServerKind::Vanilla) => remove_fabric(&dir)?,
             _ => return Err(Error::CantChangeKind { from, to: kind }),
@@ -186,6 +195,7 @@ mod tests {
             arguments,
             [
                 "-XX:+UnlockDiagnosticVMOptions",
+                "-Djava.awt.headless=true",
                 "-Dfabric.gameJarPath=server.jar",
                 "-cp",
                 &classpath,
@@ -246,6 +256,8 @@ mod tests {
             ServerKind::Fabric
         );
         assert!(last > 0);
+        // The test server had no jar of Mojang's: switching put one there.
+        assert!(dir.join(JAR_FILE).metadata().unwrap().len() > 1_000_000);
         let arguments = start_arguments(&dir).unwrap();
         assert_eq!(arguments.last().unwrap(), "nogui");
         let jars = fs::read_dir(dir.join(FABRIC_DIR).join(LIBRARIES_DIR))
