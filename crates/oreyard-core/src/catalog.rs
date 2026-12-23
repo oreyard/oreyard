@@ -1,10 +1,14 @@
-//! Where server jars come from: Mojang's version data for Vanilla, PaperMC's Fill API for Paper.
+//! Where server jars come from: Mojang's version data for Vanilla, PaperMC's Fill API for Paper,
+//! and for Fabric, Mojang's jar plus Fabric's own files from its meta API.
 //!
 //! Checked against the live APIs on 2026-12-08:
 //! - Mojang: <https://piston-meta.mojang.com/mc/game/version_manifest_v2.json>, then each
 //!   version's own JSON, which has the server jar (with SHA-1) and the Java major version.
 //! - Paper: <https://fill.papermc.io/v3/>. Its docs require a User-Agent naming the program
 //!   and a contact URL, and say to use only STABLE builds.
+//! - Fabric: <https://meta.fabricmc.net/v2/> (checked 2026-12-23). Its "server profile" lists
+//!   the loader's libraries, most with SHA-256; for the others Fabric's Maven has a `.sha256`
+//!   file next to the jar. Fabric's ready-made launcher jar has no checksum, so it isn't used.
 //! - Java: Adoptium's API <https://api.adoptium.net/v3/> for Eclipse Temurin runtimes (JRE).
 
 use std::collections::HashMap;
@@ -14,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha1::Digest;
 
 use crate::error::{Error, Result};
@@ -23,6 +27,7 @@ use crate::server::ServerKind;
 
 const MOJANG_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const PAPER_API: &str = "https://fill.papermc.io/v3/projects/paper";
+const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
 const ADOPTIUM_API: &str = "https://api.adoptium.net/v3";
 const MOJANG_PROFILES: &str = "https://api.mojang.com/users/profiles/minecraft";
 const MOJANG_SESSIONS: &str = "https://sessionserver.mojang.com/session/minecraft/profile";
@@ -53,6 +58,43 @@ pub struct ServerJar {
     pub size: u64,
     /// The Java major version the server needs, e.g. 25.
     pub java: u32,
+    /// For Fabric: its own files, which come on top of Mojang's jar, and how to start it.
+    pub fabric: Option<FabricLaunch>,
+}
+
+impl ServerJar {
+    /// How many bytes downloading it takes: the jar, plus Fabric's files.
+    pub fn download_size(&self) -> u64 {
+        let libraries = self.fabric.as_ref().map_or(0, |fabric| {
+            fabric.libraries.iter().map(|library| library.size).sum()
+        });
+        self.size + libraries
+    }
+}
+
+/// What Fabric adds to Mojang's server jar, and how to start the two together. Saved in the
+/// server folder as `.fabric/launch.json`, so starting needs no internet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FabricLaunch {
+    /// Fabric Loader's version, e.g. "0.20.1".
+    pub loader: String,
+    /// The Java class that starts it: Fabric's "Knot" for servers.
+    pub main_class: String,
+    /// Java options Fabric asks for, e.g. `-XX:+UnlockDiagnosticVMOptions`.
+    pub jvm_args: Vec<String>,
+    pub libraries: Vec<Library>,
+}
+
+/// One of Fabric's own jars.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Library {
+    /// Where it goes, under `.fabric/libraries/`: Maven's own layout,
+    /// e.g. "net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar".
+    pub path: String,
+    pub url: String,
+    pub sha256: String,
+    /// Size in bytes; 0 when Fabric doesn't say.
+    pub size: u64,
 }
 
 /// A Java runtime ready to download.
@@ -100,6 +142,19 @@ impl Catalog {
     pub fn latest_version(&self, kind: ServerKind) -> Result<String> {
         match kind {
             ServerKind::Vanilla => Ok(self.mojang_manifest()?.latest.release),
+            ServerKind::Fabric => {
+                #[derive(Deserialize)]
+                struct Game {
+                    version: String,
+                    stable: bool,
+                }
+                let games: Vec<Game> = self.get_json(&format!("{FABRIC_META}/versions/game"))?;
+                games
+                    .into_iter()
+                    .find(|game| game.stable && is_full_release(&game.version))
+                    .map(|game| game.version)
+                    .ok_or(Error::NoLatestVersion(kind))
+            }
             ServerKind::Paper => {
                 // Paper lists versions newest first, pre-releases included. Pick the newest
                 // full release that already has a stable build.
@@ -126,6 +181,7 @@ impl Catalog {
         match kind {
             ServerKind::Vanilla => self.vanilla_jar(version),
             ServerKind::Paper => self.paper_jar(version),
+            ServerKind::Fabric => self.fabric_jar(version),
         }
     }
 
@@ -222,6 +278,7 @@ impl Catalog {
             size: server.size,
             // Very old versions don't say; they all ran on Java 8.
             java: details.java_version.map_or(8, |j| j.major_version),
+            fabric: None,
         })
     }
 
@@ -251,7 +308,98 @@ impl Catalog {
             checksum: Checksum::Sha256(file.checksums.sha256.clone()),
             size: file.size,
             java: info.version.java.version.minimum,
+            fabric: None,
         })
+    }
+
+    /// Mojang's jar for `version`, with the newest stable Fabric Loader for it.
+    fn fabric_jar(&self, version: &str) -> Result<ServerJar> {
+        let unknown = || Error::UnknownVersion {
+            kind: ServerKind::Fabric,
+            version: version.to_string(),
+        };
+        #[derive(Deserialize)]
+        struct Entry {
+            loader: LoaderInfo,
+        }
+        #[derive(Deserialize)]
+        struct LoaderInfo {
+            version: String,
+            stable: bool,
+        }
+        // Fabric answers a version it doesn't know with "400" and an empty list.
+        let loaders: Vec<Entry> = self
+            .get_json(&format!("{FABRIC_META}/versions/loader/{version}"))
+            .map_err(|e| if is_bad_request(&e) { unknown() } else { e })?;
+        let loader = loaders
+            .iter()
+            .find(|entry| entry.loader.stable)
+            .or(loaders.first())
+            .ok_or_else(unknown)?
+            .loader
+            .version
+            .clone();
+        let profile: FabricProfile = self.get_json(&format!(
+            "{FABRIC_META}/versions/loader/{version}/{loader}/server/json"
+        ))?;
+        let mut libraries = Vec::new();
+        for library in profile.libraries {
+            let (path, url) =
+                maven_file(&library.name, &library.url).ok_or_else(|| Error::BadFabricLibrary {
+                    name: library.name.clone(),
+                })?;
+            let sha256 = match library.sha256 {
+                Some(sha256) => sha256,
+                None => self.published_sha256(&url)?,
+            };
+            libraries.push(Library {
+                path,
+                url,
+                sha256,
+                size: library.size.unwrap_or(0),
+            });
+        }
+        let vanilla = self.vanilla_jar(version)?;
+        Ok(ServerJar {
+            kind: ServerKind::Fabric,
+            fabric: Some(FabricLaunch {
+                loader,
+                main_class: profile.main_class,
+                jvm_args: profile.arguments.jvm,
+                libraries,
+            }),
+            ..vanilla
+        })
+    }
+
+    /// The SHA-256 a Maven repository publishes next to a file, as `<file>.sha256`.
+    fn published_sha256(&self, url: &str) -> Result<String> {
+        let checksum_url = format!("{url}.sha256");
+        let text = self
+            .agent
+            .get(&checksum_url)
+            .call()
+            .and_then(|mut response| {
+                response
+                    .body_mut()
+                    .with_config()
+                    .limit(1024)
+                    .read_to_string()
+            })
+            .map_err(|e| http_error(&checksum_url, e))?;
+        // Just the hex; some repositories add the file name after it.
+        let hex = text
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            Ok(hex)
+        } else {
+            Err(Error::ChecksumMismatch {
+                url: url.to_string(),
+            })
+        }
     }
 
     /// The newest STABLE build of a Paper version, if it has one.
@@ -515,11 +663,64 @@ fn http_error(url: &str, source: ureq::Error) -> Error {
     }
 }
 
+fn is_bad_request(error: &Error) -> bool {
+    matches!(error, Error::Http { source, .. } if matches!(**source, ureq::Error::StatusCode(400)))
+}
+
+/// A Maven name like "net.fabricmc:fabric-loader:0.20.1" as the file's place in the
+/// repository and its address. `None` for anything that isn't plainly such a name, or a
+/// repository that isn't https: the path becomes a file on this PC.
+fn maven_file(name: &str, repository: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = name.split(':').collect();
+    let [group, artifact, version] = parts[..] else {
+        return None;
+    };
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+    };
+    if !(plain(group) && plain(artifact) && plain(version)) || !repository.starts_with("https://") {
+        return None;
+    }
+    let path = format!(
+        "{}/{artifact}/{version}/{artifact}-{version}.jar",
+        group.replace('.', "/")
+    );
+    let url = format!("{}/{path}", repository.trim_end_matches('/'));
+    Some((path, url))
+}
+
 fn is_not_found(error: &Error) -> bool {
     matches!(error, Error::Http { source, .. } if matches!(**source, ureq::Error::StatusCode(404)))
 }
 
 // The JSON shapes below hold only the fields Oreyard uses; serde ignores the rest.
+
+#[derive(Deserialize)]
+struct FabricProfile {
+    #[serde(rename = "mainClass")]
+    main_class: String,
+    #[serde(default)]
+    arguments: FabricArguments,
+    libraries: Vec<FabricLibrary>,
+}
+
+#[derive(Default, Deserialize)]
+struct FabricArguments {
+    #[serde(default)]
+    jvm: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct FabricLibrary {
+    name: String,
+    url: String,
+    sha256: Option<String>,
+    size: Option<u64>,
+}
 
 #[derive(Deserialize)]
 struct MojangManifest {
@@ -747,17 +948,74 @@ mod tests {
     /// Talks to the real APIs, so it is skipped by default. Run it with:
     /// `cargo test -p oreyard-core -- --ignored`
     #[test]
+    fn maven_names_become_paths_in_the_repository() {
+        assert_eq!(
+            maven_file("net.fabricmc:fabric-loader:0.20.1", "https://maven.fabricmc.net/"),
+            Some((
+                "net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar".to_string(),
+                "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar"
+                    .to_string()
+            ))
+        );
+        let sponge = maven_file(
+            "net.fabricmc:sponge-mixin:0.17.5+mixin.0.8.7",
+            "https://m.org",
+        );
+        assert!(
+            sponge
+                .unwrap()
+                .0
+                .ends_with("sponge-mixin-0.17.5+mixin.0.8.7.jar")
+        );
+        // Never a path that leaves the folder, nor a repository without https.
+        assert_eq!(maven_file("a:..:1", "https://m.org/"), None);
+        assert_eq!(maven_file("a:b/../../x:1", "https://m.org/"), None);
+        assert_eq!(maven_file("a:b", "https://m.org/"), None);
+        assert_eq!(maven_file("a:b:1:extra", "https://m.org/"), None);
+        assert_eq!(maven_file("a:b:1", "http://m.org/"), None);
+    }
+
+    #[test]
     #[ignore]
     fn live_apis_resolve_latest_versions() {
         let catalog = Catalog::new();
-        for kind in [ServerKind::Vanilla, ServerKind::Paper] {
+        for kind in [ServerKind::Vanilla, ServerKind::Paper, ServerKind::Fabric] {
             let version = catalog.latest_version(kind).unwrap();
             let jar = catalog.find_jar(kind, &version).unwrap();
             assert!(jar.url.starts_with("https://"), "{jar:?}");
             assert!(jar.java >= 8, "{jar:?}");
         }
-        let missing = catalog.find_jar(ServerKind::Paper, "9.9.9").unwrap_err();
-        assert!(matches!(missing, Error::UnknownVersion { .. }), "{missing}");
+        for kind in [ServerKind::Paper, ServerKind::Fabric] {
+            let missing = catalog.find_jar(kind, "9.9.9").unwrap_err();
+            assert!(matches!(missing, Error::UnknownVersion { .. }), "{missing}");
+        }
+
+        // Fabric: Mojang's jar, plus Fabric's own files, every one with a SHA-256.
+        let fabric = catalog.find_jar(ServerKind::Fabric, "26.3").unwrap();
+        let vanilla = catalog.find_jar(ServerKind::Vanilla, "26.3").unwrap();
+        assert_eq!(fabric.url, vanilla.url);
+        let launch = fabric.fabric.unwrap();
+        assert!(launch.main_class.contains("Knot"), "{launch:?}");
+        assert!(
+            launch
+                .libraries
+                .iter()
+                .any(|l| l.path.contains("fabric-loader"))
+        );
+        assert!(
+            launch.libraries.iter().all(|l| l.sha256.len() == 64),
+            "{launch:?}"
+        );
+        // 1.21 still needs Fabric's "intermediary" names, whose checksum comes from Maven.
+        let older = catalog.find_jar(ServerKind::Fabric, "1.21.11").unwrap();
+        assert!(
+            older
+                .fabric
+                .unwrap()
+                .libraries
+                .iter()
+                .any(|l| l.path.contains("intermediary"))
+        );
 
         let java = catalog.find_java(21).unwrap();
         assert!(java.url.ends_with(".tar.gz"), "{java:?}");

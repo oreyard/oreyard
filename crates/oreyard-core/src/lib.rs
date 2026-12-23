@@ -7,6 +7,7 @@ mod bring;
 mod catalog;
 mod drive;
 mod error;
+mod fabric;
 mod face;
 mod icon;
 mod java;
@@ -37,11 +38,12 @@ pub use backup::{
     AfterStop, Backup, BackupKind, BackupRules, KeepFor, Restored, STOP_BACKUPS_ALWAYS_KEPT,
 };
 pub use bring::World;
-pub use catalog::{Catalog, Checksum, JavaDownload, ServerJar};
+pub use catalog::{Catalog, Checksum, FabricLaunch, JavaDownload, Library, ServerJar};
 pub use drive::{
     Drive, DriveBackup, Endpoints, FOLDER_NAME, GoogleApp, KEPT_IN_DRIVE, SCOPE, SignIn, to_remove,
 };
 pub use error::{Error, Result};
+pub use fabric::FABRIC_DIR;
 pub use face::{FIGURE, figure_beside};
 pub use icon::ICON_FILE;
 pub use java::{Java, JavaSource, java_to_install};
@@ -335,9 +337,12 @@ fn fill_server_dir(
     config: &ServerConfig,
     offline: bool,
     catalog: &Catalog,
-    on_progress: impl FnMut(u64),
+    mut on_progress: impl FnMut(u64),
 ) -> Result<()> {
-    catalog.download(jar, &dir.join(JAR_FILE), on_progress)?;
+    catalog.download(jar, &dir.join(JAR_FILE), &mut on_progress)?;
+    if let Some(launch) = &jar.fabric {
+        fabric::install(dir, launch, catalog, jar.size, &mut on_progress)?;
+    }
     let eula = dir.join("eula.txt");
     fs::write(&eula, EULA_TEXT).map_err(|source| Error::Write { path: eula, source })?;
     if offline {

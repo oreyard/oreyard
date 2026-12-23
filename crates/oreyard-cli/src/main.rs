@@ -113,6 +113,7 @@ enum Command {
 enum KindArg {
     Paper,
     Vanilla,
+    Fabric,
 }
 
 impl From<KindArg> for ServerKind {
@@ -120,6 +121,7 @@ impl From<KindArg> for ServerKind {
         match kind {
             KindArg::Paper => ServerKind::Paper,
             KindArg::Vanilla => ServerKind::Vanilla,
+            KindArg::Fabric => ServerKind::Fabric,
         }
     }
 }
@@ -205,7 +207,9 @@ fn new(
     let interactive = std::io::stdin().is_terminal();
     if !interactive {
         if kind.is_none() {
-            bail!("no terminal to ask for the server type in: pass --type paper or --type vanilla");
+            bail!(
+                "no terminal to ask for the server type in: pass --type paper, --type vanilla or --type fabric"
+            );
         }
         if !accept_eula {
             bail!(
@@ -249,7 +253,7 @@ fn new(
         bail!("Mojang's EULA was not accepted, so no server was created");
     }
 
-    let bar = download_bar(jar.size, &format!("{kind} {version}"))?;
+    let bar = download_bar(jar.download_size(), &format!("{kind} {version}"))?;
     let server = oreyard.create_server(name, &jar, &options, &catalog, |bytes| {
         bar.set_position(bytes)
     });
@@ -611,11 +615,12 @@ fn ask_kind() -> Result<ServerKind> {
         .items([
             "Paper   (faster, supports plugins)",
             "Vanilla (Mojang's own server)",
+            "Fabric  (Mojang's server with mods)",
         ])
         .default(0)
         .interact()
         .map_err(prompt_error)?;
-    Ok([ServerKind::Paper, ServerKind::Vanilla][choice])
+    Ok([ServerKind::Paper, ServerKind::Vanilla, ServerKind::Fabric][choice])
 }
 
 fn ask_version(latest: &str) -> Result<String> {

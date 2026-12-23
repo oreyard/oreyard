@@ -15,7 +15,7 @@ use std::thread::{self, JoinHandle};
 use crate::error::{Error, Result};
 use crate::java::{Java, WITHOUT_THE_BUG};
 use crate::platform;
-use crate::server::Server;
+use crate::server::{Server, ServerKind};
 use crate::{JAR_FILE, Oreyard};
 
 /// The file in a server folder that holds the running server's process ID (PID).
@@ -74,6 +74,11 @@ impl Oreyard {
         let _ = self.fix_offline_ids(&server.name);
 
         let memory = format!("{}M", server.config.memory_mb);
+        // Paper and Vanilla are one jar; Fabric starts its loader with Mojang's jar.
+        let start_arguments: Vec<std::ffi::OsString> = match server.config.kind {
+            ServerKind::Fabric => crate::fabric::start_arguments(&dir)?,
+            _ => ["-jar", JAR_FILE, "nogui"].map(Into::into).to_vec(),
+        };
         let mut command = platform::command(&java.path);
         // Ctrl+C in the terminal reaches Oreyard but not Java, so Oreyard decides how the
         // server stops (by typing `stop`), never the terminal.
@@ -83,7 +88,7 @@ impl Oreyard {
             .args((!java.safe).then_some(WITHOUT_THE_BUG))
             .arg(format!("-Xms{memory}"))
             .arg(format!("-Xmx{memory}"))
-            .args(["-jar", JAR_FILE, "nogui"])
+            .args(start_arguments)
             .current_dir(&dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
