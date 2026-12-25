@@ -5,6 +5,23 @@ style.
 
 ## [Unreleased]
 
+### Added
+
+- Fabric servers: `oreyard new --type fabric`, with Mojang's server and Fabric's libraries, all
+  checked. A Vanilla world can change to Fabric and back, keeping its mods.
+- Mods from Modrinth: `oreyard mods list|search|add|remove|update`. A mod comes with the mods it
+  needs (and Fabric API), each file is checked by its SHA-512, and the world is backed up first.
+  Mods only players need are kept for them, not put in the server.
+- `oreyard mods pack`: the friends' pack, a `.mrpack` with the server's Minecraft and Fabric version
+  and the mods players need, for the Modrinth App or Prism Launcher.
+- Shaders: `oreyard mods shaders` and `oreyard mods shader`. A world's shader goes in the friends'
+  pack with Iris and Sodium, turned on, for any type of server.
+- Plugins: on a Paper server the same `oreyard mods` commands find and put in Paper, Spigot and
+  Bukkit plugins, into `plugins/`. Plugins that need a mod in players' Minecraft are left out.
+- Data packs for any server (`--datapack`), into the world's `datapacks` folder, and a resource
+  pack that Minecraft offers players when they join: `oreyard mods resourcepacks` and
+  `oreyard mods resourcepack`. Packs made for mods are left out, judged by their files.
+
 ## [0.1.8] - 2026-12-22
 
 For the app; the `oreyard` command works as before.
