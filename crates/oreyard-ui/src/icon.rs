@@ -80,6 +80,8 @@ pub enum IconName {
     Terminal,
     /// Only the people at home can reach it.
     Wifi,
+    Search,
+    Compass,
 }
 
 impl IconName {
@@ -132,6 +134,8 @@ impl IconName {
             IconName::Sliders => "icons/sliders.svg",
             IconName::Terminal => "icons/terminal.svg",
             IconName::Wifi => "icons/wifi.svg",
+            IconName::Search => "icons/search.svg",
+            IconName::Compass => "icons/compass.svg",
             IconName::Sun => "icons/sun.svg",
             IconName::Moon => "icons/moon.svg",
         }

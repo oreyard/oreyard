@@ -12,6 +12,7 @@ mod home;
 mod join_check;
 mod land;
 mod memory_card;
+mod mods;
 mod pc;
 mod people;
 mod settings;

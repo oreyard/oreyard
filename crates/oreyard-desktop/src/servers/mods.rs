@@ -1,0 +1,382 @@
+//! Mods in Fabric worlds: putting them in, taking them out and updating them, each on a thread
+//! of its own. A world that's on is stopped first and started again after: a mod only loads when
+//! the server starts, and Java holds the files open while it runs.
+//!
+//! Also the mods' pictures, fetched one after the other in the back and kept for the window.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Image, ImageFormat};
+use oreyard_core::{Modrinth, ServerKind};
+
+use super::{Next, Servers, Task, sentence};
+
+/// Updates are looked for at most this often, while the Mods page is open.
+const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// A change to a world's mods.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModAction {
+    /// `icon`: its picture, to show while it comes in.
+    Add {
+        project: String,
+        title: String,
+        icon: Option<String>,
+    },
+    Remove {
+        project: String,
+        title: String,
+    },
+    /// These projects, to their newest versions.
+    Update {
+        projects: Vec<String>,
+    },
+}
+
+impl ModAction {
+    /// Whether this change is about `project`.
+    pub fn touches(&self, project: &str) -> bool {
+        match self {
+            ModAction::Add { project: p, .. } | ModAction::Remove { project: p, .. } => {
+                p == project
+            }
+            ModAction::Update { projects } => projects.iter().any(|p| p == project),
+        }
+    }
+}
+
+/// A change to the mods that's under way.
+#[derive(Clone, Debug)]
+pub struct ModWork {
+    pub action: ModAction,
+    /// How far the downloads are (0 to 1); `None` while the world is still stopping.
+    pub progress: Option<f32>,
+}
+
+/// The mods' pictures, by their address.
+#[derive(Default)]
+pub struct ModIcons {
+    ready: HashMap<String, Arc<Image>>,
+    asked: HashSet<String>,
+}
+
+impl ModIcons {
+    pub fn get(&self, url: &str) -> Option<Arc<Image>> {
+        self.ready.get(url).cloned()
+    }
+}
+
+impl Servers {
+    /// Makes a change to a world's mods. A world that's on is stopped for it and started again
+    /// after.
+    pub fn change_mods(&mut self, name: &str, action: ModAction, cx: &mut Context<Servers>) {
+        if let Some(reason) = self.busy_reason(name) {
+            return self.say(name, reason, false, cx);
+        }
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        if entry.server.config.kind != ServerKind::Fabric {
+            return;
+        }
+        if entry.takes_commands() {
+            entry.mod_work = Some(ModWork {
+                action: action.clone(),
+                progress: None,
+            });
+            entry.next = Some(Next::Mods(action));
+            self.stop(name, cx);
+            return;
+        }
+        self.mods_now(name, action, false, cx);
+    }
+
+    /// Makes the change now: the world is off.
+    pub(super) fn mods_now(
+        &mut self,
+        name: &str,
+        action: ModAction,
+        start_after: bool,
+        cx: &mut Context<Servers>,
+    ) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        entry.task = Some(Task::Saving);
+        entry.mod_work = Some(ModWork {
+            action: action.clone(),
+            progress: Some(0.),
+        });
+        let (progress_sender, progress) = async_channel::bounded::<f32>(1);
+        let (sender, receiver) = async_channel::bounded(1);
+        let owned_name = name.to_string();
+        let work = action.clone();
+        thread::spawn(move || {
+            let modrinth = Modrinth::new();
+            let mut last = 0.;
+            let on_progress = |done: u64, total: u64| {
+                let part = if total == 0 {
+                    0.
+                } else {
+                    done as f32 / total as f32
+                };
+                // Only every whole percent: the window doesn't need more.
+                if part - last >= 0.01 || part >= 1. {
+                    last = part;
+                    let _ = progress_sender.try_send(part);
+                }
+            };
+            let result = match &work {
+                ModAction::Add { project, .. } => {
+                    oreyard.add_mod(&owned_name, project, &modrinth, on_progress)
+                }
+                ModAction::Remove { project, .. } => oreyard.remove_mod(&owned_name, project),
+                ModAction::Update { projects } => {
+                    oreyard.update_mods(&owned_name, projects, &modrinth, on_progress)
+                }
+            };
+            drop(progress_sender);
+            let mods = oreyard.mods(&owned_name).unwrap_or_default();
+            let _ = sender.send_blocking((result.map_err(|e| e.to_string()), mods));
+        });
+        let name = name.to_string();
+        let watched = name.clone();
+        cx.spawn(async move |servers, cx| {
+            while let Ok(part) = progress.recv().await {
+                let _ = servers.update(cx, |servers, cx| {
+                    if let Some(work) = servers
+                        .entry_mut(&watched)
+                        .and_then(|entry| entry.mod_work.as_mut())
+                    {
+                        work.progress = Some(part);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.spawn(async move |servers, cx| {
+            let Ok((result, mods)) = receiver.recv().await else {
+                return;
+            };
+            let _ = servers.update(cx, |servers, cx| {
+                servers.reread(&name);
+                if let Some(entry) = servers.entry_mut(&name) {
+                    entry.task = None;
+                    entry.mod_work = None;
+                    entry.mods = mods;
+                    if let Ok(change) = &result {
+                        let changed: Vec<&str> = (change.updated.iter())
+                            .chain(&change.added)
+                            .chain(&change.removed)
+                            .map(|addon| addon.project_id.as_str())
+                            .collect();
+                        (entry.mod_updates)
+                            .retain(|update| !changed.contains(&update.project_id.as_str()));
+                    }
+                }
+                let icons: Vec<String> = servers
+                    .entry(&name)
+                    .map(|entry| {
+                        entry
+                            .mods
+                            .iter()
+                            .filter_map(|m| m.icon_url.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                servers.want_icons(icons, cx);
+                match result {
+                    Ok(change) => {
+                        let words = match &action {
+                            ModAction::Add { title, .. } => match change.added.len() {
+                                0 | 1 => format!("{title} is in your world."),
+                                2 => format!("{title} is in your world, with 1 mod it needs."),
+                                n => format!(
+                                    "{title} is in your world, with {} mods it needs.",
+                                    n - 1
+                                ),
+                            },
+                            ModAction::Remove { title, .. } => {
+                                format!("{title} is out of your world.")
+                            }
+                            ModAction::Update { .. } => match change.updated.as_slice() {
+                                [] => "Every mod is up to date.".to_string(),
+                                [one] => format!("{} is up to date.", one.title),
+                                many => format!("{} mods are up to date.", many.len()),
+                            },
+                        };
+                        servers.say(&name, words, true, cx);
+                    }
+                    Err(error) => servers.say(&name, sentence(&error), false, cx),
+                }
+                // Whatever happened, the world goes back on if it was on.
+                if start_after {
+                    servers.start(&name, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The Mods page shows this world: its mods' pictures, and now and then a look for newer
+    /// versions of them. Called every time the page is drawn; does nothing that's done.
+    pub fn mods_shown(&mut self, name: &str, cx: &mut Context<Servers>) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        if entry.server.config.kind != ServerKind::Fabric {
+            return;
+        }
+        let icons: Vec<String> = entry
+            .mods
+            .iter()
+            .filter_map(|m| m.icon_url.clone())
+            .collect();
+        let due = entry
+            .mod_updates_looked
+            .is_none_or(|at| at.elapsed() >= LOOK_FOR_UPDATES_EVERY);
+        if due && !entry.mods.is_empty() {
+            entry.mod_updates_looked = Some(Instant::now());
+            let (sender, receiver) = async_channel::bounded(1);
+            let owned_name = name.to_string();
+            thread::spawn(move || {
+                let _ = sender.send_blocking(oreyard.mod_updates(&owned_name, &Modrinth::new()));
+            });
+            let name = name.to_string();
+            cx.spawn(async move |servers, cx| {
+                let Ok(result) = receiver.recv().await else {
+                    return;
+                };
+                let _ = servers.update(cx, |servers, cx| {
+                    let Some(entry) = servers.entry_mut(&name) else {
+                        return;
+                    };
+                    match result {
+                        Ok(updates) => entry.mod_updates = updates,
+                        // Without internet: try again the next time the page opens.
+                        Err(_) => entry.mod_updates_looked = None,
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        self.want_icons(icons, cx);
+    }
+
+    /// Fetches these pictures, if they weren't asked for yet: one after the other, on a
+    /// thread for this group of them.
+    pub fn want_icons(&mut self, urls: Vec<String>, cx: &mut Context<Servers>) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let wanted: Vec<String> = urls
+            .into_iter()
+            .filter(|url| self.mod_icons.asked.insert(url.clone()))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let (sender, receiver) = async_channel::unbounded();
+        thread::spawn(move || {
+            for url in wanted {
+                let bytes = oreyard
+                    .mod_icon(&url)
+                    .ok()
+                    .flatten()
+                    .and_then(|file| std::fs::read(file).ok());
+                if sender.send_blocking((url, bytes)).is_err() {
+                    return;
+                }
+            }
+        });
+        cx.spawn(async move |servers, cx| {
+            while let Ok((url, bytes)) = receiver.recv().await {
+                let _ = servers.update(cx, |servers, cx| {
+                    let icons = &mut servers.mod_icons;
+                    match bytes.and_then(|b| image_format(&b).map(|format| (b, format))) {
+                        Some((bytes, format)) => {
+                            let image = Arc::new(Image::from_bytes(format, bytes));
+                            icons.ready.insert(url, image);
+                            cx.notify();
+                        }
+                        // Tried again the next time it's wanted.
+                        None => {
+                            icons.asked.remove(&url);
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+/// What kind of picture these bytes are, by how they start.
+fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
+        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
+        [0xFF, 0xD8, 0xFF, ..] => Some(ImageFormat::Jpeg),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some(ImageFormat::Webp),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_known_by_how_they_start() {
+        assert_eq!(image_format(b"\x89PNG\r\n"), Some(ImageFormat::Png));
+        assert_eq!(image_format(b"GIF89a"), Some(ImageFormat::Gif));
+        assert_eq!(
+            image_format(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some(ImageFormat::Webp)
+        );
+        assert_eq!(image_format(b"\xFF\xD8\xFF\xE0"), Some(ImageFormat::Jpeg));
+        assert_eq!(image_format(b"<html>"), None);
+    }
+
+    #[test]
+    fn a_change_knows_which_mods_it_touches() {
+        let add = ModAction::Add {
+            project: "BOP".into(),
+            title: "Biomes O' Plenty".into(),
+            icon: None,
+        };
+        assert!(add.touches("BOP"));
+        assert!(!add.touches("LIB"));
+        let update = ModAction::Update {
+            projects: vec!["A".into(), "B".into()],
+        };
+        assert!(update.touches("B"));
+    }
+}

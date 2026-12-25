@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use async_channel::Sender;
 use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
-    Activity, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
-    FriendChange, Java, Link, Live, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
+    Activity, Addon, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
+    FriendChange, Java, Link, Live, ModUpdate, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
     ProcessUsage, Reach, Server, ServerEvent, ServerKind, ServerState, Stats, TunnelEvent, Tunnels,
     TurnedAway, local_address, player_event, with_port,
 };
@@ -24,12 +24,14 @@ use oreyard_ui::{Console, ThemeId, Tone};
 use crate::console_lines;
 
 mod cloud;
+mod mods;
 use crate::door::Door;
 use crate::invite::Invite;
 use crate::notify::{self, Notice};
 use crate::views::Page;
 use crate::views::time;
 pub use cloud::{Cloud, Mark};
+pub use mods::{ModAction, ModIcons, ModWork};
 
 /// Console lines kept per server.
 const MAX_LINES: usize = 5_000;
@@ -136,6 +138,13 @@ pub struct ServerEntry {
     pub zipping: Option<u8>,
     /// Changing to this server type: Fabric's files are coming down, or going.
     pub changing_to: Option<ServerKind>,
+    /// The mods Oreyard put in (Fabric worlds), in the order they went in.
+    pub mods: Vec<Addon>,
+    /// A change to them that's under way.
+    pub mod_work: Option<ModWork>,
+    /// Newer versions of them, and when they were last looked for.
+    pub mod_updates: Vec<ModUpdate>,
+    mod_updates_looked: Option<Instant>,
 }
 
 impl ServerEntry {
@@ -275,6 +284,8 @@ pub struct Servers {
     /// When each player was last announced, by server and player, so a friend whose game
     /// keeps reconnecting doesn't fill the corner of the screen.
     announced: HashMap<(String, String, bool), Instant>,
+    /// The mods' pictures.
+    pub mod_icons: ModIcons,
 }
 
 /// A player is announced again only after this long.
@@ -329,6 +340,8 @@ enum Next {
     Restart,
     /// Delete it, and its backups too if true.
     Delete(bool),
+    /// Change its mods, then start it again.
+    Mods(ModAction),
 }
 
 /// Work to do once a batch of updates has been taken in.
@@ -372,6 +385,7 @@ impl Servers {
             stats: None,
             shared: None,
             announced: HashMap::new(),
+            mod_icons: ModIcons::default(),
         };
         servers.refresh(cx);
         if let Some(oreyard) = &servers.oreyard {
@@ -774,6 +788,10 @@ impl Servers {
                     usage: VecDeque::new(),
                     zipping: None,
                     changing_to: None,
+                    mods: Vec::new(),
+                    mod_work: None,
+                    mod_updates: Vec::new(),
+                    mod_updates_looked: None,
                 },
             };
             if !entry.is_ours() {
@@ -1668,6 +1686,7 @@ impl Servers {
         for entry in &mut self.entries {
             // Whatever was waiting for the stop isn't wanted anymore.
             entry.next = None;
+            entry.mod_work = None;
             if let Some(console) = &entry.console {
                 let _ = console.stop();
             }
@@ -1821,6 +1840,7 @@ impl Servers {
                                 _ => "failed:other",
                             });
                             entry.next = None;
+                            entry.mod_work = None;
                             notices.push(Notice {
                                 summary: format!("{title} stopped on its own"),
                                 body: "The Console shows why.".into(),
@@ -1931,6 +1951,7 @@ impl Servers {
                         servers.say(name, "Not deleted: the last backup failed.", false, cx)
                     }
                     Some(Next::Delete(with_backups)) => servers.delete(name, with_backups, cx),
+                    Some(Next::Mods(action)) => servers.mods_now(name, action, true, cx),
                     _ => {}
                 }
             },
@@ -2095,6 +2116,7 @@ fn read_files(oreyard: &Oreyard, entry: &mut ServerEntry) {
     entry.friends = oreyard.friends(&name).unwrap_or_default();
     entry.whitelist_on = oreyard.whitelist_on(&name);
     entry.backups = oreyard.backups(&name).unwrap_or_default();
+    entry.mods = oreyard.mods(&name).unwrap_or_default();
     entry.icon = oreyard
         .server_icon(&name)
         .and_then(|path| std::fs::read(path).ok())

@@ -1,0 +1,1221 @@
+//! The Mods page of a Fabric world: its mods on a shelf on the left, and on the right either
+//! the shop (find a mod, by name or by kind) or one mod's own page. In a small window it's one or
+//! the other.
+//!
+//! A Vanilla world gets the page too, with the one thing that opens it up: changing to Fabric.
+
+use std::thread;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, Context, Div, Entity, Focusable, FontWeight, IntoElement, SharedString, Stateful,
+    Window, div, img, prelude::*, px,
+};
+use oreyard_core::{Addon, Found, Modrinth, PAGE_SIZE, ServerKind, Side};
+use oreyard_ui::{
+    Button, Icon, IconName, IconTile, Pill, TextInput, Theme, focus_ring, status_dot, tip,
+};
+
+use crate::servers::{ModAction, ServerEntry, Servers};
+use crate::views::people;
+use crate::views::shell::{Confirm, Shell};
+
+/// From this page width on, the shelf and the shop are next to each other.
+const SIDE_BY_SIDE: f32 = 740.;
+/// How wide the shelf is.
+const SHELF: f32 = 264.;
+/// The space between boxes.
+const GAP: f32 = 16.;
+/// A card in the shop is at least this wide.
+const CARD: f32 = 196.;
+/// Typing waits this long for a pause before it searches.
+const PAUSE: Duration = Duration::from_millis(300);
+
+/// The kinds of mods to look through: the words, and Modrinth's own name for each.
+const KINDS: [(&str, Option<&str>); 7] = [
+    ("All", None),
+    ("New places", Some("worldgen")),
+    ("Adventure", Some("adventure")),
+    ("Food", Some("food")),
+    ("Storage", Some("storage")),
+    ("Magic", Some("magic")),
+    ("Tech", Some("technology")),
+];
+
+/// What's open on the right.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Open {
+    Shop,
+    /// One mod's page, by its project id.
+    Mod(String),
+}
+
+/// One search: what was looked for.
+#[derive(Clone, PartialEq, Eq)]
+struct Wanted {
+    version: String,
+    query: String,
+    kind: Option<&'static str>,
+}
+
+/// The mods found, for one search.
+struct Shown {
+    wanted: Wanted,
+    found: Vec<Found>,
+    total: u32,
+    /// Modrinth couldn't be reached.
+    failed: bool,
+}
+
+/// The page's own state, kept by the window.
+pub struct ModsPage {
+    pub(crate) search: Entity<TextInput>,
+    kind: Option<&'static str>,
+    /// `None`: nothing picked yet (in a small window, that's the shelf alone).
+    pub(crate) open: Option<Open>,
+    shown: Option<Shown>,
+    /// The search under way, and from where in its results (more of the same, or new).
+    asking: Option<(Wanted, u32)>,
+    /// Counts the keys typed, so a search starts only after a pause.
+    typed: u64,
+    paused: bool,
+}
+
+impl ModsPage {
+    pub fn new(cx: &mut Context<Shell>) -> ModsPage {
+        ModsPage {
+            search: cx.new(|cx| TextInput::new("Find mods", cx).bare()),
+            kind: None,
+            open: None,
+            shown: None,
+            asking: None,
+            typed: 0,
+            paused: true,
+        }
+    }
+
+    /// Something was typed in the search box: search once typing pauses.
+    pub fn typed(shell: &mut Shell, cx: &mut Context<Shell>) {
+        shell.mods.typed += 1;
+        shell.mods.paused = false;
+        let typed = shell.mods.typed;
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let _ = shell.update(cx, |shell, cx| {
+                if shell.mods.typed == typed {
+                    shell.mods.paused = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Enter in the search box: search now.
+    pub fn search_now(shell: &mut Shell, cx: &mut Context<Shell>) {
+        shell.mods.typed += 1;
+        shell.mods.paused = true;
+        shell.mods.open = Some(Open::Shop);
+        cx.notify();
+    }
+}
+
+/// Looks for mods on a thread of its own. `from`: how many of the results are already shown.
+fn ask(shell: &mut Shell, wanted: Wanted, from: u32, cx: &mut Context<Shell>) {
+    shell.mods.asking = Some((wanted.clone(), from));
+    let (sender, receiver) = async_channel::bounded(1);
+    let looking = wanted.clone();
+    thread::spawn(move || {
+        let page = Modrinth::new().search(&looking.query, &looking.version, looking.kind, from);
+        let _ = sender.send_blocking(page);
+    });
+    cx.spawn(async move |shell, cx| {
+        let Ok(page) = receiver.recv().await else {
+            return;
+        };
+        let _ = shell.update(cx, |shell, cx| {
+            // Something else was asked for meanwhile: this one isn't wanted any more.
+            if shell.mods.asking.as_ref() != Some(&(wanted.clone(), from)) {
+                return;
+            }
+            shell.mods.asking = None;
+            match page {
+                Ok(page) => {
+                    let icons = page
+                        .found
+                        .iter()
+                        .filter_map(|f| f.icon_url.clone())
+                        .collect();
+                    shell
+                        .servers
+                        .update(cx, |servers, cx| servers.want_icons(icons, cx));
+                    match shell.mods.shown.as_mut() {
+                        Some(shown) if from > 0 && shown.wanted == wanted => {
+                            shown.found.extend(page.found);
+                            shown.total = page.total;
+                        }
+                        _ => {
+                            shell.mods.shown = Some(Shown {
+                                wanted,
+                                found: page.found,
+                                total: page.total,
+                                failed: false,
+                            })
+                        }
+                    }
+                }
+                Err(_) if from > 0 => {}
+                Err(_) => {
+                    shell.mods.shown = Some(Shown {
+                        wanted,
+                        found: Vec::new(),
+                        total: 0,
+                        failed: true,
+                    })
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+pub fn render(
+    shell: &mut Shell,
+    width: f32,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let Some(name) = shell.selected_name(cx) else {
+        return div().into_any_element();
+    };
+    let (kind, version) = {
+        let servers = shell.servers.read(cx);
+        let Some(entry) = servers.entry(&name) else {
+            return div().into_any_element();
+        };
+        let config = &entry.server.config;
+        (config.kind, config.version.clone())
+    };
+    if kind != ServerKind::Fabric {
+        return needs_fabric(shell, &name, kind, cx).into_any_element();
+    }
+    // The mods' pictures, and now and then a look for newer versions (both skip what's done).
+    shell
+        .servers
+        .update(cx, |servers, cx| servers.mods_shown(&name, cx));
+    let side_by_side = width >= SIDE_BY_SIDE;
+    let open = match &shell.mods.open {
+        Some(open) => Some(open.clone()),
+        None if side_by_side => Some(Open::Shop),
+        None => None,
+    };
+
+    // The search for what the shop shows: asked for once typing pauses.
+    if open == Some(Open::Shop) && shell.mods.paused {
+        let wanted = Wanted {
+            version,
+            query: shell.mods.search.read(cx).text().trim().to_string(),
+            kind: shell.mods.kind,
+        };
+        let shown = shell.mods.shown.as_ref().map(|shown| &shown.wanted);
+        let asked = shell.mods.asking.as_ref().map(|(wanted, _)| wanted);
+        if shown != Some(&wanted) && asked != Some(&wanted) {
+            ask(shell, wanted, 0, cx);
+        }
+    }
+
+    let servers = shell.servers.read(cx);
+    let Some(entry) = servers.entry(&name) else {
+        return div().into_any_element();
+    };
+    let beside = match &open {
+        Some(Open::Shop) => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
+        Some(Open::Mod(project)) => match entry.mods.iter().find(|m| m.is(project)) {
+            Some(addon) => Some(mod_page(shell, entry, servers, addon, side_by_side, cx)),
+            None => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
+        },
+        None => None,
+    };
+    let shelf = (side_by_side || beside.is_none()).then(|| {
+        let picked = open.as_ref();
+        shelf(entry, servers, picked, cx)
+            .w(px(if side_by_side { SHELF } else { width }))
+            .flex_none()
+            .h_full()
+    });
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .gap(px(GAP))
+        .children(shelf)
+        .children(beside.map(|beside| div().flex_1().min_w_0().h_full().child(beside)))
+        .into_any_element()
+}
+
+fn card(theme: &Theme) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.card)
+}
+
+/// A mod's picture, or a quiet square while it comes.
+fn picture(url: Option<&str>, size: f32, servers: &Servers, theme: &Theme) -> AnyElement {
+    let corner = px((size * 0.22).round());
+    match url.and_then(|url| servers.mod_icons.get(url)) {
+        Some(image) => img(image)
+            .size(px(size))
+            .flex_none()
+            .rounded(corner)
+            .into_any_element(),
+        None => div()
+            .size(px(size))
+            .flex_none()
+            .rounded(corner)
+            .bg(theme.secondary)
+            .into_any_element(),
+    }
+}
+
+/// "40.2M", "512k", "940".
+fn downloads(count: u64) -> String {
+    match count {
+        n if n >= 1_000_000 => format!("{:.1}M downloads", n as f64 / 1e6),
+        n if n >= 1_000 => format!("{}k downloads", n / 1_000),
+        n => format!("{n} downloads"),
+    }
+}
+
+/// Small grey words.
+fn small(text: impl Into<SharedString>, theme: &Theme) -> Div {
+    div()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .text_color(theme.muted_foreground)
+        .truncate()
+        .child(text.into())
+}
+
+/// Whether the world can take a change to its mods right now (on or off, nothing else going on).
+fn can_change(entry: &ServerEntry) -> bool {
+    entry.task.is_none()
+        && entry.mod_work.is_none()
+        && (entry.can_start() || entry.takes_commands())
+}
+
+/// Asks for a change: at once while the world is off, after a question while it's on (it
+/// restarts for it). Taking a mod out always asks.
+fn change(shell: &mut Shell, name: &str, action: ModAction, cx: &mut Context<Shell>) {
+    let on = (shell.servers.read(cx).entry(name)).is_some_and(|entry| entry.takes_commands());
+    if on || matches!(action, ModAction::Remove { .. }) {
+        shell.confirm = Some(Confirm::Mods(action));
+        cx.notify();
+        return;
+    }
+    let name = name.to_string();
+    shell
+        .servers
+        .update(cx, |servers, cx| servers.change_mods(&name, action, cx));
+}
+
+// ----- The shelf -----
+
+/// A line of the shelf that can be clicked.
+fn row(id: impl Into<SharedString>, picked: bool, theme: &Theme) -> Stateful<Div> {
+    let wash = theme.hover;
+    let ring = focus_ring(theme);
+    div()
+        .id(id.into())
+        .h(px(52.))
+        .flex_none()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_3()
+        .rounded(theme.radius_small)
+        .cursor_pointer()
+        .tab_index(0)
+        .map(|row| match picked {
+            true => row.bg(theme.selected),
+            false => row.hover(move |style| style.bg(wash)),
+        })
+        .focus_visible(move |style| style.shadow(ring))
+}
+
+fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let picked: Vec<&Addon> = entry.mods.iter().filter(|m| m.picked).collect();
+    let helpers: Vec<&Addon> = entry.mods.iter().filter(|m| !m.picked).collect();
+    let find = row("find-mods", open == Some(&Open::Shop), &theme)
+        .child(IconTile::new(IconName::Compass, theme.primary, 32.))
+        .child(div().font_weight(FontWeight::MEDIUM).child("Find mods"))
+        .on_click(cx.listener(|shell, _event, _window, cx| {
+            shell.mods.open = Some(Open::Shop);
+            shell.confirm = None;
+            cx.notify();
+        }));
+    let label = div()
+        .px_3()
+        .pt_3()
+        .pb_1()
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.muted_foreground)
+        .child(match picked.len() {
+            0 => "In your world".to_string(),
+            n => format!("In your world · {n}"),
+        });
+    let rows = picked.iter().map(|addon| {
+        let this = open == Some(&Open::Mod(addon.project_id.clone()));
+        let update = entry
+            .mod_updates
+            .iter()
+            .any(|update| update.project_id == addon.project_id);
+        let working =
+            (entry.mod_work.as_ref()).filter(|work| work.action.touches(&addon.project_id));
+        let right = match working {
+            Some(_) => Some(small("Working…", &theme).flex_none().into_any_element()),
+            None if update => Some(
+                div()
+                    .id(SharedString::from(format!(
+                        "update-dot-{}",
+                        addon.project_id
+                    )))
+                    .flex_none()
+                    .tooltip(tip("Update ready"))
+                    .child(status_dot(theme.busy))
+                    .into_any_element(),
+            ),
+            None => None,
+        };
+        let project = addon.project_id.clone();
+        row(format!("mod-{}", addon.project_id), this, &theme)
+            .child(picture(addon.icon_url.as_deref(), 32., servers, &theme))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(addon.title.clone()),
+                    )
+                    .child(small(addon.version_number.clone(), &theme)),
+            )
+            .children(right)
+            .on_click(cx.listener(move |shell, _event, _window, cx| {
+                shell.mods.open = Some(Open::Mod(project.clone()));
+                shell.confirm = None;
+                cx.notify();
+            }))
+            .into_any_element()
+    });
+    // A mod on its way in shows at once, faded, until it's there.
+    let coming = entry.mod_work.as_ref().and_then(|work| match &work.action {
+        ModAction::Add {
+            project,
+            title,
+            icon,
+        } if !entry.mods.iter().any(|m| m.is(project)) => {
+            let progress = match work.progress {
+                Some(part) => format!("{}%", (part * 100.).round()),
+                None => "Restarting…".to_string(),
+            };
+            Some(
+                row("mod-coming", false, &theme)
+                    .cursor_default()
+                    .child(
+                        div()
+                            .opacity(0.5)
+                            .child(picture(icon.as_deref(), 32., servers, &theme)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.muted_foreground)
+                                    .truncate()
+                                    .child(title.clone()),
+                            )
+                            .child(small("Adding…", &theme)),
+                    )
+                    .child(small(progress, &theme).flex_none()),
+            )
+        }
+        _ => None,
+    });
+    let nothing = (picked.is_empty() && coming.is_none()).then(|| {
+        div()
+            .px_3()
+            .py_1()
+            .text_color(theme.muted_foreground)
+            .child("Nothing yet")
+    });
+    let helpers_line = (!helpers.is_empty()).then(|| {
+        let names = helpers
+            .iter()
+            .map(|addon| addon.title.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        div()
+            .id("helpers")
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .tooltip(tip(names))
+            .child(
+                div().flex().flex_none().gap_1().children(
+                    helpers
+                        .iter()
+                        .take(4)
+                        .map(|addon| picture(addon.icon_url.as_deref(), 16., servers, &theme)),
+                ),
+            )
+            .child(small(
+                match helpers.len() {
+                    1 => "1 more comes with them".to_string(),
+                    n => format!("{n} more come with them"),
+                },
+                &theme,
+            ))
+    });
+    let updates = entry.mod_updates.len();
+    let update_all = (updates > 0).then(|| {
+        let projects: Vec<String> = (entry.mod_updates.iter())
+            .map(|update| update.project_id.clone())
+            .collect();
+        let name = entry.server.name.clone();
+        div().flex_none().p_2().child(
+            Button::new(
+                "update-all",
+                match updates {
+                    1 => "Update 1 mod".to_string(),
+                    n => format!("Update {n} mods"),
+                },
+            )
+            .icon(IconName::Refresh)
+            .full_width()
+            .disabled(!can_change(entry))
+            .on_click(cx.listener(move |shell, _event, _window, cx| {
+                let action = ModAction::Update {
+                    projects: projects.clone(),
+                };
+                change(shell, &name, action, cx);
+            })),
+        )
+    });
+    card(&theme)
+        .child(div().flex_none().p_2().pb_0().child(find))
+        .child(
+            div()
+                .id("mod-shelf")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_2()
+                .pb_2()
+                .child(label)
+                .children(rows)
+                .children(coming)
+                .children(nothing)
+                .children(helpers_line),
+        )
+        .children(update_all)
+}
+
+// ----- The shop -----
+
+fn shop(
+    shell: &Shell,
+    entry: &ServerEntry,
+    servers: &Servers,
+    width: f32,
+    side_by_side: bool,
+    window: &Window,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let inner = if side_by_side {
+        width - SHELF - GAP
+    } else {
+        width
+    } - 2. * 20.;
+    let columns = (((inner + 12.) / (CARD + 12.)).floor() as usize).clamp(1, 3);
+    let question = question(shell, entry, servers, cx);
+    let pills = div()
+        .flex()
+        .flex_wrap()
+        .gap_1()
+        .children(KINDS.iter().map(|(words, kind)| {
+            let kind = *kind;
+            Pill::new(SharedString::from(format!("kind-{words}")), *words)
+                .selected(shell.mods.kind == kind)
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    shell.mods.kind = kind;
+                    cx.notify();
+                }))
+        }));
+    let wanted_query = shell.mods.search.read(cx).text().trim().to_string();
+    let searching = shell
+        .mods
+        .asking
+        .as_ref()
+        .is_some_and(|(_, from)| *from == 0);
+    let results: AnyElement = match &shell.mods.shown {
+        Some(shown) if shown.failed && !searching => div()
+            .pt_6()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child("Couldn't reach Modrinth."),
+            )
+            .child(
+                Button::new("search-again", "Try again").on_click(cx.listener(
+                    |shell, _event, _window, cx| {
+                        shell.mods.shown = None;
+                        cx.notify();
+                    },
+                )),
+            )
+            .into_any_element(),
+        Some(shown) if shown.found.is_empty() && !searching => div()
+            .pt_6()
+            .flex()
+            .justify_center()
+            .text_color(theme.muted_foreground)
+            .child(if wanted_query.is_empty() {
+                "No mods of this kind for this Minecraft version yet".to_string()
+            } else {
+                format!("Nothing called \u{201c}{wanted_query}\u{201d}")
+            })
+            .into_any_element(),
+        Some(shown) => {
+            let cards: Vec<AnyElement> = shown
+                .found
+                .iter()
+                .map(|found| shop_card(shell, entry, servers, found, cx))
+                .collect();
+            let mut rows = Vec::new();
+            let mut cards = cards.into_iter().peekable();
+            while cards.peek().is_some() {
+                let mut line: Vec<AnyElement> = cards.by_ref().take(columns).collect();
+                while line.len() < columns {
+                    line.push(div().into_any_element());
+                }
+                rows.push(
+                    div().flex().gap_3().children(
+                        line.into_iter()
+                            .map(|card| div().flex_1().min_w_0().child(card)),
+                    ),
+                );
+            }
+            let more_coming = shell
+                .mods
+                .asking
+                .as_ref()
+                .is_some_and(|(_, from)| *from > 0);
+            let more = (shown.found.len() < shown.total as usize).then(|| {
+                let from = shown.found.len() as u32;
+                let wanted = shown.wanted.clone();
+                div().pt_1().flex().justify_center().child(
+                    Button::new("more-mods", if more_coming { "Loading…" } else { "More" })
+                        .disabled(more_coming || from >= 10 * PAGE_SIZE)
+                        .on_click(cx.listener(move |shell, _event, _window, cx| {
+                            ask(shell, wanted.clone(), from, cx);
+                            cx.notify();
+                        })),
+                )
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .when(searching, |results| results.opacity(0.5))
+                .children(rows)
+                .children(more)
+                .into_any_element()
+        }
+        None => div().into_any_element(),
+    };
+    card(&theme)
+        .child(
+            div()
+                .flex_none()
+                .p_5()
+                .pb_3()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children((!side_by_side).then(|| back(cx)))
+                .children(question)
+                .child(search_box(shell, window, cx))
+                .child(pills),
+        )
+        .child(
+            div()
+                .id("shop")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_5()
+                .pb_5()
+                .pt_1()
+                .child(results),
+        )
+        .into_any_element()
+}
+
+/// The search box: what you type, and a way to empty it.
+fn search_box(shell: &Shell, window: &Window, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let theme = *Theme::of(cx);
+    let input = shell.mods.search.clone();
+    let focused = input.read(cx).is_focused(window);
+    let typed = !input.read(cx).text().is_empty();
+    let ring = focus_ring(&theme);
+    let to_focus = input.clone();
+    let clear = typed.then(|| {
+        let input = input.clone();
+        Button::only_icon("clear-search", IconName::Cross, "Clear")
+            .ghost()
+            .small()
+            .on_click(move |_event, _window, cx| {
+                input.update(cx, |input, cx| input.set_text("", cx));
+            })
+    });
+    div()
+        .id("search-box")
+        .h(px(40.))
+        .pl_3()
+        .pr_1()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(theme.radius_small)
+        .border_1()
+        .border_color(if focused { theme.ring } else { theme.input })
+        .when(focused, |field| field.shadow(ring))
+        .bg(theme.background)
+        .cursor_text()
+        .on_click(move |_event, window, cx| {
+            let handle = to_focus.focus_handle(cx);
+            window.focus(&handle, cx);
+        })
+        .child(Icon::new(IconName::Search).color(theme.muted_foreground))
+        .child(div().flex_1().min_w_0().child(input))
+        .children(clear)
+}
+
+fn shop_card(
+    shell: &Shell,
+    entry: &ServerEntry,
+    servers: &Servers,
+    found: &Found,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let id = &found.project_id;
+    let inside = entry.mods.iter().any(|m| m.is(id));
+    let working = entry
+        .mod_work
+        .as_ref()
+        .filter(|work| work.action.touches(id));
+    let asked = matches!(&shell.confirm, Some(Confirm::Mods(action)) if action.touches(id));
+    let name = entry.server.name.clone();
+    let button: AnyElement = match (inside, working) {
+        (true, None) => div()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(px(12.))
+            .text_color(theme.muted_foreground)
+            .child(Icon::new(IconName::Check).color(theme.live))
+            .child("In your world")
+            .into_any_element(),
+        (_, Some(work)) => {
+            let button = Button::new(SharedString::from(format!("add-{id}")), "Adding…")
+                .small()
+                .disabled(true);
+            match work.progress {
+                Some(part) => button.progress(part),
+                None => button.busy(true),
+            }
+            .into_any_element()
+        }
+        (false, None) => {
+            let action = ModAction::Add {
+                project: found.project_id.clone(),
+                title: found.title.clone(),
+                icon: found.icon_url.clone(),
+            };
+            Button::new(SharedString::from(format!("add-{id}")), "Add")
+                .small()
+                .icon(IconName::Plus)
+                .disabled(!can_change(entry) || asked)
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    change(shell, &name, action.clone(), cx);
+                }))
+                .into_any_element()
+        }
+    };
+    let open = inside.then(|| found.project_id.clone());
+    div()
+        .id(SharedString::from(format!("card-{id}")))
+        .h_full()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .rounded(theme.radius_small)
+        .border_1()
+        .border_color(if asked { theme.ring } else { theme.border })
+        .when_some(open, |card, project| {
+            let wash = theme.hover;
+            card.cursor_pointer()
+                .hover(move |style| style.bg(wash))
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    shell.mods.open = Some(Open::Mod(project.clone()));
+                    cx.notify();
+                }))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(picture(found.icon_url.as_deref(), 44., servers, &theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(found.title.clone()),
+                        )
+                        .child(small(downloads(found.downloads), &theme)),
+                ),
+        )
+        .child(
+            div()
+                .h(px(40.))
+                .overflow_hidden()
+                .text_color(theme.muted_foreground)
+                .text_ellipsis()
+                .line_clamp(2)
+                .child(found.description.clone()),
+        )
+        .child(div().flex().justify_end().child(button))
+        .into_any_element()
+}
+
+/// The question before a change that restarts the world (or takes a mod out): the mod, who's
+/// playing, and the answer.
+fn question(
+    shell: &Shell,
+    entry: &ServerEntry,
+    servers: &Servers,
+    cx: &Context<Shell>,
+) -> Option<Div> {
+    let theme = *Theme::of(cx);
+    let Some(Confirm::Mods(action)) = &shell.confirm else {
+        return None;
+    };
+    let on = entry.takes_commands();
+    let (icon, title, yes) = match action {
+        ModAction::Add { title, icon, .. } => (
+            icon.clone(),
+            title.clone(),
+            if on { "Restart and add" } else { "Add" },
+        ),
+        ModAction::Remove { project, title } => (
+            (entry.mods.iter().find(|m| m.is(project))).and_then(|m| m.icon_url.clone()),
+            title.clone(),
+            if on { "Restart and remove" } else { "Remove" },
+        ),
+        ModAction::Update { projects } => (
+            None,
+            match projects.len() {
+                1 => "1 update".to_string(),
+                n => format!("{n} updates"),
+            },
+            if on { "Restart and update" } else { "Update" },
+        ),
+    };
+    let playing: Vec<String> = entry
+        .activity
+        .online()
+        .into_iter()
+        .map(|(name, _)| name.to_string())
+        .collect();
+    let about = match (on, playing.len()) {
+        (false, _) => "A backup is made first".to_string(),
+        (true, 0) => "Your world restarts for a moment".to_string(),
+        (true, 1) => "Your world restarts for a moment · 1 playing".to_string(),
+        (true, n) => format!("Your world restarts for a moment · {n} playing"),
+    };
+    let remove = matches!(action, ModAction::Remove { .. });
+    let (name, action) = (entry.server.name.clone(), action.clone());
+    let yes = Button::new("mods-yes", yes)
+        .map(|button| match (on, remove) {
+            (false, true) => button.danger(),
+            _ => button.primary(),
+        })
+        .on_click(cx.listener(move |shell, _event, _window, cx| {
+            shell.confirm = None;
+            let (name, action) = (name.clone(), action.clone());
+            shell
+                .servers
+                .update(cx, |servers, cx| servers.change_mods(&name, action, cx));
+        }));
+    let no = Button::new("mods-no", "Cancel")
+        .ghost()
+        .on_click(cx.listener(|shell, _event, _window, cx| {
+            shell.confirm = None;
+            cx.notify();
+        }));
+    Some(
+        div()
+            .flex_none()
+            .p_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(theme.radius_small)
+            .border_1()
+            .border_color(theme.ring)
+            .bg(theme.popover)
+            .children(icon.map(|icon| picture(Some(&icon), 40., servers, &theme)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(
+                                on.then(|| people::faces(&playing, 20., 4, &theme))
+                                    .flatten(),
+                            )
+                            .child(small(about, &theme)),
+                    ),
+            )
+            .child(no)
+            .child(yes),
+    )
+}
+
+/// The way back to the shelf, in a small window.
+fn back(cx: &Context<Shell>) -> Div {
+    div().flex().ml(px(-12.)).child(
+        Button::new("all-mods", "Mods")
+            .icon(IconName::Left)
+            .small()
+            .ghost()
+            .on_click(cx.listener(|shell, _event, _window, cx| {
+                shell.mods.open = None;
+                shell.confirm = None;
+                cx.notify();
+            })),
+    )
+}
+
+// ----- One mod -----
+
+fn mod_page(
+    shell: &Shell,
+    entry: &ServerEntry,
+    servers: &Servers,
+    addon: &Addon,
+    side_by_side: bool,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let update = entry
+        .mod_updates
+        .iter()
+        .find(|update| update.project_id == addon.project_id);
+    let needed_by: Vec<&Addon> = entry
+        .mods
+        .iter()
+        .filter(|other| other.needs.contains(&addon.project_id))
+        .collect();
+    let mut came_with: Vec<&Addon> = addon
+        .needs
+        .iter()
+        .filter_map(|need| entry.mods.iter().find(|m| m.is(need)))
+        .filter(|need| !need.picked)
+        .collect();
+    // Lists from before named a mod twice now and then.
+    let mut seen = std::collections::HashSet::new();
+    came_with.retain(|m| seen.insert(m.project_id.clone()));
+    let url = format!("https://modrinth.com/mod/{}", addon.slug);
+    let modrinth = Button::new("on-modrinth", "Modrinth")
+        .icon(IconName::Out)
+        .small()
+        .on_click(move |_event, _window, cx| cx.open_url(&url));
+    let head = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(picture(addon.icon_url.as_deref(), 64., servers, &theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(32.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(addon.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(format!("Version {}", addon.version_number)),
+                ),
+        )
+        .child(modrinth);
+    let label = |text: &'static str| {
+        div()
+            .mb_2()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.muted_foreground)
+            .child(text)
+    };
+    let chip = |other: &Addon| {
+        let project = other.project_id.clone();
+        let wash = theme.hover;
+        let ring = focus_ring(&theme);
+        div()
+            .id(SharedString::from(format!("chip-{}", other.project_id)))
+            .h(px(36.))
+            .pl_1()
+            .pr_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(theme.radius_small)
+            .bg(theme.secondary)
+            .cursor_pointer()
+            .tab_index(0)
+            .hover(move |style| style.bg(wash))
+            .focus_visible(move |style| style.shadow(ring))
+            .child(picture(other.icon_url.as_deref(), 28., servers, &theme))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(other.title.clone()),
+            )
+            .on_click(cx.listener(move |shell, _event, _window, cx| {
+                shell.mods.open = Some(Open::Mod(project.clone()));
+                shell.confirm = None;
+                cx.notify();
+            }))
+    };
+    let came = (!came_with.is_empty()).then(|| {
+        div().child(label("Came with it")).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(came_with.iter().map(|m| chip(m))),
+        )
+    });
+    let needed = (!addon.picked && !needed_by.is_empty()).then(|| {
+        div().child(label("Needed by")).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(needed_by.iter().map(|m| chip(m))),
+        )
+    });
+    let friends: Vec<String> = entry.friends.iter().map(|f| f.name.clone()).collect();
+    let players = (addon.client == Side::Required).then(|| {
+        div()
+            .child(label("Your friends need it too"))
+            .children(people::faces(&friends, 28., 6, &theme))
+            .children(friends.is_empty().then(|| {
+                div()
+                    .text_color(theme.muted_foreground)
+                    .child("In their own Minecraft")
+            }))
+    });
+    let only_players = (!addon.on_server()).then(|| {
+        div()
+            .text_color(theme.muted_foreground)
+            .child("Only in your friends' Minecraft")
+    });
+
+    // What can be done: update it, or take it out (asked first, in place).
+    let name = entry.server.name.clone();
+    let asked =
+        matches!(&shell.confirm, Some(Confirm::Mods(action)) if action.touches(&addon.project_id));
+    let working = entry
+        .mod_work
+        .as_ref()
+        .is_some_and(|work| work.action.touches(&addon.project_id));
+    let actions: AnyElement = if asked {
+        question(shell, entry, servers, cx)
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| div().into_any_element())
+    } else {
+        let update_button = update.map(|update| {
+            let (name, project) = (name.clone(), addon.project_id.clone());
+            let button = Button::new("update-mod", format!("Update to {}", update.to))
+                .icon(IconName::Refresh)
+                .disabled(!can_change(entry));
+            let button = match (working, entry.mod_work.as_ref().and_then(|w| w.progress)) {
+                (true, Some(part)) => button.progress(part),
+                (true, None) => button.busy(true),
+                _ => button,
+            };
+            button.on_click(cx.listener(move |shell, _event, _window, cx| {
+                let action = ModAction::Update {
+                    projects: vec![project.clone()],
+                };
+                change(shell, &name, action, cx);
+            }))
+        });
+        let remove = addon.picked.then(|| {
+            let action = ModAction::Remove {
+                project: addon.project_id.clone(),
+                title: addon.title.clone(),
+            };
+            let name = name.clone();
+            Button::new("remove-mod", "Remove")
+                .ghost()
+                .icon(IconName::Trash)
+                .disabled(!can_change(entry))
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    change(shell, &name, action.clone(), cx);
+                }))
+        });
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .children(update_button)
+            .children(remove)
+            .into_any_element()
+    };
+
+    card(&theme)
+        .child(
+            div()
+                .id("mod-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .children((!side_by_side).then(|| back(cx)))
+                .child(head)
+                .children((!addon.description.is_empty()).then(|| {
+                    div()
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .child(addon.description.clone())
+                }))
+                .children(only_players)
+                .children(came)
+                .children(needed)
+                .children(players),
+        )
+        .child(div().flex_none().px_6().pb_5().pt_2().child(actions))
+        .into_any_element()
+}
+
+// ----- A world that isn't Fabric -----
+
+/// Mods need Fabric: the one button that changes it (while the world is off).
+fn needs_fabric(shell: &Shell, name: &str, kind: ServerKind, cx: &Context<Shell>) -> Div {
+    let theme = *Theme::of(cx);
+    let servers = shell.servers.read(cx);
+    let entry = servers.entry(name);
+    let off = entry.is_some_and(|entry| entry.can_start() && entry.task.is_none());
+    let changing = entry.is_some_and(|entry| entry.changing_to.is_some());
+    let name = name.to_string();
+    let words = match kind {
+        ServerKind::Paper => "Paper worlds take plugins, not mods",
+        _ => "Mods need Fabric",
+    };
+    let button = (kind == ServerKind::Vanilla).then(|| {
+        let button = Button::new(
+            "to-fabric",
+            if changing {
+                "Changing…"
+            } else {
+                "Change to Fabric"
+            },
+        )
+        .primary()
+        .busy(changing)
+        .disabled(!off)
+        .on_click(cx.listener(move |shell, _event, _window, cx| {
+            let name = name.clone();
+            shell.servers.update(cx, |servers, cx| {
+                servers.change_kind(&name, ServerKind::Fabric, cx)
+            });
+        }));
+        div()
+            .id("to-fabric-tip")
+            .when(!off && !changing, |tip_box| {
+                tip_box.tooltip(tip("Stop your world first"))
+            })
+            .child(button)
+    });
+    card(&theme).child(
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .line_height(px(24.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(words),
+            )
+            .children(button),
+    )
+}

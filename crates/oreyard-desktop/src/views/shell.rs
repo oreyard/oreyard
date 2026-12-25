@@ -9,21 +9,21 @@ use gpui::{
     KeyDownEvent, ListAlignment, ListState, Subscription, Window, div, linear_color_stop,
     linear_gradient, prelude::*, px,
 };
-use oreyard_core::{FeedKind, FriendChange};
+use oreyard_core::{FeedKind, FriendChange, ServerKind};
 use oreyard_ui::{
     Button, IconName, InputEvent, InputKey, TextInput, Theme, Toast, dialog, dialog_title,
     hold_focus,
 };
 
 use crate::commands::{self, Suggestion};
-use crate::servers::{ServerEntry, Servers};
+use crate::servers::{ModAction, ServerEntry, Servers};
 use crate::views::frame::{self, Room};
 use crate::views::join_check::JoinCheck;
 use crate::views::land::{self, Scene, View, Wanted};
 use crate::views::setup::{Setup, SetupEvent};
 use crate::views::{
-    backups, camp, chat_page, console_page, delete_dialog, friends, home, pc, people, settings,
-    shelf, theme_page, time,
+    backups, camp, chat_page, console_page, delete_dialog, friends, home, mods, pc, people,
+    settings, shelf, theme_page, time,
 };
 
 /// What was copied a moment ago, so that button says "Copied".
@@ -41,18 +41,28 @@ pub enum Page {
     Console,
     Friends,
     Backups,
+    Mods,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::Home,
         Page::Friends,
         Page::Chat,
         Page::Backups,
+        Page::Mods,
         Page::Settings,
         Page::Console,
     ];
+
+    /// The pages a world of this type has: Paper worlds have no Mods (they take plugins).
+    pub fn of(kind: ServerKind) -> Vec<Page> {
+        Page::ALL
+            .into_iter()
+            .filter(|page| *page != Page::Mods || kind != ServerKind::Paper)
+            .collect()
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -61,6 +71,7 @@ impl Page {
             Page::Console => "Console",
             Page::Friends => "Friends",
             Page::Backups => "Backups",
+            Page::Mods => "Mods",
             Page::Settings => "Settings",
         }
     }
@@ -73,6 +84,8 @@ impl Page {
             Page::Console => Some("console"),
             Page::Friends => Some("friends"),
             Page::Backups => Some("backups"),
+            // The numbers aren't being extended for now.
+            Page::Mods => None,
             Page::Settings => Some("settings"),
         }
     }
@@ -91,6 +104,8 @@ pub enum Confirm {
     DisconnectDrive,
     /// Take this friend off the list?
     Remove(String),
+    /// Change these mods (restarting the world, if it's on)?
+    Mods(ModAction),
 }
 
 /// How much of the ground doesn't show on the page without a world.
@@ -138,6 +153,10 @@ pub struct Shell {
     /// "Copied" shows on the button just used for a moment after copying.
     pub(crate) copied: Option<Copied>,
     pub(crate) confirm: Option<Confirm>,
+    /// The Mods page: the search, and what's open.
+    pub(crate) mods: mods::ModsPage,
+    /// What the mods search box held, the last time it was looked at.
+    mods_typed: String,
     /// The part of the Settings tab that's open.
     pub(crate) section: settings::Section,
     /// The first-run screens (or making another server), covering the window while open.
@@ -173,6 +192,8 @@ impl Shell {
         let friend_name = cx.new(|cx| TextInput::new("Minecraft name", cx).bare());
         let motd = cx.new(|cx| TextInput::new("Come build with us!", cx));
         let title = cx.new(|cx| TextInput::new("Name", cx));
+        let mods_page = mods::ModsPage::new(cx);
+        let mods_search = mods_page.search.clone();
         let subscriptions = vec![
             // Redraw whenever the servers change.
             cx.observe(&servers, |_shell, _servers, cx| cx.notify()),
@@ -228,6 +249,29 @@ impl Shell {
                 };
                 shell.rename(text, cx);
             }),
+            // Typing in the mods search box: search once it pauses. Enter searches at once and
+            // keeps what was typed; Escape empties it.
+            cx.observe(&mods_search, |shell, input, cx| {
+                let text = input.read(cx).text().to_string();
+                if text != shell.mods_typed {
+                    shell.mods_typed = text;
+                    mods::ModsPage::typed(shell, cx);
+                }
+            }),
+            cx.subscribe(
+                &mods_search,
+                |shell, input, event: &InputEvent, cx| match event {
+                    InputEvent::Submit(text) => {
+                        input.update(cx, |input, cx| input.set_text(text.clone(), cx));
+                        shell.mods_typed = text.clone();
+                        mods::ModsPage::search_now(shell, cx);
+                    }
+                    InputEvent::Key(InputKey::Escape) => {
+                        input.update(cx, |input, cx| input.set_text("", cx));
+                    }
+                    InputEvent::Key(_) => {}
+                },
+            ),
         ];
         // Measure the PC and the servers every few seconds, for the System card. Redrawing
         // with each reading also keeps "On for 2 h 14 min" and "Playing now · 48 min" ticking.
@@ -282,6 +326,8 @@ impl Shell {
             history: Vec::new(),
             history_at: None,
             confirm: None,
+            mods: mods_page,
+            mods_typed: String::new(),
             section: settings::Section::Look,
             setup: None,
             facts: None,
@@ -679,6 +725,17 @@ impl Shell {
         self.selected = Some(name);
         self.confirm = None;
         self.home_open = None;
+        self.mods.open = None;
+        // A Paper world has no Mods page.
+        let kind = self
+            .servers
+            .read(cx)
+            .entry(self.selected.as_deref().unwrap_or_default());
+        if self.page == Page::Mods
+            && kind.is_some_and(|entry| entry.server.config.kind == ServerKind::Paper)
+        {
+            self.page = Page::Home;
+        }
         cx.notify();
     }
 
@@ -1056,6 +1113,7 @@ impl Shell {
                 Page::Console => console_page::render(self, window, cx).into_any_element(),
                 Page::Friends => friends::render(self, width, height, window, cx),
                 Page::Backups => backups::render(self, width, height, cx).into_any_element(),
+                Page::Mods => mods::render(self, width, window, cx),
                 Page::Settings => settings::render(self, width, window, cx).into_any_element(),
             };
             div()

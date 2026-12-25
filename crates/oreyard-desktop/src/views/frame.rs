@@ -271,7 +271,8 @@ pub fn bar(
     let page = shell.page;
     let knocking = !entry.door.visitors().is_empty();
     let unread = shell.unread(entry, shell.servers.read(cx).owner());
-    let pages = Page::ALL.into_iter().map(|item| {
+    let shown = Page::of(entry.server.config.kind);
+    let pages = shown.iter().copied().map(|item| {
         NavItem::new(item.label())
             .dot(item == Page::Friends && knocking && item != page)
             .count(if item == Page::Chat && item != page {
@@ -280,13 +281,13 @@ pub fn bar(
                 0
             })
     });
-    let picked = Page::ALL.iter().position(|item| *item == page).unwrap_or(0);
+    let picked = shown.iter().position(|item| *item == page).unwrap_or(0);
     let nav = Nav::new("pages", pages, picked, *sky)
         .tight(!room.wide())
         .on_pick({
             let shell = cx.entity().downgrade();
             move |index, _window, cx| {
-                let _ = shell.update(cx, |shell, cx| shell.show(Page::ALL[index], cx));
+                let _ = shell.update(cx, |shell, cx| shell.show(shown[index], cx));
             }
         });
     div()
