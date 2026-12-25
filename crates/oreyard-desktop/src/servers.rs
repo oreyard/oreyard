@@ -16,8 +16,8 @@ use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Addon, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
     FriendChange, Java, Link, Live, ModUpdate, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
-    ProcessUsage, Reach, Server, ServerEvent, ServerKind, ServerState, Stats, TunnelEvent, Tunnels,
-    TurnedAway, local_address, player_event, with_port,
+    ProcessUsage, Reach, Server, ServerEvent, ServerKind, ServerState, Shader, Stats, TunnelEvent,
+    Tunnels, TurnedAway, local_address, player_event, with_port,
 };
 use oreyard_ui::{Console, ThemeId, Tone};
 
@@ -147,6 +147,10 @@ pub struct ServerEntry {
     mod_updates_looked: Option<Instant>,
     /// The friends' pack is being saved.
     pub packing: bool,
+    /// The world's shader, for players' Minecraft (any type of world).
+    pub shader: Option<Shader>,
+    /// A shader being picked: its project id.
+    pub picking_shader: Option<String>,
 }
 
 impl ServerEntry {
@@ -437,16 +441,21 @@ impl Servers {
             .flatten()
             .map(|(host, port)| format!("{host}:{port}"));
         let kind = entry.server.config.kind.to_string();
-        let mut friends_mods = oreyard_core::mods_for_friends(&entry.mods);
-        // The ones the owner picked first: the invite page names the first few.
-        friends_mods.sort_by_key(|addon| !addon.picked);
-        let loader = (!friends_mods.is_empty())
-            .then(|| self.oreyard.as_ref()?.fabric_loader(entry.name()).ok())
-            .flatten();
-        let mods = loader.as_deref().map(|loader| {
-            let ids = friends_mods.iter().map(|m| m.version_id.as_str()).collect();
-            (loader, ids)
+        // What friends need in their own Minecraft: the world's mods, its shader.
+        let mut friends = (self.oreyard.as_ref())
+            .and_then(|oreyard| oreyard.for_friends(entry.name()).ok())
+            .filter(|friends| !friends.is_empty());
+        if let Some(friends) = friends.as_mut() {
+            // The ones the owner picked first: the invite page names the first few.
+            friends.mods.sort_by_key(|addon| !addon.picked);
+        }
+        let mods = friends.as_ref().map(|friends| {
+            let ids = friends.mods.iter().map(|m| m.version_id.as_str()).collect();
+            (friends.loader.as_str(), ids)
         });
+        let shader = (friends.as_ref())
+            .and_then(|friends| friends.shader.as_ref())
+            .map(|shader| shader.version_id.as_str());
         let invite = Invite {
             world: entry.server.title(),
             version: &entry.server.config.version,
@@ -456,6 +465,7 @@ impl Servers {
             from: self.owner(),
             bought_only: entry.checks_accounts(),
             mods,
+            shader,
         };
         Some(invite.message())
     }
@@ -806,6 +816,8 @@ impl Servers {
                     mod_updates: Vec::new(),
                     mod_updates_looked: None,
                     packing: false,
+                    shader: None,
+                    picking_shader: None,
                 },
             };
             if !entry.is_ours() {
@@ -2131,6 +2143,7 @@ fn read_files(oreyard: &Oreyard, entry: &mut ServerEntry) {
     entry.whitelist_on = oreyard.whitelist_on(&name);
     entry.backups = oreyard.backups(&name).unwrap_or_default();
     entry.mods = oreyard.mods(&name).unwrap_or_default();
+    entry.shader = oreyard.shader(&name).ok().flatten();
     entry.icon = oreyard
         .server_icon(&name)
         .and_then(|path| std::fs::read(path).ok())
