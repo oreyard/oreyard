@@ -17,6 +17,8 @@ use super::{Next, Servers, Task, sentence};
 
 /// Updates are looked for at most this often, while the Mods page is open.
 const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
+/// After a look that failed (no internet), the next one is this much later.
+const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
 /// A change to a world's mods.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,8 +315,12 @@ impl Servers {
                     };
                     match result {
                         Ok(updates) => entry.mod_updates = updates,
-                        // Without internet: try again the next time the page opens.
-                        Err(_) => entry.mod_updates_looked = None,
+                        // Without internet: again in a minute (the page is drawn far more
+                        // often, and a failure draws it again).
+                        Err(_) => {
+                            entry.mod_updates_looked = Instant::now()
+                                .checked_sub(LOOK_FOR_UPDATES_EVERY - LOOK_AGAIN_AFTER)
+                        }
                     }
                     cx.notify();
                 });
