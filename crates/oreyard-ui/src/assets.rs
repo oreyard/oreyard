@@ -14,6 +14,14 @@ const JETBRAINS_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono.ttf"
 const FILES: &[(&str, &[u8])] = &[
     ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
     (
+        "icons/compass.svg",
+        include_bytes!("../assets/icons/compass.svg"),
+    ),
+    (
+        "icons/search.svg",
+        include_bytes!("../assets/icons/search.svg"),
+    ),
+    (
         "icons/cloud.svg",
         include_bytes!("../assets/icons/cloud.svg"),
     ),
