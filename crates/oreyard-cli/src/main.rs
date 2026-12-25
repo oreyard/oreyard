@@ -10,8 +10,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use dialoguer::{Confirm, Input, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use oreyard_core::{
-    BackupKind, Catalog, Java, JavaSource, NewServerOptions, Oreyard, PlayerEvent, Server,
-    ServerEvent, ServerKind, ServerState, player_event,
+    Addon, BackupKind, Catalog, Java, JavaSource, ModChange, Modrinth, NewServerOptions, Oreyard,
+    PlayerEvent, Server, ServerEvent, ServerKind, ServerState, player_event,
 };
 
 /// Prints a line, like `println!`, but never crashes when nobody reads the output any more.
@@ -106,6 +106,55 @@ enum Command {
         #[arg(long, short)]
         yes: bool,
     },
+
+    /// Fabric mods from Modrinth: list, search, add, remove, update
+    Mods {
+        #[command(subcommand)]
+        action: ModsCommand,
+    },
+}
+
+/// `oreyard mods <action>`. Changes need the server to be stopped; they count from its next start.
+#[derive(Subcommand)]
+enum ModsCommand {
+    /// Show the mods Oreyard put in a server
+    List {
+        /// The server's name
+        name: String,
+    },
+
+    /// Search Modrinth for Fabric mods for the server's Minecraft version
+    Search {
+        /// The server's name
+        name: String,
+
+        /// What to look for (nothing: the most downloaded)
+        query: Vec<String>,
+    },
+
+    /// Add a mod, with the mods it needs. The world is backed up first
+    Add {
+        /// The server's name
+        name: String,
+
+        /// The mod's name on Modrinth, as `oreyard mods search` shows it, e.g. sodium
+        r#mod: String,
+    },
+
+    /// Remove a mod, and the mods that were only there for it
+    Remove {
+        /// The server's name
+        name: String,
+
+        /// The mod's name on Modrinth, as `oreyard mods list` shows it
+        r#mod: String,
+    },
+
+    /// Update every mod that has a newer version
+    Update {
+        /// The server's name
+        name: String,
+    },
 }
 
 /// The `--type` values. Kept here so the core doesn't depend on clap.
@@ -156,6 +205,7 @@ fn main() -> ExitCode {
             with_backups,
             yes,
         } => delete(&name, with_backups, yes),
+        Command::Mods { action } => mods(action),
     };
 
     // Every command returns a `Result`. Errors end up here, once, as a message and exit code 1.
@@ -597,6 +647,145 @@ fn ensure_java(oreyard: &Oreyard, catalog: &Catalog, needed: u32) -> Result<Java
     });
     looking.finish_and_clear();
     java
+}
+
+fn mods(action: ModsCommand) -> Result<()> {
+    let oreyard = Oreyard::from_env()?;
+    let modrinth = Modrinth::new();
+    match action {
+        ModsCommand::List { name } => {
+            let mods = oreyard.mods(&name)?;
+            if mods.is_empty() {
+                out!(
+                    "\"{name}\" has no mods from Oreyard yet. Find some with `oreyard mods search {name}`."
+                );
+                return Ok(());
+            }
+            out!("Mods in \"{name}\":");
+            for addon in &mods {
+                out!("  {}", describe_mod(addon));
+            }
+        }
+        ModsCommand::Search { name, query } => {
+            let version = oreyard.server(&name)?.config.version;
+            let query = query.join(" ");
+            let page = with_spinner("Searching Modrinth", || {
+                modrinth.search(&query, &version, 0)
+            })?;
+            if page.found.is_empty() {
+                out!("No Fabric mods for Minecraft {version} match \"{query}\".");
+                return Ok(());
+            }
+            out!(
+                "{} of {} Fabric mods for Minecraft {version}:",
+                page.found.len(),
+                page.total
+            );
+            for found in &page.found {
+                out!(
+                    "  {}  ({}, {} downloads)",
+                    found.slug,
+                    found.title,
+                    human_count(found.downloads)
+                );
+                if !found.description.is_empty() {
+                    out!("      {}", found.description);
+                }
+            }
+            out!("Add one with `oreyard mods add {name} <name>`.");
+        }
+        ModsCommand::Add { name, r#mod } => {
+            let change = change_mods(&r#mod, |on_progress| {
+                oreyard.add_mod(&name, &r#mod, &modrinth, on_progress)
+            })?;
+            if change.added.is_empty() {
+                out!("{} is in already.", r#mod);
+            }
+            report(&change);
+        }
+        ModsCommand::Remove { name, r#mod } => {
+            let change = oreyard.remove_mod(&name, &r#mod)?;
+            if change.removed.is_empty() {
+                out!("{} isn't one of the mods Oreyard put in.", r#mod);
+            }
+            report(&change);
+        }
+        ModsCommand::Update { name } => {
+            let updates = with_spinner("Looking for updates", || {
+                oreyard.mod_updates(&name, &modrinth)
+            })?;
+            if updates.is_empty() {
+                out!("Every mod is up to date.");
+                return Ok(());
+            }
+            let projects: Vec<String> = updates.iter().map(|u| u.project_id.clone()).collect();
+            let change = change_mods("the updates", |on_progress| {
+                oreyard.update_mods(&name, &projects, &modrinth, on_progress)
+            })?;
+            report(&change);
+        }
+    }
+    Ok(())
+}
+
+/// Runs a change that downloads, with a progress bar once the download starts.
+fn change_mods(
+    label: &str,
+    work: impl FnOnce(&mut dyn FnMut(u64, u64)) -> oreyard_core::Result<ModChange>,
+) -> Result<ModChange> {
+    let spinner = spinner("Asking Modrinth");
+    let mut bar: Option<ProgressBar> = None;
+    let mut on_progress = |done: u64, total: u64| {
+        let bar = bar.get_or_insert_with(|| {
+            spinner.finish_and_clear();
+            download_bar(total, label).unwrap_or_else(|_| ProgressBar::new(total))
+        });
+        bar.set_position(done);
+    };
+    let result = work(&mut on_progress);
+    spinner.finish_and_clear();
+    if let Some(bar) = bar {
+        bar.finish_and_clear();
+    }
+    Ok(result?)
+}
+
+fn report(change: &ModChange) {
+    if let Some(backup) = &change.backup {
+        out!("Backed up the world first: {}", backup.file_name);
+    }
+    for addon in &change.added {
+        out!("Added: {}", describe_mod(addon));
+    }
+    for addon in &change.updated {
+        out!("Updated: {}", describe_mod(addon));
+    }
+    for addon in &change.removed {
+        out!("Removed: {} ({})", addon.title, addon.slug);
+    }
+    if change != &ModChange::default() {
+        out!("It counts from the server's next start.");
+    }
+}
+
+fn describe_mod(addon: &Addon) -> String {
+    let mut text = format!("{} {}  ({})", addon.title, addon.version_number, addon.slug);
+    if !addon.picked {
+        text.push_str(", needed by another mod");
+    }
+    if !addon.on_server() {
+        text.push_str(", for players' Minecraft only");
+    }
+    text
+}
+
+/// 40154570 as "40.2M".
+fn human_count(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", count as f64 / 1e3),
+        _ => format!("{:.1}M", count as f64 / 1e6),
+    }
 }
 
 /// A progress bar for a download of `size` bytes.
