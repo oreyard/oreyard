@@ -43,7 +43,7 @@ impl Modrinth {
     /// needs.
     fn shader(&self, project: &str, game: &str) -> Result<Shader> {
         let version = self
-            .best_version_for(project, game, SHADER_LOADER)?
+            .best_version_for(project, game, &[SHADER_LOADER])?
             .ok_or_else(|| Error::NoShaderVersion {
                 title: self.title_of(project),
                 version: game.to_string(),
@@ -116,6 +116,7 @@ impl Modrinth {
                     .best_version(&project, game)?
                     .ok_or_else(|| Error::NoModVersion {
                         title: self.title_of(&project),
+                        loader: "Fabric",
                         version: game.to_string(),
                     })?,
             };
@@ -138,7 +139,7 @@ impl Modrinth {
                 picked: false,
             });
         }
-        let mut with = addons_for(self, planned)?;
+        let mut with = addons_for(self, planned, Flavor::Mods)?;
         let ids: HashSet<String> = with.iter().map(|a| a.project_id.clone()).collect();
         for addon in &mut with {
             // Only in players' Minecraft, whatever the mod says.

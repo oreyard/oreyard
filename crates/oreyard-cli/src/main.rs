@@ -10,8 +10,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use dialoguer::{Confirm, Input, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use oreyard_core::{
-    Addon, BackupKind, Catalog, Java, JavaSource, ModChange, Modrinth, NewServerOptions, Oreyard,
-    PACK_EXTENSION, PlayerEvent, Server, ServerEvent, ServerKind, ServerState, player_event,
+    Addon, BackupKind, Catalog, Flavor, Java, JavaSource, ModChange, Modrinth, NewServerOptions,
+    Oreyard, PACK_EXTENSION, PlayerEvent, Server, ServerEvent, ServerKind, ServerState,
+    player_event,
 };
 
 /// Prints a line, like `println!`, but never crashes when nobody reads the output any more.
@@ -107,7 +108,8 @@ enum Command {
         yes: bool,
     },
 
-    /// Fabric mods and shaders from Modrinth: list, search, add, remove, update, pick a shader
+    /// Fabric mods, Paper plugins and shaders from Modrinth: list, search, add, remove, update,
+    /// pick a shader
     Mods {
         #[command(subcommand)]
         action: ModsCommand,
@@ -123,7 +125,7 @@ enum ModsCommand {
         name: String,
     },
 
-    /// Search Modrinth for Fabric mods for the server's Minecraft version
+    /// Search Modrinth for Fabric mods (or Paper plugins) for the server's Minecraft version
     Search {
         /// The server's name
         name: String,
@@ -689,29 +691,38 @@ fn mods(action: ModsCommand) -> Result<()> {
     match action {
         ModsCommand::List { name } => {
             let mods = oreyard.mods(&name)?;
+            let what = what_it_takes(&oreyard, &name)?;
             if mods.is_empty() {
                 out!(
-                    "\"{name}\" has no mods from Oreyard yet. Find some with `oreyard mods search {name}`."
+                    "\"{name}\" has no {what} from Oreyard yet. Find some with `oreyard mods search {name}`."
                 );
                 return Ok(());
             }
-            out!("Mods in \"{name}\":");
+            out!("{} in \"{name}\":", capitalized(what));
             for addon in &mods {
                 out!("  {}", describe_mod(addon));
             }
         }
         ModsCommand::Search { name, query } => {
-            let version = oreyard.server(&name)?.config.version;
+            let config = oreyard.server(&name)?.config;
+            let version = config.version;
             let query = query.join(" ");
-            let page = with_spinner("Searching Modrinth", || {
-                modrinth.search(&query, &version, None, 0)
+            let plugins = Flavor::of(config.kind) == Some(Flavor::Plugins);
+            let what = if plugins {
+                "Paper plugins"
+            } else {
+                "Fabric mods"
+            };
+            let page = with_spinner("Searching Modrinth", || match plugins {
+                true => modrinth.search_plugins(&query, &version, None, 0),
+                false => modrinth.search(&query, &version, None, 0),
             })?;
             if page.found.is_empty() {
-                out!("No Fabric mods for Minecraft {version} match \"{query}\".");
+                out!("No {what} for Minecraft {version} match \"{query}\".");
                 return Ok(());
             }
             out!(
-                "{} of {} Fabric mods for Minecraft {version}:",
+                "{} of {} {what} for Minecraft {version}:",
                 page.found.len(),
                 page.total
             );
@@ -849,6 +860,22 @@ fn mods(action: ModsCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// "plugins" for a Paper server, "mods" otherwise.
+fn what_it_takes(oreyard: &Oreyard, name: &str) -> Result<&'static str> {
+    Ok(match Flavor::of(oreyard.server(name)?.config.kind) {
+        Some(Flavor::Plugins) => "plugins",
+        _ => "mods",
+    })
+}
+
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
 }
 
 /// Runs a change that downloads, with a progress bar once the download starts.

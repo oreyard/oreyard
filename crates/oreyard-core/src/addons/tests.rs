@@ -73,6 +73,21 @@ fn projects() -> Value {
         project(IRIS, "iris", "Iris Shaders", "required", "unsupported"),
         // Says the server may have it: Oreyard keeps it for players anyway.
         project("SODIUM", "sodium", "Sodium", "required", "optional"),
+        project("PLG", "chunky", "Chunky", "optional", "required"),
+        project(
+            "PLIB",
+            "plugin-lib",
+            "Plugin Lib",
+            "unsupported",
+            "required"
+        ),
+        project(
+            "FONLY",
+            "fabric-only",
+            "Fabric Only",
+            "required",
+            "required"
+        ),
         project(
             "SHD",
             "complementary-reimagined",
@@ -250,6 +265,31 @@ impl Fake {
                 {"project_id": "SODIUM", "version_id": "sod1", "dependency_type": "required"},
             ]);
         }
+        let paper = |project, id, number, date, needs| Made {
+            project,
+            id,
+            number,
+            kind: "release",
+            date,
+            game: GAME,
+            needs,
+            clashes: &[],
+        };
+        fake.add_for(
+            paper("PLG", "plg1", "1.4", "2026-12-01T00:00:00Z", &["PLIB"]),
+            &["paper", "folia"],
+        );
+        // Newer, but for Fabric: not for a Paper world.
+        fake.add(paper("PLG", "plg2", "1.5", "2026-12-09T00:00:00Z", &[]));
+        fake.add_for(
+            paper("PLIB", "plib1", "2.0", "2026-12-01T00:00:00Z", &[]),
+            &["bukkit", "spigot"],
+        );
+        // Only for a loader Paper doesn't run.
+        fake.add_for(
+            paper("FONLY", "fon1", "1.0", "2026-12-01T00:00:00Z", &[]),
+            &["folia"],
+        );
         fake.add_shader("shd1", "r5.10", "2026-11-01T00:00:00Z");
         fake.add_shader("shd2", "r5.10.1", "2026-12-01T00:00:00Z");
         let state = fake.state.clone();
@@ -265,8 +305,13 @@ impl Fake {
         fake
     }
 
-    /// Puts a made-up version on the stand-in, with a file made up for it.
+    /// Puts a made-up Fabric version on the stand-in, with a file made up for it.
     fn add(&self, made: Made) {
+        self.add_for(made, &["fabric"]);
+    }
+
+    /// Puts a made-up version for these loaders on the stand-in.
+    fn add_for(&self, made: Made, loaders: &[&str]) {
         let file_name = format!("{}-{}.jar", made.project.to_lowercase(), made.id);
         let bytes = format!("pretend jar {}", made.id).into_bytes();
         let sha512 = hex::encode(sha2::Sha512::digest(&bytes));
@@ -281,7 +326,7 @@ impl Fake {
         let version = json!({
             "id": made.id, "project_id": made.project, "version_number": made.number,
             "version_type": made.kind, "date_published": made.date,
-            "game_versions": [made.game], "loaders": ["fabric"],
+            "game_versions": [made.game], "loaders": loaders,
             "files": [{
                 "hashes": {"sha512": sha512, "sha1": "0123456789abcdef0123456789abcdef01234567"},
                 "url": format!("{}/files/{file_name}", self.base),
@@ -590,7 +635,7 @@ fn a_mod_without_this_minecraft_version_says_so() {
         .add_mod("modded", "OLD", &fake.modrinth(), |_, _| {})
         .unwrap_err();
     assert!(
-        matches!(&error, Error::NoModVersion { title, version } if title == "Old Mod" && version == GAME),
+        matches!(&error, Error::NoModVersion { title, loader: "Fabric", version } if title == "Old Mod" && version == GAME),
         "{error:?}"
     );
     assert!(files_in_mods(&dir).is_empty());
@@ -661,7 +706,7 @@ fn a_newer_release_is_offered_and_put_in() {
 }
 
 #[test]
-fn only_fabric_servers_take_mods() {
+fn vanilla_servers_take_no_mods() {
     let fake = Fake::start();
     let temp = tempfile::tempdir().unwrap();
     let oreyard = Oreyard::at(temp.path());
@@ -1116,4 +1161,134 @@ fn live_modrinth_gives_a_real_shader() {
     let slugs: Vec<&str> = shader.with.iter().map(|a| a.slug.as_str()).collect();
     assert_eq!(slugs, ["iris", "sodium"]);
     assert!(!shader.loader.is_empty());
+}
+
+/// A Paper server on the stand-in's Minecraft, called "paper".
+fn paper_server() -> (tempfile::TempDir, Oreyard, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let oreyard = Oreyard::at(temp.path());
+    let dir = oreyard.create_test_server("paper").unwrap();
+    ServerConfig {
+        kind: ServerKind::Paper,
+        version: GAME.to_string(),
+        memory_mb: 2048,
+        java: 25,
+        title: None,
+        backups: Default::default(),
+    }
+    .save(&dir.join(CONFIG_FILE))
+    .unwrap();
+    (temp, oreyard, dir)
+}
+
+fn files_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_plugin_goes_in_plugins_with_what_it_needs_and_no_fabric_api() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = paper_server();
+    let modrinth = fake.modrinth();
+    let change = oreyard
+        .add_mod("paper", "chunky", &modrinth, |_, _| {})
+        .unwrap();
+    assert_eq!(ids(&change.added), ["PLG", "PLIB"]);
+    // The Paper one, not the newer Fabric one.
+    assert_eq!(change.added[0].version_id, "plg1");
+    assert_eq!(change.added[0].needs, ["PLIB"]);
+    assert!(change.added[1].needs.is_empty());
+    assert_eq!(
+        files_in(&dir.join(PLUGINS_DIR)),
+        ["plg-plg1.jar", "plib-plib1.jar"]
+    );
+    assert!(!dir.join(MODS_DIR).exists());
+    assert!(oreyard.mod_updates("paper", &modrinth).unwrap().is_empty());
+
+    oreyard.remove_mod("paper", "PLG").unwrap();
+    assert!(files_in(&dir.join(PLUGINS_DIR)).is_empty());
+    assert!(oreyard.mods("paper").unwrap().is_empty());
+}
+
+#[test]
+fn a_plugin_without_a_paper_version_says_so() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = paper_server();
+    let error = oreyard
+        .add_mod("paper", "FONLY", &fake.modrinth(), |_, _| {})
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            Error::NoModVersion {
+                loader: "Paper",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        format!("Fabric Only has no Paper version for Minecraft {GAME} yet")
+    );
+}
+
+#[test]
+fn search_finds_plugins_paper_runs_that_friends_need_nothing_for() {
+    let fake = Fake::start();
+    let page = fake
+        .modrinth()
+        .search_plugins("", GAME, Some("economy"), 0)
+        .unwrap();
+    // The stand-in's one result says players need it: left out, whatever the search thought.
+    assert!(page.found.is_empty());
+    assert_eq!(
+        last_facets(&fake),
+        [
+            vec!["project_type:plugin".to_string()],
+            vec![
+                "categories:paper".to_string(),
+                "categories:spigot".to_string(),
+                "categories:bukkit".to_string()
+            ],
+            vec![format!("versions:{GAME}")],
+            vec!["server_side!=unsupported".to_string()],
+            vec!["client_side!=required".to_string()],
+            vec!["categories!=library".to_string()],
+            vec!["categories:economy".to_string()],
+        ]
+    );
+}
+
+/// Against the real Modrinth: a real plugin into a pretend Paper server.
+#[test]
+#[ignore = "talks to modrinth.com"]
+fn live_modrinth_puts_in_a_real_plugin() {
+    let (_temp, oreyard, dir) = paper_server();
+    let modrinth = Modrinth::new();
+    let page = modrinth.search_plugins("chunky", GAME, None, 0).unwrap();
+    let chunky = page
+        .found
+        .iter()
+        .find(|f| f.slug == "chunky")
+        .expect("Chunky is found");
+    let change = oreyard
+        .add_mod("paper", &chunky.project_id, &modrinth, |_, _| {})
+        .unwrap();
+    assert!(!change.added.iter().any(|a| a.project_id == FABRIC_API));
+    let files = files_in(&dir.join(PLUGINS_DIR));
+    assert_eq!(files.len(), change.added.len(), "{files:?}");
+    assert!(
+        files.iter().any(|f| f.to_lowercase().contains("chunky")),
+        "{files:?}"
+    );
 }

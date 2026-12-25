@@ -128,6 +128,11 @@ every mod that runs in players' Minecraft. Friends open it in the
 [Modrinth App](https://modrinth.com/app) or [Prism Launcher](https://prismlauncher.org), which
 download it all from Modrinth.
 
+Paper servers take plugins the same way: `oreyard mods search survival` finds Paper (and Spigot and
+Bukkit) plugins for its Minecraft version, and `oreyard mods add survival luckperms` puts one in
+`plugins/` with the plugins it needs. Friends need nothing for them, so search leaves out plugins that
+need a mod in players' Minecraft.
+
 A world can also have a shader, which changes how it looks in players' Minecraft (light, shadows,
 water). `oreyard mods shaders survival` finds them, `oreyard mods shader survival
 complementary-reimagined` picks one. The server doesn't change: the shader goes in the friends' pack
