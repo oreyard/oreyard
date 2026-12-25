@@ -102,6 +102,26 @@ Older automatic backups are thinned out: the three newest and everything from th
 stay, then the last one of each day until `keep_for` runs out. Backups you make yourself are never
 removed.
 
+### Mods
+
+Fabric servers (`--type fabric`) take mods from [Modrinth](https://modrinth.com), by the mod's
+name there:
+
+```sh
+oreyard mods search survival biomes        # Fabric mods for the server's Minecraft version
+oreyard mods add survival biomes-o-plenty  # with the mods it needs, and Fabric API
+oreyard mods list survival
+oreyard mods update survival
+oreyard mods remove survival biomes-o-plenty   # and what was only there for it
+```
+
+The server must be stopped; changes count from its next start. Every file is checked against
+Modrinth's SHA-512 before it goes in `mods/`, and the world is backed up first (unless the newest
+backup already holds it as it is). Oreyard takes the newest release or beta made for the server's
+Minecraft version. What it put in is listed in the server's `oreyard-addons.json`; mods you put in
+`mods/` yourself are left alone. Mods that only run in players' Minecraft (like Sodium) are listed but
+not put in the server.
+
 ### Offline mode
 
 `oreyard new <name> --offline` sets `online-mode=false`, so players without a bought Minecraft
@@ -118,6 +138,7 @@ whitelist add <name>
 ```
 ~/.local/share/oreyard/
 ├── servers/<name>/   the server's files, plus oreyard.toml (type, version, memory, Java)
+│                     and oreyard-addons.json (the mods Oreyard put in)
 ├── backups/<name>/   dated backups
 ├── java/<version>/   Java that Oreyard downloaded itself
 ├── faces/            players' faces, for the app
