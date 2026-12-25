@@ -38,7 +38,8 @@ use std::path::{Path, PathBuf};
 pub use activity::{Activity, FeedItem, FeedKind, PlayerRecord, Run, Timestamp};
 pub use addons::{
     ADDONS_FILE, Addon, DATAPACKS_DIR, FABRIC_API, Flavor, Found, IRIS, MODS_DIR, ModChange,
-    ModUpdate, Modrinth, PAGE_SIZE, PLUGINS_DIR, SHADERPACKS_DIR, SearchPage, Shader, Shelf, Side,
+    ModUpdate, Modrinth, PAGE_SIZE, PLUGINS_DIR, ResourcePack, SHADERPACKS_DIR, SearchPage, Shader,
+    Shelf, Side,
 };
 pub use backup::{
     AfterStop, Backup, BackupKind, BackupRules, KeepFor, Restored, STOP_BACKUPS_ALWAYS_KEPT,

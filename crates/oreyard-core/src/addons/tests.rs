@@ -1412,9 +1412,88 @@ fn a_level_name_that_leaves_the_folder_is_refused() {
 }
 
 #[test]
-fn search_finds_data_packs() {
+fn a_resource_pack_is_offered_through_server_properties() {
     let fake = Fake::start();
-    fake.modrinth().search_datapacks("", GAME, 0).unwrap();
+    let (_temp, oreyard, dir) = vanilla_server();
+    fs::write(dir.join("server.properties"), "motd=hi\n").unwrap();
+    let modrinth = fake.modrinth();
+    let pack = oreyard
+        .set_resource_pack("plain", "low-on-fire", &modrinth)
+        .unwrap();
+    assert_eq!(pack.pack.version_id, "rp1");
+    assert_eq!(pack.game, GAME);
+    let url = format!("{}/files/rp-rp1.zip", fake.base);
+    assert_eq!(oreyard.server_property("plain", "resource-pack"), Some(url));
+    assert_eq!(
+        oreyard
+            .server_property("plain", "resource-pack-sha1")
+            .as_deref(),
+        Some("0123456789abcdef0123456789abcdef01234567")
+    );
+    assert_eq!(
+        oreyard.server_property("plain", "motd").as_deref(),
+        Some("hi")
+    );
+    assert_eq!(
+        oreyard
+            .server_property("plain", "resource-pack-id")
+            .as_deref(),
+        Some("01234567-89ab-5def-8123-456789abcdef")
+    );
+    assert_eq!(oreyard.resource_pack("plain").unwrap(), Some(pack));
+    // Nothing is downloaded into the server.
+    assert!(!dir.join(INCOMING_DIR).exists());
+
+    oreyard.remove_resource_pack("plain").unwrap();
+    assert_eq!(
+        oreyard.server_property("plain", "resource-pack").as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        oreyard
+            .server_property("plain", "resource-pack-sha1")
+            .as_deref(),
+        Some("")
+    );
+    assert_eq!(oreyard.resource_pack("plain").unwrap(), None);
+}
+
+#[test]
+fn a_pack_set_by_hand_since_is_left_alone() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = vanilla_server();
+    oreyard
+        .set_resource_pack("plain", "RP", &fake.modrinth())
+        .unwrap();
+    oreyard
+        .set_server_property("plain", "resource-pack", "https://example.com/mine.zip")
+        .unwrap();
+    oreyard.remove_resource_pack("plain").unwrap();
+    assert_eq!(
+        oreyard.server_property("plain", "resource-pack").as_deref(),
+        Some("https://example.com/mine.zip")
+    );
+}
+
+#[test]
+fn a_resource_pack_that_needs_mods_is_refused() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = vanilla_server();
+    let error = oreyard
+        .set_resource_pack("plain", "RPM", &fake.modrinth())
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Fresh Moves needs mods in players' Minecraft, so it can't be the world's resource pack"
+    );
+    assert_eq!(oreyard.server_property("plain", "resource-pack"), None);
+}
+
+#[test]
+fn search_finds_data_packs_and_plain_resource_packs() {
+    let fake = Fake::start();
+    let modrinth = fake.modrinth();
+    modrinth.search_datapacks("", GAME, 0).unwrap();
     assert_eq!(
         last_facets(&fake)[0..2],
         [
@@ -1422,4 +1501,38 @@ fn search_finds_data_packs() {
             vec![format!("versions:{GAME}")],
         ]
     );
+    modrinth.search_resource_packs("", GAME, 0).unwrap();
+    assert_eq!(
+        last_facets(&fake),
+        [
+            vec!["project_type:resourcepack".to_string()],
+            vec![format!("versions:{GAME}")],
+            vec!["categories!=modded".to_string()],
+        ]
+    );
+}
+
+/// Against the real Modrinth: a real data pack and resource pack for a pretend world.
+#[test]
+#[ignore = "talks to modrinth.com"]
+fn live_modrinth_gives_a_real_data_pack_and_resource_pack() {
+    let (_temp, oreyard, dir) = vanilla_server();
+    let modrinth = Modrinth::new();
+    let found = modrinth.search_datapacks("terralith", GAME, 0).unwrap();
+    assert!(found.found.iter().any(|f| f.slug == "terralith"));
+    oreyard
+        .add_to("plain", Shelf::DataPacks, "terralith", &modrinth, |_, _| {})
+        .unwrap();
+    let files = files_in(&dir.join("world").join(DATAPACKS_DIR));
+    assert!(
+        files
+            .iter()
+            .any(|f| f.starts_with("Terralith") && f.ends_with(".zip")),
+        "{files:?}"
+    );
+    let pack = oreyard
+        .set_resource_pack("plain", "low-on-fire", &modrinth)
+        .unwrap();
+    assert!(pack.pack.url.starts_with("https://cdn.modrinth.com/"));
+    assert_eq!(pack.pack.sha1.len(), 40);
 }

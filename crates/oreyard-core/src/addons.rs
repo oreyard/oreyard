@@ -2,7 +2,7 @@
 //! finding them, putting them in with what they need, updating them and taking them out again.
 //! Plugins work the same way as mods (the same list, the same functions), into `plugins/`
 //! instead of `mods/`; data packs have a list of their own ([`Shelf::DataPacks`]) and go in the
-//! world's own `datapacks/` folder.
+//! world's own `datapacks/` folder. A world's resource pack is in `addons/resource_pack.rs`.
 //!
 //! What Oreyard put in is listed in `oreyard-addons.json` in the server's folder. Files someone
 //! put in `mods/` or `plugins/` by hand are left alone. Every change is refused while the server runs (Java
@@ -573,6 +573,9 @@ struct AddonList {
     mods: Vec<Addon>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     datapacks: Vec<Addon>,
+    /// The world's resource pack, offered to players when they join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource_pack: Option<ResourcePack>,
     /// The world's shader, for players' Minecraft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shader: Option<Shader>,
@@ -1190,6 +1193,9 @@ fn encode(value: &str) -> String {
 
 mod shaders;
 pub use shaders::{IRIS, SHADERPACKS_DIR, Shader};
+
+mod resource_pack;
+pub use resource_pack::ResourcePack;
 
 #[cfg(test)]
 mod tests;
