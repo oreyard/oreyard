@@ -1245,9 +1245,12 @@ fn a_plugin_without_a_paper_version_says_so() {
 #[test]
 fn search_finds_plugins_paper_runs_that_friends_need_nothing_for() {
     let fake = Fake::start();
-    fake.modrinth()
+    let page = fake
+        .modrinth()
         .search_plugins("", GAME, Some("economy"), 0)
         .unwrap();
+    // The stand-in's one result says players need it: left out, whatever the search thought.
+    assert!(page.found.is_empty());
     assert_eq!(
         last_facets(&fake),
         [

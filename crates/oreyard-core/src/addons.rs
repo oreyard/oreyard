@@ -338,7 +338,11 @@ impl Modrinth {
                 .expect("a list")
                 .push(serde_json::json!([format!("categories:{kind}")]));
         }
-        self.search_with(query, &facets, offset)
+        let mut page = self.search_with(query, &facets, offset)?;
+        // Modrinth's search doesn't always know a project needs players' Minecraft (seen with
+        // Emotecraft, 2026-12-25), but each result says it.
+        page.found.retain(|found| found.client != Side::Required);
+        Ok(page)
     }
 
     /// The version of `project` to put in a Fabric world on Minecraft `game` (see [`best_of`]).
