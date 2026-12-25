@@ -228,7 +228,7 @@ impl Fake {
             "version_type": made.kind, "date_published": made.date,
             "game_versions": [made.game], "loaders": ["fabric"],
             "files": [{
-                "hashes": {"sha512": sha512, "sha1": "unused"},
+                "hashes": {"sha512": sha512, "sha1": "0123456789abcdef0123456789abcdef01234567"},
                 "url": format!("{}/files/{file_name}", self.base),
                 "filename": file_name, "primary": true, "size": bytes.len(),
             }],
@@ -623,6 +623,7 @@ fn files_oreyard_wont_download() {
     let file = |name: &str, url: &str, sha512: &str| ModFile {
         hashes: Hashes {
             sha512: sha512.to_string(),
+            sha1: String::new(),
         },
         url: url.to_string(),
         filename: name.to_string(),
@@ -849,4 +850,18 @@ fn fabric_api_is_needed_only_once() {
     let mods = oreyard.mods("modded").unwrap();
     let way = mods.iter().find(|m| m.is("WAY")).unwrap();
     assert_eq!(way.needs, [FABRIC_API, "LIB"]);
+}
+
+#[test]
+fn a_mod_keeps_its_sha1_for_the_friends_pack() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = fabric_server(true);
+    oreyard
+        .add_mod("modded", "BOP", &fake.modrinth(), |_, _| {})
+        .unwrap();
+    let mods = oreyard.mods("modded").unwrap();
+    assert!(
+        mods.iter()
+            .all(|m| m.sha1 == "0123456789abcdef0123456789abcdef01234567")
+    );
 }

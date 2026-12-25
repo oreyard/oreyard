@@ -99,6 +99,9 @@ pub struct Addon {
     /// Where the file comes from: the friends' pack downloads it from here too.
     pub url: String,
     pub sha512: String,
+    /// Its SHA-1 too: a modpack file lists both. Empty in lists from before it was kept.
+    #[serde(default)]
+    pub sha1: String,
     pub size: u64,
     pub client: Side,
     pub server: Side,
@@ -262,6 +265,17 @@ impl Modrinth {
         self.catalog.get_json(&format!("{}/version/{id}", self.api))
     }
 
+    /// The SHA-1 of one file of a version, for mods put in before Oreyard kept it.
+    pub(crate) fn sha1_of(&self, version_id: &str, file_name: &str) -> Result<Option<String>> {
+        let version = self.version(version_id)?;
+        Ok(version
+            .files
+            .into_iter()
+            .find(|file| file.filename == file_name)
+            .map(|file| file.hashes.sha1.to_ascii_lowercase())
+            .filter(|sha1| sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit())))
+    }
+
     /// Names, pictures and sides of several projects at once.
     fn projects(&self, ids: &[String]) -> Result<HashMap<String, Project>> {
         if ids.is_empty() {
@@ -317,6 +331,8 @@ struct ModFile {
 #[derive(Debug, Clone, Deserialize)]
 struct Hashes {
     sha512: String,
+    #[serde(default)]
+    sha1: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -564,7 +580,7 @@ impl Oreyard {
     }
 
     /// The server's folder and Minecraft version, if it's a Fabric server.
-    fn fabric_world(&self, name: &str) -> Result<(PathBuf, String)> {
+    pub(crate) fn fabric_world(&self, name: &str) -> Result<(PathBuf, String)> {
         let server = self.server(name)?;
         if server.config.kind != ServerKind::Fabric {
             return Err(Error::NoMods {
@@ -687,6 +703,10 @@ fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>) -> Result<Vec<Addon>> 
                 file_name: file.filename.clone(),
                 url: file.url.clone(),
                 sha512: file.hashes.sha512.to_ascii_lowercase(),
+                // Anything that isn't one is left out: the pack asks Modrinth again.
+                sha1: Some(file.hashes.sha1.to_ascii_lowercase())
+                    .filter(|sha1| sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .unwrap_or_default(),
                 size: file.size,
                 client: project.client_side,
                 server: project.server_side,
