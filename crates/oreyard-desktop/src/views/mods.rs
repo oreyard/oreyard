@@ -498,7 +498,7 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
             .map(|update| update.project_id.clone())
             .collect();
         let name = entry.server.name.clone();
-        div().flex_none().p_2().child(
+        div().child(
             Button::new(
                 "update-all",
                 match updates {
@@ -517,6 +517,33 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
             })),
         )
     });
+    // The mods friends need in their own Minecraft, in one file to send them.
+    let for_friends = entry.mods.iter().any(|m| m.client != Side::Unsupported);
+    let pack = for_friends.then(|| {
+        Button::new(
+            "pack",
+            if entry.packing {
+                "Saving…"
+            } else {
+                "Pack for friends"
+            },
+        )
+        .icon(IconName::Download)
+        .full_width()
+        .busy(entry.packing)
+        .disabled(entry.packing)
+        .on_click(cx.listener(|shell, _event, _window, cx| shell.save_pack(cx)))
+    });
+    let bottom = (update_all.is_some() || pack.is_some()).then(|| {
+        div()
+            .flex_none()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(update_all)
+            .children(pack)
+    });
     card(&theme)
         .child(div().flex_none().p_2().pb_0().child(find))
         .child(
@@ -533,7 +560,7 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
                 .children(nothing)
                 .children(helpers_line),
         )
-        .children(update_all)
+        .children(bottom)
 }
 
 // ----- The shop -----

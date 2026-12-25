@@ -145,6 +145,8 @@ pub struct ServerEntry {
     /// Newer versions of them, and when they were last looked for.
     pub mod_updates: Vec<ModUpdate>,
     mod_updates_looked: Option<Instant>,
+    /// The friends' pack is being saved.
+    pub packing: bool,
 }
 
 impl ServerEntry {
@@ -435,6 +437,16 @@ impl Servers {
             .flatten()
             .map(|(host, port)| format!("{host}:{port}"));
         let kind = entry.server.config.kind.to_string();
+        let mut friends_mods = oreyard_core::mods_for_friends(&entry.mods);
+        // The ones the owner picked first: the invite page names the first few.
+        friends_mods.sort_by_key(|addon| !addon.picked);
+        let loader = (!friends_mods.is_empty())
+            .then(|| self.oreyard.as_ref()?.fabric_loader(entry.name()).ok())
+            .flatten();
+        let mods = loader.as_deref().map(|loader| {
+            let ids = friends_mods.iter().map(|m| m.version_id.as_str()).collect();
+            (loader, ids)
+        });
         let invite = Invite {
             world: entry.server.title(),
             version: &entry.server.config.version,
@@ -443,6 +455,7 @@ impl Servers {
             with_port: with_port.as_deref(),
             from: self.owner(),
             bought_only: entry.checks_accounts(),
+            mods,
         };
         Some(invite.message())
     }
@@ -792,6 +805,7 @@ impl Servers {
                     mod_work: None,
                     mod_updates: Vec::new(),
                     mod_updates_looked: None,
+                    packing: false,
                 },
             };
             if !entry.is_ours() {

@@ -5,6 +5,7 @@
 //! Also the mods' pictures, fetched one after the other in the back and kept for the window.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -219,6 +220,53 @@ impl Servers {
                 // Whatever happened, the world goes back on if it was on.
                 if start_after {
                     servers.start(&name, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Pack for friends": saves the friends' pack at `dest`.
+    pub fn save_pack(&mut self, name: &str, dest: PathBuf, cx: &mut Context<Servers>) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        if entry.packing {
+            return;
+        }
+        entry.packing = true;
+        let saved_as = dest
+            .file_name()
+            .map(|file| file.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (sender, receiver) = async_channel::bounded(1);
+        let owned_name = name.to_string();
+        thread::spawn(move || {
+            let result = oreyard.save_friends_pack(&owned_name, &Modrinth::new(), &dest);
+            let _ = sender.send_blocking(result.map_err(|error| error.to_string()));
+        });
+        let name = name.to_string();
+        cx.spawn(async move |servers, cx| {
+            let Ok(result) = receiver.recv().await else {
+                return;
+            };
+            let _ = servers.update(cx, |servers, cx| {
+                if let Some(entry) = servers.entry_mut(&name) {
+                    entry.packing = false;
+                }
+                match result {
+                    Ok(_) => servers.say(
+                        &name,
+                        format!("Saved {saved_as}. Send it to your friends."),
+                        true,
+                        cx,
+                    ),
+                    Err(error) => servers.say(&name, sentence(&error), false, cx),
                 }
                 cx.notify();
             });
