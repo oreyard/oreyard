@@ -2,6 +2,7 @@
 //! The `oreyard` command uses it now; the desktop app and the cloud panel will later.
 
 mod activity;
+mod addons;
 mod backup;
 mod bring;
 mod catalog;
@@ -34,6 +35,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub use activity::{Activity, FeedItem, FeedKind, PlayerRecord, Run, Timestamp};
+pub use addons::{
+    ADDONS_FILE, Addon, FABRIC_API, Found, MODS_DIR, ModChange, ModUpdate, Modrinth, PAGE_SIZE,
+    SearchPage, Side,
+};
 pub use backup::{
     AfterStop, Backup, BackupKind, BackupRules, KeepFor, Restored, STOP_BACKUPS_ALWAYS_KEPT,
 };

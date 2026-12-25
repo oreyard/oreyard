@@ -131,6 +131,27 @@ pub enum Error {
         source: serde_json::Error,
     },
 
+    #[error("mods need a Fabric server; this one is {kind}")]
+    NoMods { kind: ServerKind },
+
+    #[error("{title} has no Fabric version for Minecraft {version} yet")]
+    NoModVersion { title: String, version: String },
+
+    #[error("{one} doesn't work together with {other}")]
+    ModsClash { one: String, other: String },
+
+    #[error("{by} needs {title}, so it stays")]
+    ModNeeded { title: String, by: String },
+
+    #[error("Modrinth lists something Oreyard doesn't trust: \"{name}\"")]
+    BadModFile { name: String },
+
+    #[error("{} is not a valid list of mods: {source}", path.display())]
+    BadAddonList {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+
     #[error("level-name \"{level}\" in server.properties is not a plain folder name")]
     BadLevelName { level: String },
 

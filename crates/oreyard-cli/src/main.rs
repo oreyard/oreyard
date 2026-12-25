@@ -420,6 +420,7 @@ fn restore(name: &str, wanted: Option<&str>, yes: bool) -> Result<()> {
                     BackupKind::Manual => "made by hand",
                     BackupKind::AfterStop => "when it stopped",
                     BackupKind::BeforeRestore => "before a restore",
+                    BackupKind::BeforeMods => "before mods changed",
                 };
                 out!(
                     "  {}  ({}, {why})",
