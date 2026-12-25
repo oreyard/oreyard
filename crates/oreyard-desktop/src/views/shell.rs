@@ -61,11 +61,11 @@ impl Page {
         Page::ALL.to_vec()
     }
 
-    /// Its name for a world of this type: a Paper world's Mods page only has shaders (Paper
-    /// takes plugins, not mods).
+    /// Its name for a world of this type: a Paper world's Mods page has plugins (Paper takes
+    /// plugins, not mods).
     pub fn label_for(self, kind: ServerKind) -> &'static str {
         match (self, kind) {
-            (Page::Mods, ServerKind::Paper) => "Shaders",
+            (Page::Mods, ServerKind::Paper) => "Plugins",
             _ => self.label(),
         }
     }
@@ -732,6 +732,8 @@ impl Shell {
         self.confirm = None;
         self.home_open = None;
         self.mods.open = None;
+        // Kinds of mods and of plugins differ.
+        self.mods.kind = None;
         cx.notify();
     }
 
