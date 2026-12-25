@@ -11,7 +11,7 @@ use dialoguer::{Confirm, Input, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use oreyard_core::{
     Addon, BackupKind, Catalog, Flavor, Java, JavaSource, ModChange, Modrinth, NewServerOptions,
-    Oreyard, PACK_EXTENSION, PlayerEvent, Server, ServerEvent, ServerKind, ServerState,
+    Oreyard, PACK_EXTENSION, PlayerEvent, Server, ServerEvent, ServerKind, ServerState, Shelf,
     player_event,
 };
 
@@ -108,7 +108,7 @@ enum Command {
         yes: bool,
     },
 
-    /// Fabric mods, Paper plugins and shaders from Modrinth: list, search, add, remove, update,
+    /// Fabric mods, Paper plugins, data packs, resource packs and shaders from Modrinth: list, search, add, remove, update,
     /// pick a shader
     Mods {
         #[command(subcommand)]
@@ -119,10 +119,14 @@ enum Command {
 /// `oreyard mods <action>`. Changes need the server to be stopped; they count from its next start.
 #[derive(Subcommand)]
 enum ModsCommand {
-    /// Show the mods Oreyard put in a server
+    /// Show the mods (or plugins, or data packs) Oreyard put in a server
     List {
         /// The server's name
         name: String,
+
+        /// Data packs instead (any type of server; into the world's datapacks folder)
+        #[arg(long)]
+        datapack: bool,
     },
 
     /// Search Modrinth for Fabric mods (or Paper plugins) for the server's Minecraft version
@@ -132,6 +136,10 @@ enum ModsCommand {
 
         /// What to look for (nothing: the most downloaded)
         query: Vec<String>,
+
+        /// Data packs instead (any type of server; into the world's datapacks folder)
+        #[arg(long)]
+        datapack: bool,
     },
 
     /// Add a mod, with the mods it needs. The world is backed up first
@@ -141,6 +149,10 @@ enum ModsCommand {
 
         /// The mod's name on Modrinth, as `oreyard mods search` shows it, e.g. sodium
         r#mod: String,
+
+        /// Data packs instead (any type of server; into the world's datapacks folder)
+        #[arg(long)]
+        datapack: bool,
     },
 
     /// Remove a mod, and the mods that were only there for it
@@ -150,12 +162,20 @@ enum ModsCommand {
 
         /// The mod's name on Modrinth, as `oreyard mods list` shows it
         r#mod: String,
+
+        /// Data packs instead (any type of server; into the world's datapacks folder)
+        #[arg(long)]
+        datapack: bool,
     },
 
     /// Update every mod that has a newer version
     Update {
         /// The server's name
         name: String,
+
+        /// Data packs instead (any type of server; into the world's datapacks folder)
+        #[arg(long)]
+        datapack: bool,
     },
 
     /// Search Modrinth for shaders (for Iris) for the server's Minecraft version
@@ -179,6 +199,29 @@ enum ModsCommand {
 
         /// Take the shader away
         #[arg(long, conflicts_with = "shader")]
+        remove: bool,
+    },
+
+    /// Search Modrinth for resource packs for the server's Minecraft version
+    Resourcepacks {
+        /// The server's name
+        name: String,
+
+        /// What to look for (nothing: the most downloaded)
+        query: Vec<String>,
+    },
+
+    /// Show, pick or remove the world's resource pack. Minecraft offers it to players when they
+    /// join and downloads it from Modrinth (set in server.properties)
+    Resourcepack {
+        /// The server's name
+        name: String,
+
+        /// The pack's name on Modrinth, as `oreyard mods resourcepacks` shows it
+        pack: Option<String>,
+
+        /// Stop offering it
+        #[arg(long, conflicts_with = "pack")]
         remove: bool,
     },
 
@@ -689,12 +732,16 @@ fn mods(action: ModsCommand) -> Result<()> {
     let oreyard = Oreyard::from_env()?;
     let modrinth = Modrinth::new();
     match action {
-        ModsCommand::List { name } => {
-            let mods = oreyard.mods(&name)?;
-            let what = what_it_takes(&oreyard, &name)?;
+        ModsCommand::List { name, datapack } => {
+            let mods = oreyard.list_of(&name, shelf(datapack))?;
+            let what = match datapack {
+                true => "data packs",
+                false => what_it_takes(&oreyard, &name)?,
+            };
             if mods.is_empty() {
+                let flag = if datapack { " --datapack" } else { "" };
                 out!(
-                    "\"{name}\" has no {what} from Oreyard yet. Find some with `oreyard mods search {name}`."
+                    "\"{name}\" has no {what} from Oreyard yet. Find some with `oreyard mods search {name}{flag}`."
                 );
                 return Ok(());
             }
@@ -703,19 +750,24 @@ fn mods(action: ModsCommand) -> Result<()> {
                 out!("  {}", describe_mod(addon));
             }
         }
-        ModsCommand::Search { name, query } => {
+        ModsCommand::Search {
+            name,
+            query,
+            datapack,
+        } => {
             let config = oreyard.server(&name)?.config;
             let version = config.version;
             let query = query.join(" ");
             let plugins = Flavor::of(config.kind) == Some(Flavor::Plugins);
-            let what = if plugins {
-                "Paper plugins"
-            } else {
-                "Fabric mods"
+            let what = match (datapack, plugins) {
+                (true, _) => "data packs",
+                (false, true) => "Paper plugins",
+                (false, false) => "Fabric mods",
             };
-            let page = with_spinner("Searching Modrinth", || match plugins {
-                true => modrinth.search_plugins(&query, &version, None, 0),
-                false => modrinth.search(&query, &version, None, 0),
+            let page = with_spinner("Searching Modrinth", || match (datapack, plugins) {
+                (true, _) => modrinth.search_datapacks(&query, &version, 0),
+                (false, true) => modrinth.search_plugins(&query, &version, None, 0),
+                (false, false) => modrinth.search(&query, &version, None, 0),
             })?;
             if page.found.is_empty() {
                 out!("No {what} for Minecraft {version} match \"{query}\".");
@@ -737,35 +789,44 @@ fn mods(action: ModsCommand) -> Result<()> {
                     out!("      {}", found.description);
                 }
             }
-            out!("Add one with `oreyard mods add {name} <name>`.");
+            let flag = if datapack { " --datapack" } else { "" };
+            out!("Add one with `oreyard mods add {name} <name>{flag}`.");
         }
-        ModsCommand::Add { name, r#mod } => {
+        ModsCommand::Add {
+            name,
+            r#mod,
+            datapack,
+        } => {
             let change = change_mods(&r#mod, |on_progress| {
-                oreyard.add_mod(&name, &r#mod, &modrinth, on_progress)
+                oreyard.add_to(&name, shelf(datapack), &r#mod, &modrinth, on_progress)
             })?;
             if change.added.is_empty() {
                 out!("{} is in already.", r#mod);
             }
             report(&change);
         }
-        ModsCommand::Remove { name, r#mod } => {
-            let change = oreyard.remove_mod(&name, &r#mod)?;
+        ModsCommand::Remove {
+            name,
+            r#mod,
+            datapack,
+        } => {
+            let change = oreyard.remove_from(&name, shelf(datapack), &r#mod)?;
             if change.removed.is_empty() {
-                out!("{} isn't one of the mods Oreyard put in.", r#mod);
+                out!("{} isn't one of the ones Oreyard put in.", r#mod);
             }
             report(&change);
         }
-        ModsCommand::Update { name } => {
+        ModsCommand::Update { name, datapack } => {
             let updates = with_spinner("Looking for updates", || {
-                oreyard.mod_updates(&name, &modrinth)
+                oreyard.updates_in(&name, shelf(datapack), &modrinth)
             })?;
             if updates.is_empty() {
-                out!("Every mod is up to date.");
+                out!("Everything is up to date.");
                 return Ok(());
             }
             let projects: Vec<String> = updates.iter().map(|u| u.project_id.clone()).collect();
             let change = change_mods("the updates", |on_progress| {
-                oreyard.update_mods(&name, &projects, &modrinth, on_progress)
+                oreyard.update_in(&name, shelf(datapack), &projects, &modrinth, on_progress)
             })?;
             report(&change);
         }
@@ -841,6 +902,71 @@ fn mods(action: ModsCommand) -> Result<()> {
                     .join(" and ")
             );
         }
+        ModsCommand::Resourcepacks { name, query } => {
+            let version = oreyard.server(&name)?.config.version;
+            let query = query.join(" ");
+            let page = with_spinner("Searching Modrinth", || {
+                modrinth.search_resource_packs(&query, &version, 0)
+            })?;
+            if page.found.is_empty() {
+                out!("No resource packs for Minecraft {version} match \"{query}\".");
+                return Ok(());
+            }
+            out!(
+                "{} of {} resource packs for Minecraft {version}:",
+                page.found.len(),
+                page.total
+            );
+            for found in &page.found {
+                out!(
+                    "  {}  ({}, {} downloads)",
+                    found.slug,
+                    found.title,
+                    human_count(found.downloads)
+                );
+                if !found.description.is_empty() {
+                    out!("      {}", found.description);
+                }
+            }
+            out!("Pick one with `oreyard mods resourcepack {name} <name>`.");
+        }
+        ModsCommand::Resourcepack {
+            name,
+            pack: None,
+            remove: false,
+        } => match oreyard.resource_pack(&name)? {
+            Some(pack) => out!(
+                "\"{name}\" offers the resource pack {} ({}).",
+                pack.pack.title,
+                pack.pack.version_number
+            ),
+            None => out!(
+                "\"{name}\" has no resource pack from Oreyard. Find one with `oreyard mods resourcepacks {name}`."
+            ),
+        },
+        ModsCommand::Resourcepack {
+            name, remove: true, ..
+        } => match oreyard.remove_resource_pack(&name)? {
+            Some(pack) => out!(
+                "{} is no longer offered. It counts from the server's next start.",
+                pack.pack.title
+            ),
+            None => out!("\"{name}\" has no resource pack from Oreyard."),
+        },
+        ModsCommand::Resourcepack {
+            name,
+            pack: Some(project),
+            ..
+        } => {
+            let pack = with_spinner("Asking Modrinth", || {
+                oreyard.set_resource_pack(&name, &project, &modrinth)
+            })?;
+            out!(
+                "{} ({}) is offered to players when they join, from the server's next start.",
+                pack.pack.title,
+                pack.pack.version_number
+            );
+        }
         ModsCommand::Pack { name, file } => {
             let file = file.unwrap_or_else(|| format!("{name}.{PACK_EXTENSION}").into());
             let pack = with_spinner("Making the friends' pack", || {
@@ -860,6 +986,14 @@ fn mods(action: ModsCommand) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn shelf(datapack: bool) -> Shelf {
+    if datapack {
+        Shelf::DataPacks
+    } else {
+        Shelf::Mods
+    }
 }
 
 /// "plugins" for a Paper server, "mods" otherwise.

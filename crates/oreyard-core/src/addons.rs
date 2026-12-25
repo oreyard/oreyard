@@ -1,6 +1,8 @@
-//! Mods from Modrinth for Fabric worlds, and plugins for Paper worlds: finding them, putting them
-//! in with what they need, updating them and taking them out again. Plugins work the same way as
-//! mods (the same list, the same functions), into `plugins/` instead of `mods/`.
+//! Mods from Modrinth for Fabric worlds, plugins for Paper worlds, and data packs for any world:
+//! finding them, putting them in with what they need, updating them and taking them out again.
+//! Plugins work the same way as mods (the same list, the same functions), into `plugins/`
+//! instead of `mods/`; data packs have a list of their own ([`Shelf::DataPacks`]) and go in the
+//! world's own `datapacks/` folder. A world's resource pack is in `addons/resource_pack.rs`.
 //!
 //! What Oreyard put in is listed in `oreyard-addons.json` in the server's folder. Files someone
 //! put in `mods/` or `plugins/` by hand are left alone. Every change is refused while the server runs (Java
@@ -29,6 +31,8 @@ pub const ADDONS_FILE: &str = "oreyard-addons.json";
 pub const MODS_DIR: &str = "mods";
 /// Where Paper looks for plugins, in the server's folder.
 pub const PLUGINS_DIR: &str = "plugins";
+/// Where Minecraft looks for data packs, in the world's folder.
+pub const DATAPACKS_DIR: &str = "datapacks";
 /// Fabric API's project on Modrinth. Almost every Fabric mod needs it, and some forget to say
 /// so: Oreyard puts it in with the first mod.
 pub const FABRIC_API: &str = "P7dR8mSH";
@@ -39,11 +43,22 @@ const INCOMING_DIR: &str = ".oreyard-incoming";
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
 const LOADER: &str = "fabric";
 
-/// What a world takes from Modrinth: Fabric mods, or Paper plugins. Vanilla takes neither.
+/// What a world takes from Modrinth: Fabric mods, or Paper plugins (Vanilla takes neither),
+/// and data packs (every world).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flavor {
     Mods,
     Plugins,
+    DataPacks,
+}
+
+/// Which of a world's lists a change is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shelf {
+    /// Mods in a Fabric world, plugins in a Paper world.
+    Mods,
+    /// Data packs, in any world.
+    DataPacks,
 }
 
 impl Flavor {
@@ -55,12 +70,15 @@ impl Flavor {
         }
     }
 
-    /// The folder in the server they go in.
-    pub fn dir(self) -> &'static str {
-        match self {
-            Flavor::Mods => MODS_DIR,
-            Flavor::Plugins => PLUGINS_DIR,
-        }
+    /// The folder they go in, in the server's folder.
+    fn folder(self, server_dir: &Path) -> Result<PathBuf> {
+        Ok(match self {
+            Flavor::Mods => server_dir.join(MODS_DIR),
+            Flavor::Plugins => server_dir.join(PLUGINS_DIR),
+            Flavor::DataPacks => server_dir
+                .join(crate::backup::checked_level_name(server_dir)?)
+                .join(DATAPACKS_DIR),
+        })
     }
 
     /// Modrinth's loaders whose files work here. Paper runs Spigot's and Bukkit's plugins too.
@@ -68,6 +86,7 @@ impl Flavor {
         match self {
             Flavor::Mods => &[LOADER],
             Flavor::Plugins => &["paper", "spigot", "bukkit"],
+            Flavor::DataPacks => &["datapack"],
         }
     }
 
@@ -76,6 +95,15 @@ impl Flavor {
         match self {
             Flavor::Mods => "Fabric",
             Flavor::Plugins => "Paper",
+            Flavor::DataPacks => "data pack",
+        }
+    }
+
+    /// How its files' names end.
+    fn ending(self) -> &'static str {
+        match self {
+            Flavor::DataPacks => ".zip",
+            Flavor::Mods | Flavor::Plugins => ".jar",
         }
     }
 
@@ -83,7 +111,7 @@ impl Flavor {
     fn comes_first(self) -> Option<&'static str> {
         match self {
             Flavor::Mods => Some(FABRIC_API),
-            Flavor::Plugins => None,
+            Flavor::Plugins | Flavor::DataPacks => None,
         }
     }
 }
@@ -280,9 +308,31 @@ impl Modrinth {
         facets: &serde_json::Value,
         offset: u32,
     ) -> Result<SearchPage> {
+        let (hits, total) = self.search_hits(query, facets, offset)?;
+        Ok(SearchPage {
+            found: hits.into_iter().map(|(found, _)| found).collect(),
+            total,
+        })
+    }
+
+    /// Like [`Modrinth::search_with`]: each result with the id of its newest version, and the
+    /// number of results.
+    fn search_hits(
+        &self,
+        query: &str,
+        facets: &serde_json::Value,
+        offset: u32,
+    ) -> Result<(Vec<(Found, String)>, u32)> {
+        #[derive(Deserialize)]
+        struct Hit {
+            #[serde(flatten)]
+            found: Found,
+            #[serde(default)]
+            latest_version: String,
+        }
         #[derive(Deserialize)]
         struct Answer {
-            hits: Vec<Found>,
+            hits: Vec<Hit>,
             total_hits: u32,
         }
         let index = if query.trim().is_empty() {
@@ -297,18 +347,33 @@ impl Modrinth {
             encode(&facets.to_string()),
         );
         let answer: Answer = self.catalog.get_json(&url)?;
-        let found = answer
+        let hits = answer
             .hits
             .into_iter()
-            .map(|mut found| {
-                found.icon_url = found.icon_url.filter(|icon| !icon.is_empty());
-                found
-            })
+            .map(
+                |Hit {
+                     mut found,
+                     latest_version,
+                 }| {
+                    found.icon_url = found.icon_url.filter(|icon| !icon.is_empty());
+                    (found, latest_version)
+                },
+            )
             .collect();
-        Ok(SearchPage {
-            found,
-            total: answer.total_hits,
-        })
+        Ok((hits, answer.total_hits))
+    }
+
+    /// Several versions at once, by id.
+    fn versions(&self, ids: &[String]) -> Result<Vec<ModVersion>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!(
+            "{}/versions?ids={}",
+            self.api,
+            encode(&serde_json::json!(ids).to_string())
+        );
+        self.catalog.get_json(&url)
     }
 
     /// Plugins for a Paper world on Minecraft `version`, like [`Modrinth::search`] for mods.
@@ -343,6 +408,18 @@ impl Modrinth {
         // Emotecraft, 2026-12-25), but each result says it.
         page.found.retain(|found| found.client != Side::Required);
         Ok(page)
+    }
+
+    /// Data packs for Minecraft `version`. Many are mods too (with a data pack build): those
+    /// come as well, and their data pack build is what goes in.
+    pub fn search_datapacks(&self, query: &str, version: &str, offset: u32) -> Result<SearchPage> {
+        let facets = serde_json::json!([
+            ["project_type:datapack"],
+            [format!("versions:{version}")],
+            ["server_side!=unsupported"],
+            ["categories!=library"],
+        ]);
+        self.search_with(query, &facets, offset)
     }
 
     /// The version of `project` to put in a Fabric world on Minecraft `game` (see [`best_of`]).
@@ -420,6 +497,46 @@ impl Modrinth {
             .collect())
     }
 
+    /// One file of `version` that only players' Minecraft uses (a shader, a resource pack),
+    /// as a list entry: a `.zip`, checked like a mod's file.
+    fn players_file(&self, version: &ModVersion, ending: &str) -> Result<Addon> {
+        let mut projects = self.projects(std::slice::from_ref(&version.project_id))?;
+        let info = projects
+            .remove(&version.project_id)
+            .ok_or_else(|| Error::BadModFile {
+                name: version.project_id.clone(),
+            })?;
+        let file = version
+            .files
+            .iter()
+            .find(|f| f.primary)
+            .or(version.files.first())
+            .filter(|f| is_trusted(f, ending))
+            .ok_or_else(|| Error::BadModFile {
+                name: info.title.clone(),
+            })?;
+        Ok(Addon {
+            project_id: version.project_id.clone(),
+            slug: info.slug,
+            title: info.title,
+            description: info.description,
+            icon_url: info.icon_url.filter(|icon| !icon.is_empty()),
+            version_id: version.id.clone(),
+            version_number: version.version_number.clone(),
+            file_name: file.filename.clone(),
+            url: file.url.clone(),
+            sha512: file.hashes.sha512.to_ascii_lowercase(),
+            sha1: Some(file.hashes.sha1.to_ascii_lowercase())
+                .filter(|sha1| sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit()))
+                .unwrap_or_default(),
+            size: file.size,
+            client: Side::Required,
+            server: Side::Unsupported,
+            picked: true,
+            needs: Vec::new(),
+        })
+    }
+
     fn title_of(&self, project: &str) -> String {
         self.projects(&[project.to_string()])
             .ok()
@@ -491,16 +608,71 @@ struct Planned {
 struct AddonList {
     #[serde(default)]
     mods: Vec<Addon>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    datapacks: Vec<Addon>,
+    /// The world's resource pack, offered to players when they join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource_pack: Option<ResourcePack>,
     /// The world's shader, for players' Minecraft.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shader: Option<Shader>,
 }
 
+impl AddonList {
+    fn of(&mut self, flavor: Flavor) -> &mut Vec<Addon> {
+        match flavor {
+            Flavor::DataPacks => &mut self.datapacks,
+            Flavor::Mods | Flavor::Plugins => &mut self.mods,
+        }
+    }
+}
+
 impl Oreyard {
-    /// The mods Oreyard put in this server, in the order they went in.
+    /// The mods (or plugins) Oreyard put in this server, in the order they went in.
     pub fn mods(&self, name: &str) -> Result<Vec<Addon>> {
+        self.list_of(name, Shelf::Mods)
+    }
+
+    /// What Oreyard put on one of the server's lists, in the order it went in.
+    pub fn list_of(&self, name: &str, shelf: Shelf) -> Result<Vec<Addon>> {
         self.server(name)?;
-        read_list(&self.server_dir(name)).map(|list| list.mods)
+        let mut list = read_list(&self.server_dir(name))?;
+        Ok(std::mem::take(list.of(match shelf {
+            Shelf::Mods => Flavor::Mods,
+            Shelf::DataPacks => Flavor::DataPacks,
+        })))
+    }
+
+    /// Like [`Oreyard::add_to`], for mods (or plugins).
+    pub fn add_mod(
+        &self,
+        name: &str,
+        project: &str,
+        modrinth: &Modrinth,
+        on_progress: impl FnMut(u64, u64),
+    ) -> Result<ModChange> {
+        self.add_to(name, Shelf::Mods, project, modrinth, on_progress)
+    }
+
+    /// Like [`Oreyard::remove_from`], for mods (or plugins).
+    pub fn remove_mod(&self, name: &str, project: &str) -> Result<ModChange> {
+        self.remove_from(name, Shelf::Mods, project)
+    }
+
+    /// Like [`Oreyard::updates_in`], for mods (or plugins).
+    pub fn mod_updates(&self, name: &str, modrinth: &Modrinth) -> Result<Vec<ModUpdate>> {
+        self.updates_in(name, Shelf::Mods, modrinth)
+    }
+
+    /// Like [`Oreyard::update_in`], for mods (or plugins).
+    pub fn update_mods(
+        &self,
+        name: &str,
+        projects: &[String],
+        modrinth: &Modrinth,
+        on_progress: impl FnMut(u64, u64),
+    ) -> Result<ModChange> {
+        self.update_in(name, Shelf::Mods, projects, modrinth, on_progress)
     }
 
     /// A mod's picture (from `icon_url` of a [`Found`] or an [`Addon`]): the file it's kept
@@ -535,26 +707,32 @@ impl Oreyard {
         Ok(Some(file))
     }
 
-    /// Puts a mod in (`project`: its id or slug), with the mods it needs (and Fabric API). `on_progress(done, total)` in
-    /// bytes. A mod that's already in only because another one needs it becomes picked.
-    pub fn add_mod(
+    /// Puts a mod, plugin or data pack in (`project`: its id or slug), with what it needs (and
+    /// Fabric API, for mods). `on_progress(done, total)` in bytes. One that's already in only
+    /// because another one needs it becomes picked.
+    pub fn add_to(
         &self,
         name: &str,
+        shelf: Shelf,
         project: &str,
         modrinth: &Modrinth,
         on_progress: impl FnMut(u64, u64),
     ) -> Result<ModChange> {
-        let (dir, game, flavor) = self.addon_world(name)?;
+        let (dir, game, flavor) = self.shelf_world(name, shelf)?;
         let _lock = Lock::claim(&dir, name)?;
         let mut list = read_list(&dir)?;
-        if let Some(addon) = list.mods.iter_mut().find(|a| a.is(project)) {
+        if let Some(addon) = list.of(flavor).iter_mut().find(|a| a.is(project)) {
             if !addon.picked {
                 addon.picked = true;
                 write_list(&dir, &list)?;
             }
             return Ok(ModChange::default());
         }
-        let have: HashSet<String> = list.mods.iter().map(|a| a.project_id.clone()).collect();
+        let have: HashSet<String> = list
+            .of(flavor)
+            .iter()
+            .map(|a| a.project_id.clone())
+            .collect();
         let planned = plan(
             modrinth,
             &game,
@@ -565,7 +743,7 @@ impl Oreyard {
         let added = addons_for(modrinth, planned, flavor)?;
         let backup = self.backup_before_change(name, &dir)?;
         put_in(&dir, flavor, &added, &modrinth.catalog, on_progress)?;
-        list.mods.extend(added.iter().cloned());
+        list.of(flavor).extend(added.iter().cloned());
         write_list(&dir, &list)?;
         Ok(ModChange {
             added,
@@ -574,18 +752,18 @@ impl Oreyard {
         })
     }
 
-    /// Takes a mod out (`project`: its id or slug), and the mods that were only there for it. Refused while another mod
-    /// needs it.
-    pub fn remove_mod(&self, name: &str, project: &str) -> Result<ModChange> {
-        let (dir, _, flavor) = self.addon_world(name)?;
+    /// Takes a mod, plugin or data pack out (`project`: its id or slug), and what was only there
+    /// for it. Refused while another one needs it.
+    pub fn remove_from(&self, name: &str, shelf: Shelf, project: &str) -> Result<ModChange> {
+        let (dir, _, flavor) = self.shelf_world(name, shelf)?;
         let _lock = Lock::claim(&dir, name)?;
         let mut list = read_list(&dir)?;
-        let Some(target) = list.mods.iter().find(|a| a.is(project)).cloned() else {
+        let mut items = std::mem::take(list.of(flavor));
+        let Some(target) = items.iter().find(|a| a.is(project)).cloned() else {
             return Ok(ModChange::default());
         };
         let project = target.project_id.clone();
-        let needed_by: Vec<&str> = list
-            .mods
+        let needed_by: Vec<&str> = items
             .iter()
             .filter(|a| a.project_id != project && a.needs.contains(&project))
             .map(|a| a.title.as_str())
@@ -598,25 +776,25 @@ impl Oreyard {
         }
         let backup = self.backup_before_change(name, &dir)?;
         let mut removed = vec![target];
-        list.mods.retain(|a| a.project_id != project);
+        items.retain(|a| a.project_id != project);
         // Then whatever nothing needs any more, until nothing more goes.
         loop {
-            let needed: HashSet<&String> = list.mods.iter().flat_map(|a| &a.needs).collect();
-            let (gone, kept): (Vec<Addon>, Vec<Addon>) = list
-                .mods
+            let needed: HashSet<&String> = items.iter().flat_map(|a| &a.needs).collect();
+            let (gone, kept): (Vec<Addon>, Vec<Addon>) = items
                 .iter()
                 .cloned()
                 .partition(|a| !a.picked && !needed.contains(&a.project_id));
             if gone.is_empty() {
                 break;
             }
-            list.mods = kept;
+            items = kept;
             removed.extend(gone);
         }
-        let mods = dir.join(flavor.dir());
+        let folder = flavor.folder(&dir)?;
         for addon in removed.iter().filter(|a| a.on_server()) {
-            remove_file(&mods.join(&addon.file_name))?;
+            remove_file(&folder.join(&addon.file_name))?;
         }
+        *list.of(flavor) = items;
         write_list(&dir, &list)?;
         Ok(ModChange {
             removed,
@@ -625,11 +803,16 @@ impl Oreyard {
         })
     }
 
-    /// Mods that have a newer version for this world's Minecraft.
-    pub fn mod_updates(&self, name: &str, modrinth: &Modrinth) -> Result<Vec<ModUpdate>> {
-        let (dir, game, flavor) = self.addon_world(name)?;
+    /// What on a list has a newer version for this world's Minecraft.
+    pub fn updates_in(
+        &self,
+        name: &str,
+        shelf: Shelf,
+        modrinth: &Modrinth,
+    ) -> Result<Vec<ModUpdate>> {
+        let (dir, game, flavor) = self.shelf_world(name, shelf)?;
         let mut updates = Vec::new();
-        for addon in read_list(&dir)?.mods {
+        for addon in std::mem::take(read_list(&dir)?.of(flavor)) {
             let Some(best) = modrinth.best_version_in(&addon.project_id, &game, flavor)? else {
                 continue;
             };
@@ -645,20 +828,21 @@ impl Oreyard {
         Ok(updates)
     }
 
-    /// Updates these mods to their newest version, putting in anything new they need.
-    pub fn update_mods(
+    /// Updates these to their newest version, putting in anything new they need.
+    pub fn update_in(
         &self,
         name: &str,
+        shelf: Shelf,
         projects: &[String],
         modrinth: &Modrinth,
         on_progress: impl FnMut(u64, u64),
     ) -> Result<ModChange> {
-        let (dir, game, flavor) = self.addon_world(name)?;
+        let (dir, game, flavor) = self.shelf_world(name, shelf)?;
         let _lock = Lock::claim(&dir, name)?;
         let mut list = read_list(&dir)?;
         let mut wanted = Vec::new();
         for addon in list
-            .mods
+            .of(flavor)
             .iter()
             .filter(|a| projects.contains(&a.project_id))
         {
@@ -673,7 +857,7 @@ impl Oreyard {
         }
         let updating: HashSet<String> = wanted.iter().map(|(p, _, _)| p.clone()).collect();
         let have: HashSet<String> = list
-            .mods
+            .of(flavor)
             .iter()
             .map(|a| a.project_id.clone())
             .filter(|p| !updating.contains(p))
@@ -682,7 +866,7 @@ impl Oreyard {
         let new = addons_for(modrinth, planned, flavor)?;
         let backup = self.backup_before_change(name, &dir)?;
         let old: Vec<Addon> = list
-            .mods
+            .of(flavor)
             .iter()
             .filter(|a| updating.contains(&a.project_id))
             .cloned()
@@ -693,14 +877,14 @@ impl Oreyard {
             .partition(|a| updating.contains(&a.project_id));
         for addon in &updated {
             if let Some(slot) = list
-                .mods
+                .of(flavor)
                 .iter_mut()
                 .find(|a| a.project_id == addon.project_id)
             {
                 *slot = addon.clone();
             }
         }
-        list.mods.extend(added.iter().cloned());
+        list.of(flavor).extend(added.iter().cloned());
         write_list(&dir, &list)?;
         Ok(ModChange {
             added,
@@ -708,6 +892,22 @@ impl Oreyard {
             backup,
             ..ModChange::default()
         })
+    }
+
+    /// The server's folder, Minecraft version and what goes on this list: data packs in any
+    /// world, or what the world takes (see [`Oreyard::addon_world`]).
+    fn shelf_world(&self, name: &str, shelf: Shelf) -> Result<(PathBuf, String, Flavor)> {
+        match shelf {
+            Shelf::Mods => self.addon_world(name),
+            Shelf::DataPacks => {
+                let server = self.server(name)?;
+                Ok((
+                    self.server_dir(name),
+                    server.config.version,
+                    Flavor::DataPacks,
+                ))
+            }
+        }
     }
 
     /// The server's folder, Minecraft version and what it takes, if it takes mods or plugins.
@@ -821,7 +1021,7 @@ fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>, flavor: Flavor) -> Res
                 .iter()
                 .find(|f| f.primary)
                 .or(version.files.first())
-                .filter(|f| is_trusted_file(f))
+                .filter(|f| is_trusted(f, flavor.ending()))
                 .ok_or_else(|| Error::BadModFile {
                     name: project.title.clone(),
                 })?;
@@ -893,7 +1093,7 @@ fn best_of(versions: Vec<ModVersion>, game: &str, loaders: &[&str]) -> Option<Mo
 }
 
 /// Downloads the files of `addons` that go in the server, checks them, and moves them into
-/// `mods/` (or `plugins/`) together.
+/// `mods/` (or `plugins/`, or the world's `datapacks/`) together.
 fn put_in(
     dir: &Path,
     flavor: Flavor,
@@ -932,7 +1132,7 @@ fn put_in_replacing(
         }
         done += addon.size;
     }
-    let mods = dir.join(flavor.dir());
+    let mods = flavor.folder(dir)?;
     create_dir(&mods)?;
     for addon in old.iter().filter(|a| a.on_server()) {
         remove_file(&mods.join(&addon.file_name))?;
@@ -991,13 +1191,8 @@ fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
-/// A file Oreyard will download into `mods/`: a plain `.jar` name (so it can't land anywhere
-/// else), from an https address, with a whole SHA-512 to check it by.
-fn is_trusted_file(file: &ModFile) -> bool {
-    is_trusted(file, ".jar")
-}
-
-/// Like [`is_trusted_file`], for a name ending in `ending`.
+/// A file Oreyard will download into `mods/` (or elsewhere): a plain name ending in `ending`
+/// (so it can't land anywhere else), from an https address, with a whole SHA-512 to check it by.
 fn is_trusted(file: &ModFile, ending: &str) -> bool {
     let name = &file.filename;
     let plain_name = !name.is_empty()
@@ -1035,6 +1230,9 @@ fn encode(value: &str) -> String {
 
 mod shaders;
 pub use shaders::{IRIS, SHADERPACKS_DIR, Shader};
+
+mod resource_pack;
+pub use resource_pack::ResourcePack;
 
 #[cfg(test)]
 mod tests;

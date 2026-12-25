@@ -409,10 +409,7 @@ fn describe(
 /// `<level>_nether` and `<level>_the_end`. `<level>` is `level-name` in `server.properties`,
 /// "world" by default.
 fn world_dirs(server_dir: &Path) -> Result<Vec<String>> {
-    let level = level_name(server_dir);
-    if level.is_empty() || level.contains(['/', '\\']) || level.starts_with('.') {
-        return Err(Error::BadLevelName { level });
-    }
+    let level = checked_level_name(server_dir)?;
     Ok([
         level.clone(),
         format!("{level}_nether"),
@@ -421,6 +418,15 @@ fn world_dirs(server_dir: &Path) -> Result<Vec<String>> {
     .into_iter()
     .filter(|world| server_dir.join(world).is_dir())
     .collect())
+}
+
+/// `level-name`, refused unless it's a plain folder name (it's joined to the server's folder).
+pub(crate) fn checked_level_name(server_dir: &Path) -> Result<String> {
+    let level = level_name(server_dir);
+    if level.is_empty() || level.contains(['/', '\\']) || level.starts_with('.') || level == ".." {
+        return Err(Error::BadLevelName { level });
+    }
+    Ok(level)
 }
 
 fn level_name(server_dir: &Path) -> String {

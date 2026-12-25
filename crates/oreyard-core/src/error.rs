@@ -134,6 +134,9 @@ pub enum Error {
     #[error("mods need a Fabric server, and plugins a Paper one; this one is {kind}")]
     NoMods { kind: ServerKind },
 
+    #[error("{title} needs mods in players' Minecraft, so it can't be the world's resource pack")]
+    PackNeedsMods { title: String },
+
     #[error("{title} has no {loader} version for Minecraft {version} yet")]
     NoModVersion {
         title: String,
