@@ -1,4 +1,4 @@
-//! Finding the right Java on this computer, and installing Eclipse Temurin when it is missing.
+//! Finding the right Java on this computer, and installing one when it is missing.
 
 use std::collections::HashSet;
 use std::env;
@@ -120,7 +120,7 @@ impl Oreyard {
         ours.into_iter().chain(system)
     }
 
-    /// Downloads and unpacks a Temurin Java into a folder of its own in `java/`.
+    /// Downloads and unpacks a Java into a folder of its own in `java/`.
     /// `on_progress(bytes_so_far)` follows the download; unpacking comes after it.
     pub fn install_java(
         &self,
@@ -229,7 +229,7 @@ fn programs_in(folder: &Path) -> Vec<PathBuf> {
     programs
 }
 
-/// Unpacks a Temurin download into `unpacking/`, then moves its single top folder
+/// Unpacks a Java download into `unpacking/`, then moves its single top folder
 /// (e.g. `jdk-25.0.5.1+2-jre/`) to `dest`.
 fn unpack_java(archive: &Path, unpacking: &Path, dest: &Path) -> Result<()> {
     let unpack_error = |source| Error::Unpack {

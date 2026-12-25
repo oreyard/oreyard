@@ -137,7 +137,8 @@ OREYARD_HOME=/tmp/oreyard-test oreyard new test
 
 Each Minecraft version needs a particular Java version. Oreyard uses a matching Java from your system
 if there is one (`$JAVA_HOME`, your `PATH` or `/usr/lib/jvm`), and otherwise downloads
-[Eclipse Temurin](https://adoptium.net) into its own folder.
+[Eclipse Temurin](https://adoptium.net) into its own folder, or
+[Azul Zulu](https://www.azul.com/downloads/) if Temurin's download service doesn't work.
 
 ## Development
 
@@ -151,7 +152,7 @@ The code is a Cargo workspace with two crates:
 
 ```sh
 cargo test                                   # unit tests, offline
-cargo test -p oreyard-core -- --ignored      # also checks the live Mojang, TLauncher, PaperMC and Adoptium APIs
+cargo test -p oreyard-core -- --ignored      # also checks the live Mojang, TLauncher, PaperMC, Adoptium and Azul APIs
 cargo clippy --all-targets
 cargo run -p oreyard -- list                 # run without installing
 ```

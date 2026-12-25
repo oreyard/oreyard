@@ -6,6 +6,8 @@
 //! - Paper: <https://fill.papermc.io/v3/>. Its docs require a User-Agent naming the program
 //!   and a contact URL, and say to use only STABLE builds.
 //! - Java: Adoptium's API <https://api.adoptium.net/v3/> for Eclipse Temurin runtimes (JRE).
+//!   When that fails, Azul's API <https://api.azul.com/metadata/v1/> for Azul Zulu ones (checked
+//!   on 2026-12-24, while Adoptium's was offline).
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -24,6 +26,7 @@ use crate::server::ServerKind;
 const MOJANG_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const PAPER_API: &str = "https://fill.papermc.io/v3/projects/paper";
 const ADOPTIUM_API: &str = "https://api.adoptium.net/v3";
+const AZUL_API: &str = "https://api.azul.com/metadata/v1/zulu/packages/";
 const MOJANG_PROFILES: &str = "https://api.mojang.com/users/profiles/minecraft";
 const MOJANG_SESSIONS: &str = "https://sessionserver.mojang.com/session/minecraft/profile";
 /// TLauncher's skins, by player name: where TLauncher itself gets them.
@@ -59,7 +62,7 @@ pub struct ServerJar {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JavaDownload {
     pub major: u32,
-    /// Temurin's name for the release, e.g. "jdk-25.0.5.1+2".
+    /// Its maker's name for the release, e.g. "jdk-25.0.5.1+2".
     pub release: String,
     pub url: String,
     pub checksum: Checksum,
@@ -172,8 +175,15 @@ impl Catalog {
         result
     }
 
-    /// Finds Eclipse Temurin's Java runtime (JRE) of one major version for this computer.
+    /// Finds a Java runtime (JRE) of one major version for this computer: Eclipse Temurin's, or
+    /// Azul Zulu's when Adoptium can't be reached or has none.
     pub fn find_java(&self, major: u32) -> Result<JavaDownload> {
+        // If neither works, what went wrong with the first one says more.
+        self.temurin_java(major)
+            .or_else(|error| self.zulu_java(major).map_err(|_| error))
+    }
+
+    fn temurin_java(&self, major: u32) -> Result<JavaDownload> {
         let arch = match std::env::consts::ARCH {
             "x86_64" => "x64",
             "aarch64" => "aarch64",
@@ -196,6 +206,25 @@ impl Catalog {
             checksum: Checksum::Sha256(package.checksum),
             size: package.size,
         })
+    }
+
+    fn zulu_java(&self, major: u32) -> Result<JavaDownload> {
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "aarch64",
+            other => return Err(Error::UnsupportedPlatform(other.to_string())),
+        };
+        let (os, archive) = if cfg!(windows) {
+            ("windows", "zip")
+        } else {
+            ("linux-glibc", "tar.gz")
+        };
+        let url = format!(
+            "{AZUL_API}?java_version={major}&os={os}&arch={arch}&archive_type={archive}\
+             &java_package_type=jre&javafx_bundled=false&crac_supported=false&latest=true\
+             &release_status=ga&availability_types=CA&include_fields=sha256_hash,size"
+        );
+        newest_zulu(self.get_json(&url)?, major).ok_or(Error::NoJavaDownload { major })
     }
 
     fn vanilla_jar(&self, version: &str) -> Result<ServerJar> {
@@ -493,6 +522,26 @@ fn newest_stable(builds: Vec<PaperBuild>) -> Option<PaperBuild> {
     builds.into_iter().find(|b| b.channel == "STABLE")
 }
 
+/// Azul lists its newest security release next to the one before: the higher version is the one
+/// with the fixes.
+fn newest_zulu(packages: Vec<ZuluPackage>, major: u32) -> Option<JavaDownload> {
+    let package = packages
+        .into_iter()
+        .filter(|package| package.java_version.first() == Some(&major))
+        .max_by(|a, b| a.java_version.cmp(&b.java_version))?;
+    Some(JavaDownload {
+        major,
+        release: package
+            .name
+            .trim_end_matches(".zip")
+            .trim_end_matches(".tar.gz")
+            .to_string(),
+        url: package.download_url,
+        checksum: Checksum::Sha256(package.sha256_hash),
+        size: package.size,
+    })
+}
+
 /// Mojang writes IDs without dashes; the server's files have them (8-4-4-4-12).
 fn dashed_uuid(id: &str) -> String {
     if id.len() != 32 || id.contains('-') {
@@ -630,6 +679,18 @@ struct AdoptiumPackage {
     size: u64,
 }
 
+#[derive(Deserialize)]
+struct ZuluPackage {
+    /// The file's name, e.g. "zulu25.38.201-ca-jre25.0.5.1-win_x64.zip".
+    name: String,
+    /// E.g. `[25, 0, 5, 1]`.
+    java_version: Vec<u32>,
+    download_url: String,
+    sha256_hash: String,
+    /// Rounded to 100 bytes.
+    size: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,6 +805,39 @@ mod tests {
         assert!(newest_stable(alpha_only).is_none());
     }
 
+    #[test]
+    fn picks_the_newest_zulu() {
+        let packages = || -> Vec<ZuluPackage> {
+            serde_json::from_str(
+                r#"[
+                {"name": "zulu25.34.17-ca-jre25.0.3-win_x64.zip", "java_version": [25, 0, 3],
+                 "download_url": "https://example/3.zip", "sha256_hash": "aa", "size": 1},
+                {"name": "zulu25.38.201-ca-jre25.0.5.1-win_x64.zip", "java_version": [25, 0, 5, 1],
+                 "download_url": "https://example/5.zip", "sha256_hash": "bb", "size": 2}
+            ]"#,
+            )
+            .unwrap()
+        };
+        let java = newest_zulu(packages(), 25).unwrap();
+        assert_eq!(java.release, "zulu25.38.201-ca-jre25.0.5.1-win_x64");
+        assert_eq!(java.url, "https://example/5.zip");
+        assert_eq!(java.checksum, Checksum::Sha256("bb".into()));
+        assert!(newest_zulu(packages(), 21).is_none());
+    }
+
+    /// Installs a real Java from the fallback, whether or not Adoptium works.
+    #[test]
+    #[ignore]
+    fn live_zulu_installs_and_runs() {
+        let temp = tempfile::tempdir().unwrap();
+        let catalog = Catalog::new();
+        let download = catalog.zulu_java(25).unwrap();
+        let java = crate::Oreyard::at(temp.path())
+            .install_java(&download, &catalog, |_| {})
+            .unwrap();
+        assert!(java.major == 25 && java.safe, "{java:?}");
+    }
+
     /// Talks to the real APIs, so it is skipped by default. Run it with:
     /// `cargo test -p oreyard-core -- --ignored`
     #[test]
@@ -760,6 +854,7 @@ mod tests {
         assert!(matches!(missing, Error::UnknownVersion { .. }), "{missing}");
 
         let java = catalog.find_java(21).unwrap();
-        assert!(java.url.ends_with(".tar.gz"), "{java:?}");
+        let archive = if cfg!(windows) { ".zip" } else { ".tar.gz" };
+        assert!(java.url.ends_with(archive), "{java:?}");
     }
 }

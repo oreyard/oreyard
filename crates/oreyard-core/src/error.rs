@@ -74,7 +74,7 @@ pub enum Error {
     #[error("\"{name}\" still exists; delete it with `oreyard delete {name} --with-backups`")]
     ServerStillExists { name: String },
 
-    #[error("Eclipse Temurin has no Java {major} download for this computer")]
+    #[error("there is no Java {major} download for this computer")]
     NoJavaDownload { major: u32 },
 
     #[error("Oreyard can't download Java for this processor ({0}) yet")]

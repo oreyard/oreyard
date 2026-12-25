@@ -571,13 +571,13 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// Finds a Java that can run a server needing Java `needed`, downloading Temurin if there's no
+/// Finds a Java that can run a server needing Java `needed`, downloading one if there's no
 /// safe one on this computer.
 fn ensure_java(oreyard: &Oreyard, catalog: &Catalog, needed: u32) -> Result<Java> {
     let looking = spinner(&format!("Looking for Java {needed}"));
     let java = oreyard.java_for(needed, |major| {
         looking.finish_and_clear();
-        let download = with_spinner(&format!("Finding Java {major} (Eclipse Temurin)"), || {
+        let download = with_spinner(&format!("Finding Java {major}"), || {
             catalog.find_java(major)
         })?;
         let bar = download_bar(download.size, &format!("Java {major}"))?;
