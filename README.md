@@ -19,17 +19,25 @@ is ready, with your friends on the list.
 
 It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and written in Rust with [GPUI](https://www.gpui.rs).
 
-> **Status: early.** For Linux and Windows, Java Edition only (Paper and Vanilla).
+> **Status: early.** For Linux and Windows, Java Edition only (Paper, Vanilla and Fabric).
 
 <p align="center"><img src="docs/home.png" alt="Oreyard: your world, with friends round the fire" width="860"></p>
 
 ## What it does
 
 - **First run:** finds your Minecraft name and version in your launcher (the official one or
-  TLauncher), so your friends match. Paper or Vanilla, memory, and the right Java, downloaded if
-  you don't have it. Works for friends with bought accounts and for those without.
+  TLauncher), so your friends match. Paper, Vanilla or Fabric, memory, and the right Java,
+  downloaded if you don't have it. Works for friends with bought accounts and for those without.
 - **Your own world:** start from one you already have: a single-player world, or a folder or .zip
   from another server. Your original stays as it is, and you keep your items.
+- **Mods, plugins and more:** a Fabric world's Mods page finds mods on [Modrinth](https://modrinth.com)
+  and puts them in with the mods they need, keeps them up to date and takes them out again. A backup
+  is made first, and a world that's on restarts for a moment. A Paper world's page does the same
+  with plugins. Any world can also have data packs, a resource pack that Minecraft offers your
+  friends when they join, and a shader.
+- **Pack for friends:** one file with the mods your friends need and the shader, turned on, for the
+  Modrinth App or Prism Launcher. Friends without a bought Minecraft get the same as a .zip from the
+  invite page. Plugins and data packs stay in your world: friends need nothing for them.
 - **Invite:** copy the server's address with one click and send it to your friends. The ones on your
   Wi-Fi join straight away. Or press Invite: it copies a short message with the address, the
   version and a link to a page that shows your friend how to join, and what to do if it fails.
@@ -71,6 +79,8 @@ It is built on [Oreyard Core](https://github.com/oreyard/oreyard-core), and writ
 <p align="center"><img src="docs/backups.png" alt="The Backups tab: the world is safe, and every backup by day" width="860"></p>
 
 <p align="center"><img src="docs/chat.png" alt="The Chat tab" width="860"></p>
+
+<p align="center"><img src="docs/mods.png" alt="The Mods tab: mods, a data pack and a shader on the left, Modrinth's mods on the right" width="860"></p>
 
 <p align="center"><img src="docs/settings.png" alt="The Settings tab: five themes to choose from" width="860"></p>
 
