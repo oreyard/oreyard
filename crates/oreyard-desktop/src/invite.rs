@@ -23,6 +23,9 @@ pub struct Invite<'a> {
     pub from: Option<&'a str>,
     /// Only players with a bought Minecraft account can join.
     pub bought_only: bool,
+    /// A Fabric world's mods that friends need: Fabric Loader's version and the mods' Modrinth
+    /// version ids. The invite page gets them for the friend, straight from Modrinth.
+    pub mods: Option<(&'a str, Vec<&'a str>)>,
 }
 
 impl Invite<'_> {
@@ -42,24 +45,34 @@ impl Invite<'_> {
             values.push(("from", from));
         }
         values.push(("account", if self.bought_only { "bought" } else { "any" }));
-        let values: Vec<String> = values
+        let mut values: Vec<String> = values
             .into_iter()
             .map(|(key, value)| format!("{key}={}", encode(value)))
             .collect();
+        if let Some((loader, mods)) = &self.mods {
+            values.push(format!("loader={}", encode(loader)));
+            // Modrinth's ids are letters and digits, so a dot can't be part of one.
+            let ids: Vec<String> = mods.iter().map(|id| encode(id)).collect();
+            values.push(format!("mods={}", ids.join(".")));
+        }
         format!("{PAGE}#{}", values.join("&"))
     }
 
     /// The message to paste: who, what, where, and the link for help.
     pub fn message(&self) -> String {
+        let server = match &self.mods {
+            Some((_, mods)) if mods.len() == 1 => format!("{} server, 1 mod", self.kind),
+            Some((_, mods)) => format!("{} server, {} mods", self.kind, mods.len()),
+            None => format!("{} server", self.kind),
+        };
         format!(
             "Come play Minecraft with me on {world}!\n\
              Address: {address}\n\
-             Version: Java Edition {version} ({kind} server)\n\
+             Version: Java Edition {version} ({server})\n\
              How to join: {link}",
             world = self.world,
             address = self.address,
             version = self.version,
-            kind = self.kind,
             link = self.link(),
         )
     }
@@ -92,7 +105,28 @@ mod tests {
             with_port: Some("lr-struggle.tun.ply.gg:41234"),
             from: Some("Surani"),
             bought_only: false,
+            mods: None,
         }
+    }
+
+    #[test]
+    fn a_modded_world_sends_its_mods_along() {
+        let invite = Invite {
+            kind: "Fabric",
+            with_port: None,
+            mods: Some(("0.20.1", vec!["uim1dISX", "W9og9eYF"])),
+            ..sunny()
+        };
+        assert!(
+            invite
+                .link()
+                .ends_with("&account=any&loader=0.20.1&mods=uim1dISX.W9og9eYF")
+        );
+        assert!(
+            invite
+                .message()
+                .contains("Version: Java Edition 26.3 (Fabric server, 2 mods)")
+        );
     }
 
     #[test]
