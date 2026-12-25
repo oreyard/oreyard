@@ -13,7 +13,7 @@ pub struct Invite<'a> {
     pub world: &'a str,
     /// Minecraft's version, e.g. "26.3".
     pub version: &'a str,
-    /// The kind of server: "Paper" or "Vanilla". Friends join both with normal Minecraft.
+    /// The kind of server: "Paper", "Vanilla" or "Fabric".
     pub kind: &'a str,
     /// The address to join at.
     pub address: &'a str,
@@ -23,9 +23,12 @@ pub struct Invite<'a> {
     pub from: Option<&'a str>,
     /// Only players with a bought Minecraft account can join.
     pub bought_only: bool,
-    /// A Fabric world's mods that friends need: Fabric Loader's version and the mods' Modrinth
-    /// version ids. The invite page gets them for the friend, straight from Modrinth.
+    /// The mods friends need: Fabric Loader's version and the mods' Modrinth version ids (a
+    /// Fabric world's mods, and Iris for a shader). The invite page gets them for the friend,
+    /// straight from Modrinth.
     pub mods: Option<(&'a str, Vec<&'a str>)>,
+    /// The world's shader: its Modrinth version id.
+    pub shader: Option<&'a str>,
 }
 
 impl Invite<'_> {
@@ -55,16 +58,25 @@ impl Invite<'_> {
             let ids: Vec<String> = mods.iter().map(|id| encode(id)).collect();
             values.push(format!("mods={}", ids.join(".")));
         }
+        if let Some(shader) = self.shader {
+            values.push(format!("shader={}", encode(shader)));
+        }
         format!("{PAGE}#{}", values.join("&"))
     }
 
     /// The message to paste: who, what, where, and the link for help.
     pub fn message(&self) -> String {
-        let server = match &self.mods {
-            Some((_, mods)) if mods.len() == 1 => format!("{} server, 1 mod", self.kind),
-            Some((_, mods)) => format!("{} server, {} mods", self.kind, mods.len()),
-            None => format!("{} server", self.kind),
-        };
+        let mut server = format!("{} server", self.kind);
+        // A Vanilla or Paper world's mods are only the shader's: it says shader alone.
+        match &self.mods {
+            Some((_, mods)) if self.kind != "Fabric" || mods.is_empty() => {}
+            Some((_, mods)) if mods.len() == 1 => server.push_str(", 1 mod"),
+            Some((_, mods)) => server.push_str(&format!(", {} mods", mods.len())),
+            None => {}
+        }
+        if self.shader.is_some() {
+            server.push_str(", a shader");
+        }
         format!(
             "Come play Minecraft with me on {world}!\n\
              Address: {address}\n\
@@ -106,7 +118,38 @@ mod tests {
             from: Some("Surani"),
             bought_only: false,
             mods: None,
+            shader: None,
         }
+    }
+
+    #[test]
+    fn a_shader_goes_along_with_iris() {
+        let invite = Invite {
+            kind: "Vanilla",
+            with_port: None,
+            mods: Some(("0.20.1", vec!["YL57xq9U", "AANobbMI"])),
+            shader: Some("fokAwHpM"),
+            ..sunny()
+        };
+        assert!(
+            invite
+                .link()
+                .ends_with("&loader=0.20.1&mods=YL57xq9U.AANobbMI&shader=fokAwHpM")
+        );
+        assert!(
+            invite
+                .message()
+                .contains("Version: Java Edition 26.3 (Vanilla server, a shader)")
+        );
+        let modded = Invite {
+            kind: "Fabric",
+            ..invite
+        };
+        assert!(
+            modded
+                .message()
+                .contains("(Fabric server, 2 mods, a shader)")
+        );
     }
 
     #[test]

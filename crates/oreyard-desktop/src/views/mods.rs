@@ -2,7 +2,9 @@
 //! the shop (find a mod, by name or by kind) or one mod's own page. In a small window it's one or
 //! the other.
 //!
-//! A Vanilla world gets the page too, with the one thing that opens it up: changing to Fabric.
+//! Any world can have a shader too (it only runs in players' Minecraft): on the shelf under the
+//! mods, "Shaders" in the shop. Vanilla and Paper worlds get the page with shaders alone, and
+//! Vanilla with a way to change to Fabric.
 
 use std::thread;
 use std::time::Duration;
@@ -11,7 +13,7 @@ use gpui::{
     AnyElement, Context, Div, Entity, Focusable, FontWeight, IntoElement, SharedString, Stateful,
     Window, div, img, prelude::*, px,
 };
-use oreyard_core::{Addon, Found, Modrinth, PAGE_SIZE, ServerKind, Side};
+use oreyard_core::{Addon, Found, Modrinth, PAGE_SIZE, ServerKind, Shader, Side};
 use oreyard_ui::{
     Button, Icon, IconName, IconTile, Pill, TextInput, Theme, focus_ring, status_dot, tip,
 };
@@ -31,8 +33,11 @@ const CARD: f32 = 196.;
 /// Typing waits this long for a pause before it searches.
 const PAUSE: Duration = Duration::from_millis(300);
 
+/// Not a kind of mod: the shop shows shaders.
+const SHADERS: &str = "shaders";
+
 /// The kinds of mods to look through: the words, and Modrinth's own name for each.
-const KINDS: [(&str, Option<&str>); 7] = [
+const KINDS: [(&str, Option<&str>); 8] = [
     ("All", None),
     ("New places", Some("worldgen")),
     ("Adventure", Some("adventure")),
@@ -40,6 +45,7 @@ const KINDS: [(&str, Option<&str>); 7] = [
     ("Storage", Some("storage")),
     ("Magic", Some("magic")),
     ("Tech", Some("technology")),
+    ("Shaders", Some(SHADERS)),
 ];
 
 /// What's open on the right.
@@ -48,6 +54,8 @@ pub enum Open {
     Shop,
     /// One mod's page, by its project id.
     Mod(String),
+    /// The shader's page.
+    Shader,
 }
 
 /// One search: what was looked for.
@@ -126,7 +134,11 @@ fn ask(shell: &mut Shell, wanted: Wanted, from: u32, cx: &mut Context<Shell>) {
     let (sender, receiver) = async_channel::bounded(1);
     let looking = wanted.clone();
     thread::spawn(move || {
-        let page = Modrinth::new().search(&looking.query, &looking.version, looking.kind, from);
+        let modrinth = Modrinth::new();
+        let page = match looking.kind {
+            Some(SHADERS) => modrinth.search_shaders(&looking.query, &looking.version, from),
+            kind => modrinth.search(&looking.query, &looking.version, kind, from),
+        };
         let _ = sender.send_blocking(page);
     });
     cx.spawn(async move |shell, cx| {
@@ -197,9 +209,12 @@ pub fn render(
         let config = &entry.server.config;
         (config.kind, config.version.clone())
     };
-    if kind != ServerKind::Fabric {
-        return needs_fabric(shell, &name, kind, cx).into_any_element();
-    }
+    let looking = looking_for(shell, kind);
+    let placeholder = match looking {
+        Some(SHADERS) => "Find shaders",
+        _ => "Find mods",
+    };
+    (shell.mods.search).update(cx, |input, cx| input.set_placeholder(placeholder, cx));
     // The mods' pictures, and now and then a look for newer versions (both skip what's done).
     shell
         .servers
@@ -216,7 +231,7 @@ pub fn render(
         let wanted = Wanted {
             version,
             query: shell.mods.search.read(cx).text().trim().to_string(),
-            kind: shell.mods.kind,
+            kind: looking,
         };
         let shown = shell.mods.shown.as_ref().map(|shown| &shown.wanted);
         let asked = shell.mods.asking.as_ref().map(|(wanted, _)| wanted);
@@ -233,6 +248,10 @@ pub fn render(
         Some(Open::Shop) => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
         Some(Open::Mod(project)) => match entry.mods.iter().find(|m| m.is(project)) {
             Some(addon) => Some(mod_page(shell, entry, servers, addon, side_by_side, cx)),
+            None => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
+        },
+        Some(Open::Shader) => match &entry.shader {
+            Some(shader) => Some(shader_page(entry, servers, shader, side_by_side, cx)),
             None => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
         },
         None => None,
@@ -252,6 +271,19 @@ pub fn render(
         .children(shelf)
         .children(beside.map(|beside| div().flex_1().min_w_0().h_full().child(beside)))
         .into_any_element()
+}
+
+/// What the shop looks through: the kind picked, or shaders alone in a world without mods.
+fn looking_for(shell: &Shell, kind: ServerKind) -> Option<&'static str> {
+    match kind {
+        ServerKind::Fabric => shell.mods.kind,
+        _ => Some(SHADERS),
+    }
+}
+
+/// The page's name in the nav, for the way back in a small window.
+fn page_name(kind: ServerKind) -> &'static str {
+    crate::views::shell::Page::Mods.label_for(kind)
 }
 
 fn card(theme: &Theme) -> Div {
@@ -350,28 +382,39 @@ fn row(id: impl Into<SharedString>, picked: bool, theme: &Theme) -> Stateful<Div
 
 fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Context<Shell>) -> Div {
     let theme = *Theme::of(cx);
-    let picked: Vec<&Addon> = entry.mods.iter().filter(|m| m.picked).collect();
-    let helpers: Vec<&Addon> = entry.mods.iter().filter(|m| !m.picked).collect();
+    let fabric = entry.server.config.kind == ServerKind::Fabric;
+    let mods: &[Addon] = if fabric { &entry.mods } else { &[] };
+    let picked: Vec<&Addon> = mods.iter().filter(|m| m.picked).collect();
+    let helpers: Vec<&Addon> = mods.iter().filter(|m| !m.picked).collect();
+    let (find_icon, find_words) = match fabric {
+        true => (IconName::Compass, "Find mods"),
+        false => (IconName::Sun, "Find shaders"),
+    };
     let find = row("find-mods", open == Some(&Open::Shop), &theme)
-        .child(IconTile::new(IconName::Compass, theme.primary, 32.))
-        .child(div().font_weight(FontWeight::MEDIUM).child("Find mods"))
+        .child(IconTile::new(find_icon, theme.primary, 32.))
+        .child(div().font_weight(FontWeight::MEDIUM).child(find_words))
         .on_click(cx.listener(|shell, _event, _window, cx| {
             shell.mods.open = Some(Open::Shop);
             shell.confirm = None;
             cx.notify();
         }));
-    let label = div()
-        .px_3()
-        .pt_3()
-        .pb_1()
-        .text_size(px(12.))
-        .line_height(px(16.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.muted_foreground)
-        .child(match picked.len() {
+    let label = |words: String| {
+        div()
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.muted_foreground)
+            .child(words)
+    };
+    let mods_label = fabric.then(|| {
+        label(match picked.len() {
             0 => "In your world".to_string(),
             n => format!("In your world · {n}"),
-        });
+        })
+    });
     let rows = picked.iter().map(|addon| {
         let this = open == Some(&Open::Mod(addon.project_id.clone()));
         let update = entry
@@ -455,7 +498,7 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
         }
         _ => None,
     });
-    let nothing = (picked.is_empty() && coming.is_none()).then(|| {
+    let nothing = (fabric && picked.is_empty() && coming.is_none()).then(|| {
         div()
             .px_3()
             .py_1()
@@ -517,8 +560,9 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
             })),
         )
     });
-    // The mods friends need in their own Minecraft, in one file to send them.
-    let for_friends = entry.mods.iter().any(|m| m.client != Side::Unsupported);
+    let shader = shader_shelf(entry, servers, open, cx);
+    // The mods friends need in their own Minecraft, and the shader, in one file to send them.
+    let for_friends = mods.iter().any(|m| m.client != Side::Unsupported) || entry.shader.is_some();
     let pack = for_friends.then(|| {
         Button::new(
             "pack",
@@ -554,13 +598,118 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
                 .overflow_y_scroll()
                 .px_2()
                 .pb_2()
-                .child(label)
+                .children(mods_label)
                 .children(rows)
                 .children(coming)
                 .children(nothing)
-                .children(helpers_line),
+                .children(helpers_line)
+                .child(label("Shader".to_string()))
+                .child(shader)
+                .children(to_fabric(entry, cx)),
         )
         .children(bottom)
+}
+
+/// The shelf's shader line: the shader, one on its way, or none yet (which opens the shaders).
+fn shader_shelf(
+    entry: &ServerEntry,
+    servers: &Servers,
+    open: Option<&Open>,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let coming = (entry.picking_shader.as_ref()).filter(|project| {
+        entry
+            .shader
+            .as_ref()
+            .is_none_or(|s| s.pack.project_id != **project)
+    });
+    match (&entry.shader, coming) {
+        (_, Some(_)) => row("shader-coming", false, &theme)
+            .cursor_default()
+            .child(div().size(px(32.)).rounded(px(7.)).bg(theme.secondary))
+            .child(small("Picking a shader…", &theme))
+            .into_any_element(),
+        (Some(shader), None) => {
+            let pack = &shader.pack;
+            row("shader", open == Some(&Open::Shader), &theme)
+                .child(picture(pack.icon_url.as_deref(), 32., servers, &theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(pack.title.clone()),
+                        )
+                        .child(small(pack.version_number.clone(), &theme)),
+                )
+                .on_click(cx.listener(|shell, _event, _window, cx| {
+                    shell.mods.open = Some(Open::Shader);
+                    shell.confirm = None;
+                    cx.notify();
+                }))
+                .into_any_element()
+        }
+        (None, None) => row("no-shader", false, &theme)
+            .h(px(36.))
+            .child(div().text_color(theme.muted_foreground).child("None yet"))
+            .on_click(cx.listener(|shell, _event, _window, cx| {
+                shell.mods.kind = Some(SHADERS);
+                shell.mods.open = Some(Open::Shop);
+                shell.confirm = None;
+                cx.notify();
+            }))
+            .into_any_element(),
+    }
+}
+
+/// In a Vanilla world: mods need Fabric, and the button that changes it (while the world is off).
+fn to_fabric(entry: &ServerEntry, cx: &Context<Shell>) -> Option<Div> {
+    if entry.server.config.kind != ServerKind::Vanilla {
+        return None;
+    }
+    let theme = *Theme::of(cx);
+    let off = entry.can_start() && entry.task.is_none();
+    let changing = entry.changing_to.is_some();
+    let name = entry.server.name.clone();
+    let button = Button::new(
+        "to-fabric",
+        if changing {
+            "Changing…"
+        } else {
+            "Change to Fabric"
+        },
+    )
+    .small()
+    .busy(changing)
+    .disabled(!off)
+    .on_click(cx.listener(move |shell, _event, _window, cx| {
+        let name = name.clone();
+        shell.servers.update(cx, |servers, cx| {
+            servers.change_kind(&name, ServerKind::Fabric, cx)
+        });
+    }));
+    Some(
+        div()
+            .px_3()
+            .pt_5()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_2()
+            .child(small("Mods need Fabric", &theme))
+            .child(
+                div()
+                    .id("to-fabric-tip")
+                    .when(!off && !changing, |tip_box| {
+                        tip_box.tooltip(tip("Stop your world first"))
+                    })
+                    .child(button),
+            ),
+    )
 }
 
 // ----- The shop -----
@@ -582,19 +731,22 @@ fn shop(
     } - 2. * 20.;
     let columns = (((inner + 12.) / (CARD + 12.)).floor() as usize).clamp(1, 3);
     let question = question(shell, entry, servers, cx);
-    let pills = div()
-        .flex()
-        .flex_wrap()
-        .gap_1()
-        .children(KINDS.iter().map(|(words, kind)| {
-            let kind = *kind;
-            Pill::new(SharedString::from(format!("kind-{words}")), *words)
-                .selected(shell.mods.kind == kind)
-                .on_click(cx.listener(move |shell, _event, _window, cx| {
-                    shell.mods.kind = kind;
-                    cx.notify();
-                }))
-        }));
+    let fabric = entry.server.config.kind == ServerKind::Fabric;
+    let pills = fabric.then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .children(KINDS.iter().map(|(words, kind)| {
+                let kind = *kind;
+                Pill::new(SharedString::from(format!("kind-{words}")), *words)
+                    .selected(shell.mods.kind == kind)
+                    .on_click(cx.listener(move |shell, _event, _window, cx| {
+                        shell.mods.kind = kind;
+                        cx.notify();
+                    }))
+            }))
+    });
     let wanted_query = shell.mods.search.read(cx).text().trim().to_string();
     let searching = shell
         .mods
@@ -627,17 +779,24 @@ fn shop(
             .flex()
             .justify_center()
             .text_color(theme.muted_foreground)
-            .child(if wanted_query.is_empty() {
-                "No mods of this kind for this Minecraft version yet".to_string()
-            } else {
-                format!("Nothing called \u{201c}{wanted_query}\u{201d}")
-            })
+            .child(
+                if wanted_query.is_empty() && shown.wanted.kind == Some(SHADERS) {
+                    "No shaders for this Minecraft version yet".to_string()
+                } else if wanted_query.is_empty() {
+                    "No mods of this kind for this Minecraft version yet".to_string()
+                } else {
+                    format!("Nothing called \u{201c}{wanted_query}\u{201d}")
+                },
+            )
             .into_any_element(),
         Some(shown) => {
             let cards: Vec<AnyElement> = shown
                 .found
                 .iter()
-                .map(|found| shop_card(shell, entry, servers, found, cx))
+                .map(|found| match shown.wanted.kind {
+                    Some(SHADERS) => shader_card(entry, servers, found, cx),
+                    _ => shop_card(shell, entry, servers, found, cx),
+                })
                 .collect();
             let mut rows = Vec::new();
             let mut cards = cards.into_iter().peekable();
@@ -690,10 +849,10 @@ fn shop(
                 .flex()
                 .flex_col()
                 .gap_3()
-                .children((!side_by_side).then(|| back(cx)))
+                .children((!side_by_side).then(|| back(entry, cx)))
                 .children(question)
                 .child(search_box(shell, window, cx))
-                .child(pills),
+                .children(pills),
         )
         .child(
             div()
@@ -854,6 +1013,103 @@ fn shop_card(
         .into_any_element()
 }
 
+/// A shader in the shop: Use it (at once: the server doesn't change), or it's the one in use.
+fn shader_card(
+    entry: &ServerEntry,
+    servers: &Servers,
+    found: &Found,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let id = &found.project_id;
+    let in_use = entry
+        .shader
+        .as_ref()
+        .is_some_and(|s| s.pack.project_id == *id);
+    let picking = entry.picking_shader.as_deref() == Some(id.as_str());
+    let name = entry.server.name.clone();
+    let button: AnyElement = match (in_use, picking) {
+        (_, true) => Button::new(SharedString::from(format!("use-{id}")), "Picking…")
+            .small()
+            .busy(true)
+            .disabled(true)
+            .into_any_element(),
+        (true, false) => div()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(px(12.))
+            .text_color(theme.muted_foreground)
+            .child(Icon::new(IconName::Check).color(theme.live))
+            .child("In use")
+            .into_any_element(),
+        (false, false) => {
+            let project = found.project_id.clone();
+            Button::new(SharedString::from(format!("use-{id}")), "Use")
+                .small()
+                .icon(IconName::Sun)
+                .disabled(entry.picking_shader.is_some())
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    let (name, project) = (name.clone(), project.clone());
+                    shell.servers.update(cx, |servers, cx| {
+                        servers.pick_shader(&name, &project, false, cx)
+                    });
+                }))
+                .into_any_element()
+        }
+    };
+    div()
+        .id(SharedString::from(format!("card-{id}")))
+        .h_full()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .rounded(theme.radius_small)
+        .border_1()
+        .border_color(theme.border)
+        .when(in_use, |card| {
+            let wash = theme.hover;
+            card.cursor_pointer()
+                .hover(move |style| style.bg(wash))
+                .on_click(cx.listener(|shell, _event, _window, cx| {
+                    shell.mods.open = Some(Open::Shader);
+                    cx.notify();
+                }))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(picture(found.icon_url.as_deref(), 44., servers, &theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(found.title.clone()),
+                        )
+                        .child(small(downloads(found.downloads), &theme)),
+                ),
+        )
+        .child(
+            div()
+                .h(px(40.))
+                .overflow_hidden()
+                .text_color(theme.muted_foreground)
+                .text_ellipsis()
+                .line_clamp(2)
+                .child(found.description.clone()),
+        )
+        .child(div().flex().justify_end().child(button))
+        .into_any_element()
+}
+
 /// The question before a change that restarts the world (or takes a mod out): the mod, who's
 /// playing, and the answer.
 fn question(
@@ -959,9 +1215,9 @@ fn question(
 }
 
 /// The way back to the shelf, in a small window.
-fn back(cx: &Context<Shell>) -> Div {
+fn back(entry: &ServerEntry, cx: &Context<Shell>) -> Div {
     div().flex().ml(px(-12.)).child(
-        Button::new("all-mods", "Mods")
+        Button::new("all-mods", page_name(entry.server.config.kind))
             .icon(IconName::Left)
             .small()
             .ghost()
@@ -1172,7 +1428,7 @@ fn mod_page(
                 .flex()
                 .flex_col()
                 .gap_5()
-                .children((!side_by_side).then(|| back(cx)))
+                .children((!side_by_side).then(|| back(entry, cx)))
                 .child(head)
                 .children((!addon.description.is_empty()).then(|| {
                     div()
@@ -1189,60 +1445,149 @@ fn mod_page(
         .into_any_element()
 }
 
-// ----- A world that isn't Fabric -----
+// ----- The shader -----
 
-/// Mods need Fabric: the one button that changes it (while the world is off).
-fn needs_fabric(shell: &Shell, name: &str, kind: ServerKind, cx: &Context<Shell>) -> Div {
+/// The shader's own page: what it is, what comes with it for friends, and a way to change it or
+/// take it away (both at once: the server doesn't change).
+fn shader_page(
+    entry: &ServerEntry,
+    servers: &Servers,
+    shader: &Shader,
+    side_by_side: bool,
+    cx: &Context<Shell>,
+) -> AnyElement {
     let theme = *Theme::of(cx);
-    let servers = shell.servers.read(cx);
-    let entry = servers.entry(name);
-    let off = entry.is_some_and(|entry| entry.can_start() && entry.task.is_none());
-    let changing = entry.is_some_and(|entry| entry.changing_to.is_some());
-    let name = name.to_string();
-    let words = match kind {
-        ServerKind::Paper => "Paper worlds take plugins, not mods",
-        _ => "Mods need Fabric",
-    };
-    let button = (kind == ServerKind::Vanilla).then(|| {
-        let button = Button::new(
-            "to-fabric",
-            if changing {
-                "Changing…"
-            } else {
-                "Change to Fabric"
-            },
+    let pack = &shader.pack;
+    let url = format!("https://modrinth.com/shader/{}", pack.slug);
+    let modrinth = Button::new("on-modrinth", "Modrinth")
+        .icon(IconName::Out)
+        .small()
+        .on_click(move |_event, _window, cx| cx.open_url(&url));
+    let head = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(picture(pack.icon_url.as_deref(), 64., servers, &theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(32.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(pack.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(format!("Version {}", pack.version_number)),
+                ),
         )
-        .primary()
-        .busy(changing)
-        .disabled(!off)
-        .on_click(cx.listener(move |shell, _event, _window, cx| {
-            let name = name.clone();
-            shell.servers.update(cx, |servers, cx| {
-                servers.change_kind(&name, ServerKind::Fabric, cx)
-            });
-        }));
+        .child(modrinth);
+    let label = |text: &'static str| {
         div()
-            .id("to-fabric-tip")
-            .when(!off && !changing, |tip_box| {
-                tip_box.tooltip(tip("Stop your world first"))
-            })
-            .child(button)
-    });
-    card(&theme).child(
+            .mb_2()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.muted_foreground)
+            .child(text)
+    };
+    let chip = |other: &Addon| {
         div()
-            .flex_1()
+            .h(px(36.))
+            .pl_1()
+            .pr_3()
             .flex()
-            .flex_col()
             .items_center()
-            .justify_center()
-            .gap_4()
+            .gap_2()
+            .rounded(theme.radius_small)
+            .bg(theme.secondary)
+            .child(picture(other.icon_url.as_deref(), 28., servers, &theme))
             .child(
                 div()
-                    .text_size(px(16.))
-                    .line_height(px(24.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(words),
+                    .child(other.title.clone()),
             )
-            .children(button),
-    )
+    };
+    let friends: Vec<String> = entry.friends.iter().map(|f| f.name.clone()).collect();
+    let name = entry.server.name.clone();
+    let actions = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .child(
+            Button::new("change-shader", "Change")
+                .icon(IconName::Sun)
+                .disabled(entry.picking_shader.is_some())
+                .on_click(cx.listener(|shell, _event, _window, cx| {
+                    shell.mods.kind = Some(SHADERS);
+                    shell.mods.open = Some(Open::Shop);
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("remove-shader", "Remove")
+                .ghost()
+                .icon(IconName::Trash)
+                .disabled(entry.picking_shader.is_some())
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    let name = name.clone();
+                    shell
+                        .servers
+                        .update(cx, |servers, cx| servers.remove_shader(&name, cx));
+                })),
+        );
+    card(&theme)
+        .child(
+            div()
+                .id("shader-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .children((!side_by_side).then(|| back(entry, cx)))
+                .child(head)
+                .children((!pack.description.is_empty()).then(|| {
+                    div()
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .child(pack.description.clone())
+                }))
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child("Only in your friends' Minecraft, turned on by their pack"),
+                )
+                .child(
+                    div().child(label("Comes with")).child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(shader.with.iter().map(chip)),
+                    ),
+                )
+                .child(
+                    div()
+                        .child(label("Your friends see it"))
+                        .children(people::faces(&friends, 28., 6, &theme))
+                        .children(friends.is_empty().then(|| {
+                            div()
+                                .text_color(theme.muted_foreground)
+                                .child("Once they open the pack")
+                        })),
+                ),
+        )
+        .child(div().flex_none().px_6().pb_5().pt_2().child(actions))
+        .into_any_element()
 }

@@ -2,7 +2,9 @@
 //! of its own. A world that's on is stopped first and started again after: a mod only loads when
 //! the server starts, and Java holds the files open while it runs.
 //!
-//! Also the mods' pictures, fetched one after the other in the back and kept for the window.
+//! Also the world's shader (any type of world), which only changes Oreyard's list: the server
+//! never runs it, so picking one needs no restart. And the mods' pictures, fetched one after the
+//! other in the back and kept for the window.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -17,6 +19,8 @@ use super::{Next, Servers, Task, sentence};
 
 /// Updates are looked for at most this often, while the Mods page is open.
 const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
+/// After a look that failed (no internet), the next one is this much later.
+const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
 /// A change to a world's mods.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -275,6 +279,84 @@ impl Servers {
         cx.notify();
     }
 
+    /// Picks the world's shader (`project`: its id), on a thread: Modrinth is asked which
+    /// version, and for Iris. `quiet`: no message (the shader picked again for a new Minecraft
+    /// version).
+    pub fn pick_shader(
+        &mut self,
+        name: &str,
+        project: &str,
+        quiet: bool,
+        cx: &mut Context<Servers>,
+    ) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        if entry.picking_shader.is_some() {
+            return;
+        }
+        entry.picking_shader = Some(project.to_string());
+        let (sender, receiver) = async_channel::bounded(1);
+        let (owned_name, owned_project) = (name.to_string(), project.to_string());
+        thread::spawn(move || {
+            let result = oreyard.set_shader(&owned_name, &owned_project, &Modrinth::new());
+            let _ = sender.send_blocking(result.map_err(|error| error.to_string()));
+        });
+        let name = name.to_string();
+        cx.spawn(async move |servers, cx| {
+            let Ok(result) = receiver.recv().await else {
+                return;
+            };
+            let _ = servers.update(cx, |servers, cx| {
+                let Some(entry) = servers.entry_mut(&name) else {
+                    return;
+                };
+                entry.picking_shader = None;
+                match result {
+                    Ok(shader) => {
+                        let title = shader.pack.title.clone();
+                        let icon = shader.pack.icon_url.clone();
+                        entry.shader = Some(shader);
+                        servers.want_icons(icon.into_iter().collect(), cx);
+                        if !quiet {
+                            let words =
+                                format!("{title} is your world's shader, in the friends' pack.");
+                            servers.say(&name, words, true, cx);
+                        }
+                    }
+                    Err(_) if quiet => {}
+                    Err(error) => servers.say(&name, sentence(&error), false, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Takes the world's shader away.
+    pub fn remove_shader(&mut self, name: &str, cx: &mut Context<Servers>) {
+        let Some(oreyard) = self.oreyard.clone() else {
+            return;
+        };
+        match oreyard.remove_shader(name) {
+            Ok(gone) => {
+                if let Some(entry) = self.entry_mut(name) {
+                    entry.shader = None;
+                }
+                if let Some(gone) = gone {
+                    let words = format!("{} is out of your world.", gone.pack.title);
+                    self.say(name, words, true, cx);
+                }
+            }
+            Err(error) => self.say(name, sentence(&error.to_string()), false, cx),
+        }
+        cx.notify();
+    }
+
     /// The Mods page shows this world: its mods' pictures, and now and then a look for newer
     /// versions of them. Called every time the page is drawn; does nothing that's done.
     pub fn mods_shown(&mut self, name: &str, cx: &mut Context<Servers>) {
@@ -284,19 +366,34 @@ impl Servers {
         let Some(entry) = self.entry_mut(name) else {
             return;
         };
-        if entry.server.config.kind != ServerKind::Fabric {
-            return;
-        }
-        let icons: Vec<String> = entry
-            .mods
-            .iter()
+        let icons: Vec<String> = (entry.mods.iter())
+            .chain(
+                entry
+                    .shader
+                    .iter()
+                    .flat_map(|s| std::iter::once(&s.pack).chain(&s.with)),
+            )
             .filter_map(|m| m.icon_url.clone())
             .collect();
         let due = entry
             .mod_updates_looked
             .is_none_or(|at| at.elapsed() >= LOOK_FOR_UPDATES_EVERY);
-        if due && !entry.mods.is_empty() {
+        // A shader picked for the Minecraft version from before: picked again for this one.
+        let stale_shader = (entry.shader.as_ref())
+            .filter(|shader| shader.game != entry.server.config.version)
+            .map(|shader| shader.pack.project_id.clone())
+            .filter(|_| due && entry.picking_shader.is_none());
+        let fabric = entry.server.config.kind == ServerKind::Fabric;
+        if due && (stale_shader.is_some() || fabric && !entry.mods.is_empty()) {
             entry.mod_updates_looked = Some(Instant::now());
+        }
+        if let Some(project) = stale_shader {
+            self.pick_shader(name, &project, true, cx);
+        }
+        let Some(entry) = self.entry_mut(name) else {
+            return;
+        };
+        if due && fabric && !entry.mods.is_empty() {
             let (sender, receiver) = async_channel::bounded(1);
             let owned_name = name.to_string();
             thread::spawn(move || {
@@ -313,8 +410,12 @@ impl Servers {
                     };
                     match result {
                         Ok(updates) => entry.mod_updates = updates,
-                        // Without internet: try again the next time the page opens.
-                        Err(_) => entry.mod_updates_looked = None,
+                        // Without internet: again in a minute (the page is drawn far more
+                        // often, and a failure draws it again).
+                        Err(_) => {
+                            entry.mod_updates_looked = Instant::now()
+                                .checked_sub(LOOK_FOR_UPDATES_EVERY - LOOK_AGAIN_AFTER)
+                        }
                     }
                     cx.notify();
                 });
