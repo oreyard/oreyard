@@ -128,6 +128,12 @@ every mod that runs in players' Minecraft. Friends open it in the
 [Modrinth App](https://modrinth.com/app) or [Prism Launcher](https://prismlauncher.org), which
 download it all from Modrinth.
 
+A world can also have a shader, which changes how it looks in players' Minecraft (light, shadows,
+water). `oreyard mods shaders survival` finds them, `oreyard mods shader survival
+complementary-reimagined` picks one. The server doesn't change: the shader goes in the friends' pack
+with [Iris](https://modrinth.com/mod/iris) and Sodium, turned on. Any type of server can have one,
+Vanilla and Paper too, since they let in players whose Minecraft runs Fabric.
+
 ### Offline mode
 
 `oreyard new <name> --offline` sets `online-mode=false`, so players without a bought Minecraft
