@@ -4356,7 +4356,7 @@ dependencies = [
 [[package]]
 name = "oreyard-core"
 version = "0.1.8"
-source = "git+https://github.com/oreyard/oreyard-core#f278fb6f0c7773817c55f00c30f2ff7d959f80d7"
+source = "git+https://github.com/oreyard/oreyard-core#237267f635603769da886fb6089fbf0d612a674e"
 dependencies = [
  "base64 0.22.1",
  "chrono",
