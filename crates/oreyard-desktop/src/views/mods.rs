@@ -2,9 +2,11 @@
 //! the shop (find a mod, by name or by kind) or one mod's own page. In a small window it's one or
 //! the other.
 //!
+//! A Paper world's page is the same with plugins (called Plugins in the nav).
+//!
 //! Any world can have a shader too (it only runs in players' Minecraft): on the shelf under the
-//! mods, "Shaders" in the shop. Vanilla and Paper worlds get the page with shaders alone, and
-//! Vanilla with a way to change to Fabric.
+//! mods, "Shaders" in the shop. Vanilla worlds get the page with shaders alone, and a way to
+//! change to Fabric.
 
 use std::thread;
 use std::time::Duration;
@@ -13,12 +15,12 @@ use gpui::{
     AnyElement, Context, Div, Entity, Focusable, FontWeight, IntoElement, SharedString, Stateful,
     Window, div, img, prelude::*, px,
 };
-use oreyard_core::{Addon, Found, Modrinth, PAGE_SIZE, ServerKind, Shader, Side};
+use oreyard_core::{Addon, Flavor, Found, Modrinth, PAGE_SIZE, ServerKind, Shader, Side};
 use oreyard_ui::{
     Button, Icon, IconName, IconTile, Pill, TextInput, Theme, focus_ring, status_dot, tip,
 };
 
-use crate::servers::{ModAction, ServerEntry, Servers};
+use crate::servers::{ModAction, ServerEntry, Servers, addon_words};
 use crate::views::people;
 use crate::views::shell::{Confirm, Shell};
 
@@ -37,7 +39,7 @@ const PAUSE: Duration = Duration::from_millis(300);
 const SHADERS: &str = "shaders";
 
 /// The kinds of mods to look through: the words, and Modrinth's own name for each.
-const KINDS: [(&str, Option<&str>); 8] = [
+const MOD_KINDS: [(&str, Option<&str>); 8] = [
     ("All", None),
     ("New places", Some("worldgen")),
     ("Adventure", Some("adventure")),
@@ -45,6 +47,17 @@ const KINDS: [(&str, Option<&str>); 8] = [
     ("Storage", Some("storage")),
     ("Magic", Some("magic")),
     ("Tech", Some("technology")),
+    ("Shaders", Some(SHADERS)),
+];
+
+/// The kinds of plugins.
+const PLUGIN_KINDS: [(&str, Option<&str>); 7] = [
+    ("All", None),
+    ("Gameplay", Some("game-mechanics")),
+    ("Admin", Some("management")),
+    ("Chat", Some("social")),
+    ("Economy", Some("economy")),
+    ("Minigames", Some("minigame")),
     ("Shaders", Some(SHADERS)),
 ];
 
@@ -64,6 +77,8 @@ struct Wanted {
     version: String,
     query: String,
     kind: Option<&'static str>,
+    /// Paper plugins, not Fabric mods.
+    plugins: bool,
 }
 
 /// The mods found, for one search.
@@ -78,7 +93,7 @@ struct Shown {
 /// The page's own state, kept by the window.
 pub struct ModsPage {
     pub(crate) search: Entity<TextInput>,
-    kind: Option<&'static str>,
+    pub(crate) kind: Option<&'static str>,
     /// `None`: nothing picked yet (in a small window, that's the shelf alone).
     pub(crate) open: Option<Open>,
     shown: Option<Shown>,
@@ -137,6 +152,9 @@ fn ask(shell: &mut Shell, wanted: Wanted, from: u32, cx: &mut Context<Shell>) {
         let modrinth = Modrinth::new();
         let page = match looking.kind {
             Some(SHADERS) => modrinth.search_shaders(&looking.query, &looking.version, from),
+            kind if looking.plugins => {
+                modrinth.search_plugins(&looking.query, &looking.version, kind, from)
+            }
             kind => modrinth.search(&looking.query, &looking.version, kind, from),
         };
         let _ = sender.send_blocking(page);
@@ -212,6 +230,7 @@ pub fn render(
     let looking = looking_for(shell, kind);
     let placeholder = match looking {
         Some(SHADERS) => "Find shaders",
+        _ if kind == ServerKind::Paper => "Find plugins",
         _ => "Find mods",
     };
     (shell.mods.search).update(cx, |input, cx| input.set_placeholder(placeholder, cx));
@@ -232,6 +251,7 @@ pub fn render(
             version,
             query: shell.mods.search.read(cx).text().trim().to_string(),
             kind: looking,
+            plugins: kind == ServerKind::Paper,
         };
         let shown = shell.mods.shown.as_ref().map(|shown| &shown.wanted);
         let asked = shell.mods.asking.as_ref().map(|(wanted, _)| wanted);
@@ -275,9 +295,17 @@ pub fn render(
 
 /// What the shop looks through: the kind picked, or shaders alone in a world without mods.
 fn looking_for(shell: &Shell, kind: ServerKind) -> Option<&'static str> {
-    match kind {
-        ServerKind::Fabric => shell.mods.kind,
-        _ => Some(SHADERS),
+    match Flavor::of(kind) {
+        Some(_) => shell.mods.kind,
+        None => Some(SHADERS),
+    }
+}
+
+/// The kinds the shop offers, for what the world takes.
+fn kinds(flavor: Flavor) -> &'static [(&'static str, Option<&'static str>)] {
+    match flavor {
+        Flavor::Mods => &MOD_KINDS,
+        Flavor::Plugins => &PLUGIN_KINDS,
     }
 }
 
@@ -382,13 +410,17 @@ fn row(id: impl Into<SharedString>, picked: bool, theme: &Theme) -> Stateful<Div
 
 fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Context<Shell>) -> Div {
     let theme = *Theme::of(cx);
-    let fabric = entry.server.config.kind == ServerKind::Fabric;
+    let kind = entry.server.config.kind;
+    let flavor = Flavor::of(kind);
+    let fabric = flavor.is_some();
+    let (one, many) = addon_words(kind);
     let mods: &[Addon] = if fabric { &entry.mods } else { &[] };
     let picked: Vec<&Addon> = mods.iter().filter(|m| m.picked).collect();
     let helpers: Vec<&Addon> = mods.iter().filter(|m| !m.picked).collect();
-    let (find_icon, find_words) = match fabric {
-        true => (IconName::Compass, "Find mods"),
-        false => (IconName::Sun, "Find shaders"),
+    let (find_icon, find_words) = match flavor {
+        Some(Flavor::Mods) => (IconName::Compass, "Find mods"),
+        Some(Flavor::Plugins) => (IconName::Compass, "Find plugins"),
+        None => (IconName::Sun, "Find shaders"),
     };
     let find = row("find-mods", open == Some(&Open::Shop), &theme)
         .child(IconTile::new(find_icon, theme.primary, 32.))
@@ -545,8 +577,8 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
             Button::new(
                 "update-all",
                 match updates {
-                    1 => "Update 1 mod".to_string(),
-                    n => format!("Update {n} mods"),
+                    1 => format!("Update 1 {one}"),
+                    n => format!("Update {n} {many}"),
                 },
             )
             .icon(IconName::Refresh)
@@ -562,7 +594,9 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
     });
     let shader = shader_shelf(entry, servers, open, cx);
     // The mods friends need in their own Minecraft, and the shader, in one file to send them.
-    let for_friends = mods.iter().any(|m| m.client != Side::Unsupported) || entry.shader.is_some();
+    let for_friends = kind == ServerKind::Fabric
+        && mods.iter().any(|m| m.client != Side::Unsupported)
+        || entry.shader.is_some();
     let pack = for_friends.then(|| {
         Button::new(
             "pack",
@@ -731,13 +765,13 @@ fn shop(
     } - 2. * 20.;
     let columns = (((inner + 12.) / (CARD + 12.)).floor() as usize).clamp(1, 3);
     let question = question(shell, entry, servers, cx);
-    let fabric = entry.server.config.kind == ServerKind::Fabric;
-    let pills = fabric.then(|| {
+    let (_, many) = addon_words(entry.server.config.kind);
+    let pills = Flavor::of(entry.server.config.kind).map(|flavor| {
         div()
             .flex()
             .flex_wrap()
             .gap_1()
-            .children(KINDS.iter().map(|(words, kind)| {
+            .children(kinds(flavor).iter().map(|(words, kind)| {
                 let kind = *kind;
                 Pill::new(SharedString::from(format!("kind-{words}")), *words)
                     .selected(shell.mods.kind == kind)
@@ -783,7 +817,7 @@ fn shop(
                 if wanted_query.is_empty() && shown.wanted.kind == Some(SHADERS) {
                     "No shaders for this Minecraft version yet".to_string()
                 } else if wanted_query.is_empty() {
-                    "No mods of this kind for this Minecraft version yet".to_string()
+                    format!("No {many} of this kind for this Minecraft version yet")
                 } else {
                     format!("Nothing called \u{201c}{wanted_query}\u{201d}")
                 },
@@ -1258,7 +1292,11 @@ fn mod_page(
     // Lists from before named a mod twice now and then.
     let mut seen = std::collections::HashSet::new();
     came_with.retain(|m| seen.insert(m.project_id.clone()));
-    let url = format!("https://modrinth.com/mod/{}", addon.slug);
+    let paper = entry.server.config.kind == ServerKind::Paper;
+    let url = match paper {
+        true => format!("https://modrinth.com/plugin/{}", addon.slug),
+        false => format!("https://modrinth.com/mod/{}", addon.slug),
+    };
     let modrinth = Button::new("on-modrinth", "Modrinth")
         .icon(IconName::Out)
         .small()
@@ -1347,7 +1385,8 @@ fn mod_page(
         )
     });
     let friends: Vec<String> = entry.friends.iter().map(|f| f.name.clone()).collect();
-    let players = (addon.client == Side::Required).then(|| {
+    // Friends of a Paper world join with plain Minecraft.
+    let players = (addon.client == Side::Required && !paper).then(|| {
         div()
             .child(label("Your friends need it too"))
             .children(people::faces(&friends, 28., 6, &theme))

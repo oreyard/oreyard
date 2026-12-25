@@ -31,7 +31,7 @@ use crate::notify::{self, Notice};
 use crate::views::Page;
 use crate::views::time;
 pub use cloud::{Cloud, Mark};
-pub use mods::{ModAction, ModIcons, ModWork};
+pub use mods::{ModAction, ModIcons, ModWork, addon_words};
 
 /// Console lines kept per server.
 const MAX_LINES: usize = 5_000;

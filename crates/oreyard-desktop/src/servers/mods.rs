@@ -1,4 +1,5 @@
-//! Mods in Fabric worlds: putting them in, taking them out and updating them, each on a thread
+//! Mods in Fabric worlds and plugins in Paper worlds: putting them in, taking them out and
+//! updating them, each on a thread
 //! of its own. A world that's on is stopped first and started again after: a mod only loads when
 //! the server starts, and Java holds the files open while it runs.
 //!
@@ -13,9 +14,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Image, ImageFormat};
-use oreyard_core::{Modrinth, ServerKind};
+use oreyard_core::{Flavor, Modrinth, ServerKind};
 
 use super::{Next, Servers, Task, sentence};
+
+/// What a world takes, in words: ("mod", "mods"), or ("plugin", "plugins") in a Paper world.
+pub fn addon_words(kind: ServerKind) -> (&'static str, &'static str) {
+    match Flavor::of(kind) {
+        Some(Flavor::Plugins) => ("plugin", "plugins"),
+        _ => ("mod", "mods"),
+    }
+}
 
 /// Updates are looked for at most this often, while the Mods page is open.
 const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -84,7 +93,7 @@ impl Servers {
         let Some(entry) = self.entry_mut(name) else {
             return;
         };
-        if entry.server.config.kind != ServerKind::Fabric {
+        if Flavor::of(entry.server.config.kind).is_none() {
             return;
         }
         if entry.takes_commands() {
@@ -199,12 +208,14 @@ impl Servers {
                 servers.want_icons(icons, cx);
                 match result {
                     Ok(change) => {
+                        let (one, many) = (servers.entry(&name))
+                            .map_or(("mod", "mods"), |e| addon_words(e.server.config.kind));
                         let words = match &action {
                             ModAction::Add { title, .. } => match change.added.len() {
                                 0 | 1 => format!("{title} is in your world."),
-                                2 => format!("{title} is in your world, with 1 mod it needs."),
+                                2 => format!("{title} is in your world, with 1 {one} it needs."),
                                 n => format!(
-                                    "{title} is in your world, with {} mods it needs.",
+                                    "{title} is in your world, with {} {many} it needs.",
                                     n - 1
                                 ),
                             },
@@ -212,9 +223,9 @@ impl Servers {
                                 format!("{title} is out of your world.")
                             }
                             ModAction::Update { .. } => match change.updated.as_slice() {
-                                [] => "Every mod is up to date.".to_string(),
-                                [one] => format!("{} is up to date.", one.title),
-                                many => format!("{} mods are up to date.", many.len()),
+                                [] => format!("Every {one} is up to date."),
+                                [just] => format!("{} is up to date.", just.title),
+                                all => format!("{} {many} are up to date.", all.len()),
                             },
                         };
                         servers.say(&name, words, true, cx);
@@ -383,8 +394,8 @@ impl Servers {
             .filter(|shader| shader.game != entry.server.config.version)
             .map(|shader| shader.pack.project_id.clone())
             .filter(|_| due && entry.picking_shader.is_none());
-        let fabric = entry.server.config.kind == ServerKind::Fabric;
-        if due && (stale_shader.is_some() || fabric && !entry.mods.is_empty()) {
+        let takes = Flavor::of(entry.server.config.kind).is_some();
+        if due && (stale_shader.is_some() || takes && !entry.mods.is_empty()) {
             entry.mod_updates_looked = Some(Instant::now());
         }
         if let Some(project) = stale_shader {
@@ -393,7 +404,7 @@ impl Servers {
         let Some(entry) = self.entry_mut(name) else {
             return;
         };
-        if due && fabric && !entry.mods.is_empty() {
+        if due && takes && !entry.mods.is_empty() {
             let (sender, receiver) = async_channel::bounded(1);
             let owned_name = name.to_string();
             thread::spawn(move || {
