@@ -133,6 +133,12 @@ Bukkit) plugins for its Minecraft version, and `oreyard mods add survival luckpe
 `plugins/` with the plugins it needs. Friends need nothing for them, so search leaves out plugins that
 need a mod in players' Minecraft.
 
+Data packs work in any server: `oreyard mods add survival terralith --datapack` puts one in the world's
+`datapacks` folder (`list`, `search`, `remove` and `update` take `--datapack` too). A server can also
+offer players a resource pack: `oreyard mods resourcepack survival low-on-fire` sets it in
+`server.properties` with its SHA-1, and Minecraft downloads it from Modrinth when a player joins (they can
+say no). Both count from the server's next start.
+
 A world can also have a shader, which changes how it looks in players' Minecraft (light, shadows,
 water). `oreyard mods shaders survival` finds them, `oreyard mods shader survival
 complementary-reimagined` picks one. The server doesn't change: the shader goes in the friends' pack
