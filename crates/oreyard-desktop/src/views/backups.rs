@@ -592,6 +592,7 @@ fn why(kind: BackupKind) -> &'static str {
         BackupKind::AfterStop => "When it stopped",
         BackupKind::Manual => "By you",
         BackupKind::BeforeRestore => "Before going back",
+        BackupKind::BeforeMods => "Before mods",
     }
 }
 
