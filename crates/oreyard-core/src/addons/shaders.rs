@@ -48,41 +48,7 @@ impl Modrinth {
                 title: self.title_of(project),
                 version: game.to_string(),
             })?;
-        let mut projects = self.projects(std::slice::from_ref(&version.project_id))?;
-        let info = projects
-            .remove(&version.project_id)
-            .ok_or_else(|| Error::BadModFile {
-                name: version.project_id.clone(),
-            })?;
-        let file = version
-            .files
-            .iter()
-            .find(|f| f.primary)
-            .or(version.files.first())
-            .filter(|f| is_trusted(f, ".zip"))
-            .ok_or_else(|| Error::BadModFile {
-                name: info.title.clone(),
-            })?;
-        let pack = Addon {
-            project_id: version.project_id.clone(),
-            slug: info.slug,
-            title: info.title,
-            description: info.description,
-            icon_url: info.icon_url.filter(|icon| !icon.is_empty()),
-            version_id: version.id.clone(),
-            version_number: version.version_number.clone(),
-            file_name: file.filename.clone(),
-            url: file.url.clone(),
-            sha512: file.hashes.sha512.to_ascii_lowercase(),
-            sha1: Some(file.hashes.sha1.to_ascii_lowercase())
-                .filter(|sha1| sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit()))
-                .unwrap_or_default(),
-            size: file.size,
-            client: Side::Required,
-            server: Side::Unsupported,
-            picked: true,
-            needs: Vec::new(),
-        };
+        let pack = self.players_file(&version, ".zip")?;
         let with = self.iris(game)?;
         let loader = self
             .catalog

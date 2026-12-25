@@ -15,6 +15,10 @@ use crate::{CONFIG_FILE, Oreyard};
 
 const GAME: &str = "26.3";
 
+fn is_trusted_file(file: &ModFile) -> bool {
+    is_trusted(file, ".jar")
+}
+
 /// One made-up mod version: (project, version id, number, type, date, game, needs, clashes with).
 struct Made {
     project: &'static str,
@@ -74,6 +78,21 @@ fn projects() -> Value {
         // Says the server may have it: Oreyard keeps it for players anyway.
         project("SODIUM", "sodium", "Sodium", "required", "optional"),
         project("PLG", "chunky", "Chunky", "optional", "required"),
+        project("DP", "terralith", "Terralith", "optional", "required"),
+        project(
+            "RP",
+            "low-on-fire",
+            "Low on Fire",
+            "required",
+            "unsupported"
+        ),
+        project(
+            "RPM",
+            "fresh-moves",
+            "Fresh Moves",
+            "required",
+            "unsupported"
+        ),
         project(
             "PLIB",
             "plugin-lib",
@@ -290,6 +309,20 @@ impl Fake {
             paper("FONLY", "fon1", "1.0", "2026-12-01T00:00:00Z", &[]),
             &["folia"],
         );
+        fake.add_for(
+            paper("DP", "dp1", "2.6", "2026-12-01T00:00:00Z", &[]),
+            &["datapack"],
+        );
+        // Newer, but the mod build: not for a world's datapacks/.
+        fake.add(paper("DP", "dp2", "2.7", "2026-12-09T00:00:00Z", &[]));
+        fake.add_for(
+            paper("RP", "rp1", "26.3", "2026-12-01T00:00:00Z", &[]),
+            &["minecraft"],
+        );
+        fake.add_for(
+            paper("RPM", "rpm1", "1.0", "2026-12-01T00:00:00Z", &["SODIUM"]),
+            &["minecraft"],
+        );
         fake.add_shader("shd1", "r5.10", "2026-11-01T00:00:00Z");
         fake.add_shader("shd2", "r5.10.1", "2026-12-01T00:00:00Z");
         let state = fake.state.clone();
@@ -312,7 +345,11 @@ impl Fake {
 
     /// Puts a made-up version for these loaders on the stand-in.
     fn add_for(&self, made: Made, loaders: &[&str]) {
-        let file_name = format!("{}-{}.jar", made.project.to_lowercase(), made.id);
+        let ending = match loaders {
+            ["datapack"] | ["minecraft"] => "zip",
+            _ => "jar",
+        };
+        let file_name = format!("{}-{}.{ending}", made.project.to_lowercase(), made.id);
         let bytes = format!("pretend jar {}", made.id).into_bytes();
         let sha512 = hex::encode(sha2::Sha512::digest(&bytes));
         let dependencies: Vec<Value> = made
@@ -1290,5 +1327,99 @@ fn live_modrinth_puts_in_a_real_plugin() {
     assert!(
         files.iter().any(|f| f.to_lowercase().contains("chunky")),
         "{files:?}"
+    );
+}
+
+#[test]
+fn a_data_pack_goes_in_the_worlds_own_folder_in_any_world() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = vanilla_server();
+    fs::write(dir.join("server.properties"), "level-name=smp\n").unwrap();
+    let modrinth = fake.modrinth();
+    let change = oreyard
+        .add_to("plain", Shelf::DataPacks, "terralith", &modrinth, |_, _| {})
+        .unwrap();
+    assert_eq!(ids(&change.added), ["DP"]);
+    assert_eq!(change.added[0].version_id, "dp1");
+    assert!(
+        change.added[0].needs.is_empty(),
+        "no Fabric API for data packs"
+    );
+    assert_eq!(
+        files_in(&dir.join("smp").join(DATAPACKS_DIR)),
+        ["dp-dp1.zip"]
+    );
+    assert!(oreyard.mods("plain").unwrap().is_empty());
+    assert_eq!(
+        ids(&oreyard.list_of("plain", Shelf::DataPacks).unwrap()),
+        ["DP"]
+    );
+    assert!(
+        oreyard
+            .updates_in("plain", Shelf::DataPacks, &modrinth)
+            .unwrap()
+            .is_empty()
+    );
+
+    oreyard
+        .remove_from("plain", Shelf::DataPacks, "DP")
+        .unwrap();
+    assert!(files_in(&dir.join("smp").join(DATAPACKS_DIR)).is_empty());
+    assert!(
+        oreyard
+            .list_of("plain", Shelf::DataPacks)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn data_packs_and_mods_keep_their_own_lists() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = fabric_server(true);
+    let modrinth = fake.modrinth();
+    oreyard
+        .add_mod("modded", "BOP", &modrinth, |_, _| {})
+        .unwrap();
+    oreyard
+        .add_to("modded", Shelf::DataPacks, "DP", &modrinth, |_, _| {})
+        .unwrap();
+    assert!(!ids(&oreyard.mods("modded").unwrap()).contains(&"DP"));
+    assert_eq!(
+        ids(&oreyard.list_of("modded", Shelf::DataPacks).unwrap()),
+        ["DP"]
+    );
+    assert_eq!(
+        files_in(&dir.join("world").join(DATAPACKS_DIR)),
+        ["dp-dp1.zip"]
+    );
+    assert!(
+        !files_in(&dir.join(MODS_DIR))
+            .iter()
+            .any(|f| f.ends_with(".zip"))
+    );
+}
+
+#[test]
+fn a_level_name_that_leaves_the_folder_is_refused() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = vanilla_server();
+    fs::write(dir.join("server.properties"), "level-name=..\n").unwrap();
+    let error = oreyard
+        .add_to("plain", Shelf::DataPacks, "DP", &fake.modrinth(), |_, _| {})
+        .unwrap_err();
+    assert!(matches!(error, Error::BadLevelName { .. }), "{error:?}");
+}
+
+#[test]
+fn search_finds_data_packs() {
+    let fake = Fake::start();
+    fake.modrinth().search_datapacks("", GAME, 0).unwrap();
+    assert_eq!(
+        last_facets(&fake)[0..2],
+        [
+            vec!["project_type:datapack".to_string()],
+            vec![format!("versions:{GAME}")],
+        ]
     );
 }
