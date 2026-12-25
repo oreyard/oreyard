@@ -1,8 +1,9 @@
-//! Mods from Modrinth for Fabric worlds: finding them, putting them in with the mods they need,
-//! updating them and taking them out again.
+//! Mods from Modrinth for Fabric worlds, and plugins for Paper worlds: finding them, putting them
+//! in with what they need, updating them and taking them out again. Plugins work the same way as
+//! mods (the same list, the same functions), into `plugins/` instead of `mods/`.
 //!
 //! What Oreyard put in is listed in `oreyard-addons.json` in the server's folder. Files someone
-//! put in `mods/` by hand are left alone. Every change is refused while the server runs (Java
+//! put in `mods/` or `plugins/` by hand are left alone. Every change is refused while the server runs (Java
 //! holds the files open, and a mod only loads when the server starts), and the world is backed
 //! up first, so a mod that breaks it can be undone with Restore.
 
@@ -26,6 +27,8 @@ use crate::server::ServerKind;
 pub const ADDONS_FILE: &str = "oreyard-addons.json";
 /// Where Fabric looks for mods, in the server's folder.
 pub const MODS_DIR: &str = "mods";
+/// Where Paper looks for plugins, in the server's folder.
+pub const PLUGINS_DIR: &str = "plugins";
 /// Fabric API's project on Modrinth. Almost every Fabric mod needs it, and some forget to say
 /// so: Oreyard puts it in with the first mod.
 pub const FABRIC_API: &str = "P7dR8mSH";
@@ -35,6 +38,55 @@ pub const FABRIC_API: &str = "P7dR8mSH";
 const INCOMING_DIR: &str = ".oreyard-incoming";
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
 const LOADER: &str = "fabric";
+
+/// What a world takes from Modrinth: Fabric mods, or Paper plugins. Vanilla takes neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavor {
+    Mods,
+    Plugins,
+}
+
+impl Flavor {
+    pub fn of(kind: ServerKind) -> Option<Flavor> {
+        match kind {
+            ServerKind::Fabric => Some(Flavor::Mods),
+            ServerKind::Paper => Some(Flavor::Plugins),
+            ServerKind::Vanilla => None,
+        }
+    }
+
+    /// The folder in the server they go in.
+    pub fn dir(self) -> &'static str {
+        match self {
+            Flavor::Mods => MODS_DIR,
+            Flavor::Plugins => PLUGINS_DIR,
+        }
+    }
+
+    /// Modrinth's loaders whose files work here. Paper runs Spigot's and Bukkit's plugins too.
+    fn loaders(self) -> &'static [&'static str] {
+        match self {
+            Flavor::Mods => &[LOADER],
+            Flavor::Plugins => &["paper", "spigot", "bukkit"],
+        }
+    }
+
+    /// Its name in "has no … version".
+    fn loader_name(self) -> &'static str {
+        match self {
+            Flavor::Mods => "Fabric",
+            Flavor::Plugins => "Paper",
+        }
+    }
+
+    /// What goes in with the first one: Fabric API for mods.
+    fn comes_first(self) -> Option<&'static str> {
+        match self {
+            Flavor::Mods => Some(FABRIC_API),
+            Flavor::Plugins => None,
+        }
+    }
+}
 /// Mods per page of search results.
 pub const PAGE_SIZE: u32 = 20;
 /// Mod pictures are kept here, in Oreyard's folder.
@@ -259,17 +311,58 @@ impl Modrinth {
         })
     }
 
-    /// The version of `project` to put in a Fabric world on Minecraft `game` (see [`best_of`]).
-    fn best_version(&self, project: &str, game: &str) -> Result<Option<ModVersion>> {
-        self.best_version_for(project, game, LOADER)
+    /// Plugins for a Paper world on Minecraft `version`, like [`Modrinth::search`] for mods.
+    /// Left out besides libraries: plugins that need a mod in players' Minecraft too (voice
+    /// chat, emotes), since friends of a Paper world join with plain Minecraft.
+    pub fn search_plugins(
+        &self,
+        query: &str,
+        version: &str,
+        kind: Option<&str>,
+        offset: u32,
+    ) -> Result<SearchPage> {
+        let loaders: Vec<String> = (Flavor::Plugins.loaders().iter())
+            .map(|loader| format!("categories:{loader}"))
+            .collect();
+        let mut facets = serde_json::json!([
+            ["project_type:plugin"],
+            loaders,
+            [format!("versions:{version}")],
+            ["server_side!=unsupported"],
+            ["client_side!=required"],
+            ["categories!=library"],
+        ]);
+        if let Some(kind) = kind.filter(|kind| is_category(kind)) {
+            facets
+                .as_array_mut()
+                .expect("a list")
+                .push(serde_json::json!([format!("categories:{kind}")]));
+        }
+        self.search_with(query, &facets, offset)
     }
 
-    /// The version of `project` for `loader` ("fabric", or "iris" for shaders) on `game`.
+    /// The version of `project` to put in a Fabric world on Minecraft `game` (see [`best_of`]).
+    fn best_version(&self, project: &str, game: &str) -> Result<Option<ModVersion>> {
+        self.best_version_for(project, game, &[LOADER])
+    }
+
+    /// The version of `project` to put in a world of this flavor on Minecraft `game`.
+    fn best_version_in(
+        &self,
+        project: &str,
+        game: &str,
+        flavor: Flavor,
+    ) -> Result<Option<ModVersion>> {
+        self.best_version_for(project, game, flavor.loaders())
+    }
+
+    /// The version of `project` for any of `loaders` ("fabric"; "paper", "spigot"…; "iris" for
+    /// shaders) on `game`.
     fn best_version_for(
         &self,
         project: &str,
         game: &str,
-        loader: &str,
+        loaders: &[&str],
     ) -> Result<Option<ModVersion>> {
         if !is_plain_id(project) {
             return Err(Error::BadModFile {
@@ -279,11 +372,11 @@ impl Modrinth {
         let url = format!(
             "{}/project/{project}/version?loaders={}&game_versions={}",
             self.api,
-            encode(&serde_json::json!([loader]).to_string()),
+            encode(&serde_json::json!(loaders).to_string()),
             encode(&serde_json::json!([game]).to_string()),
         );
         let versions: Vec<ModVersion> = self.catalog.get_json(&url)?;
-        Ok(best_of(versions, game, loader))
+        Ok(best_of(versions, game, loaders))
     }
 
     fn version(&self, id: &str) -> Result<ModVersion> {
@@ -447,7 +540,7 @@ impl Oreyard {
         modrinth: &Modrinth,
         on_progress: impl FnMut(u64, u64),
     ) -> Result<ModChange> {
-        let (dir, game) = self.fabric_world(name)?;
+        let (dir, game, flavor) = self.addon_world(name)?;
         let _lock = Lock::claim(&dir, name)?;
         let mut list = read_list(&dir)?;
         if let Some(addon) = list.mods.iter_mut().find(|a| a.is(project)) {
@@ -461,12 +554,13 @@ impl Oreyard {
         let planned = plan(
             modrinth,
             &game,
+            flavor,
             vec![(project.to_string(), true, None)],
             &have,
         )?;
-        let added = addons_for(modrinth, planned)?;
+        let added = addons_for(modrinth, planned, flavor)?;
         let backup = self.backup_before_change(name, &dir)?;
-        put_in(&dir, &added, &modrinth.catalog, on_progress)?;
+        put_in(&dir, flavor, &added, &modrinth.catalog, on_progress)?;
         list.mods.extend(added.iter().cloned());
         write_list(&dir, &list)?;
         Ok(ModChange {
@@ -479,7 +573,7 @@ impl Oreyard {
     /// Takes a mod out (`project`: its id or slug), and the mods that were only there for it. Refused while another mod
     /// needs it.
     pub fn remove_mod(&self, name: &str, project: &str) -> Result<ModChange> {
-        let (dir, _) = self.fabric_world(name)?;
+        let (dir, _, flavor) = self.addon_world(name)?;
         let _lock = Lock::claim(&dir, name)?;
         let mut list = read_list(&dir)?;
         let Some(target) = list.mods.iter().find(|a| a.is(project)).cloned() else {
@@ -515,7 +609,7 @@ impl Oreyard {
             list.mods = kept;
             removed.extend(gone);
         }
-        let mods = dir.join(MODS_DIR);
+        let mods = dir.join(flavor.dir());
         for addon in removed.iter().filter(|a| a.on_server()) {
             remove_file(&mods.join(&addon.file_name))?;
         }
@@ -529,10 +623,10 @@ impl Oreyard {
 
     /// Mods that have a newer version for this world's Minecraft.
     pub fn mod_updates(&self, name: &str, modrinth: &Modrinth) -> Result<Vec<ModUpdate>> {
-        let (dir, game) = self.fabric_world(name)?;
+        let (dir, game, flavor) = self.addon_world(name)?;
         let mut updates = Vec::new();
         for addon in read_list(&dir)?.mods {
-            let Some(best) = modrinth.best_version(&addon.project_id, &game)? else {
+            let Some(best) = modrinth.best_version_in(&addon.project_id, &game, flavor)? else {
                 continue;
             };
             if best.id != addon.version_id {
@@ -555,7 +649,7 @@ impl Oreyard {
         modrinth: &Modrinth,
         on_progress: impl FnMut(u64, u64),
     ) -> Result<ModChange> {
-        let (dir, game) = self.fabric_world(name)?;
+        let (dir, game, flavor) = self.addon_world(name)?;
         let _lock = Lock::claim(&dir, name)?;
         let mut list = read_list(&dir)?;
         let mut wanted = Vec::new();
@@ -564,7 +658,7 @@ impl Oreyard {
             .iter()
             .filter(|a| projects.contains(&a.project_id))
         {
-            if let Some(best) = modrinth.best_version(&addon.project_id, &game)?
+            if let Some(best) = modrinth.best_version_in(&addon.project_id, &game, flavor)?
                 && best.id != addon.version_id
             {
                 wanted.push((addon.project_id.clone(), addon.picked, Some(best)));
@@ -580,8 +674,8 @@ impl Oreyard {
             .map(|a| a.project_id.clone())
             .filter(|p| !updating.contains(p))
             .collect();
-        let planned = plan(modrinth, &game, wanted, &have)?;
-        let new = addons_for(modrinth, planned)?;
+        let planned = plan(modrinth, &game, flavor, wanted, &have)?;
+        let new = addons_for(modrinth, planned, flavor)?;
         let backup = self.backup_before_change(name, &dir)?;
         let old: Vec<Addon> = list
             .mods
@@ -589,7 +683,7 @@ impl Oreyard {
             .filter(|a| updating.contains(&a.project_id))
             .cloned()
             .collect();
-        put_in_replacing(&dir, &new, &old, &modrinth.catalog, on_progress)?;
+        put_in_replacing(&dir, flavor, &new, &old, &modrinth.catalog, on_progress)?;
         let (updated, added): (Vec<Addon>, Vec<Addon>) = new
             .into_iter()
             .partition(|a| updating.contains(&a.project_id));
@@ -612,6 +706,15 @@ impl Oreyard {
         })
     }
 
+    /// The server's folder, Minecraft version and what it takes, if it takes mods or plugins.
+    pub(crate) fn addon_world(&self, name: &str) -> Result<(PathBuf, String, Flavor)> {
+        let server = self.server(name)?;
+        let flavor = Flavor::of(server.config.kind).ok_or(Error::NoMods {
+            kind: server.config.kind,
+        })?;
+        Ok((self.server_dir(name), server.config.version, flavor))
+    }
+
     /// The server's folder and Minecraft version, if it's a Fabric server.
     pub(crate) fn fabric_world(&self, name: &str) -> Result<(PathBuf, String)> {
         let server = self.server(name)?;
@@ -625,16 +728,19 @@ impl Oreyard {
 }
 
 /// Works out the versions to put in: the wanted projects, then the mods each of them needs,
-/// and the mods those need, skipping projects in `have`. Fabric API comes too, if it isn't
-/// there yet. `wanted`: (project, picked, a version to use instead of the best one).
+/// and the mods those need, skipping projects in `have`. For mods Fabric API comes too, if it
+/// isn't there yet. `wanted`: (project, picked, a version to use instead of the best one).
 fn plan(
     modrinth: &Modrinth,
     game: &str,
+    flavor: Flavor,
     wanted: Vec<(String, bool, Option<ModVersion>)>,
     have: &HashSet<String>,
 ) -> Result<Vec<Planned>> {
     let mut queue: VecDeque<(String, bool, Option<ModVersion>)> = wanted.into();
-    queue.push_back((FABRIC_API.to_string(), false, None));
+    if let Some(first) = flavor.comes_first() {
+        queue.push_back((first.to_string(), false, None));
+    }
     let mut planned: Vec<Planned> = Vec::new();
     let mut seen = HashSet::new();
     // (this project, one it doesn't work with)
@@ -646,9 +752,10 @@ fn plan(
         let version = match chosen {
             Some(version) => version,
             None => modrinth
-                .best_version(&project, game)?
+                .best_version_in(&project, game, flavor)?
                 .ok_or_else(|| Error::NoModVersion {
                     title: modrinth.title_of(&project),
+                    loader: flavor.loader_name(),
                     version: game.to_string(),
                 })?,
         };
@@ -690,7 +797,7 @@ fn plan(
 }
 
 /// The list entries for planned versions, with their names and pictures from Modrinth.
-fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>) -> Result<Vec<Addon>> {
+fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>, flavor: Flavor) -> Result<Vec<Addon>> {
     let ids: Vec<String> = planned
         .iter()
         .map(|p| p.version.project_id.clone())
@@ -720,8 +827,10 @@ fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>) -> Result<Vec<Addon>> 
                 .filter(|d| d.dependency_type == "required")
                 .filter_map(|d| d.project_id.clone())
                 .collect();
-            if version.project_id != FABRIC_API {
-                needs.push(FABRIC_API.to_string());
+            if let Some(first) = flavor.comes_first()
+                && version.project_id != first
+            {
+                needs.push(first.to_string());
             }
             let mut seen = HashSet::new();
             needs.retain(|need| seen.insert(need.clone()));
@@ -763,15 +872,15 @@ fn is_icon_url(url: &str) -> bool {
         || cfg!(test) && url.starts_with("http://127.0.0.1:")
 }
 
-/// The version to use, from Modrinth's list for one project: only those for `loader` and this
-/// Minecraft version, and of those the newest release or beta (many mods mark nearly every
-/// build "beta"), or if there are only alphas, the newest alpha.
-fn best_of(versions: Vec<ModVersion>, game: &str, loader: &str) -> Option<ModVersion> {
+/// The version to use, from Modrinth's list for one project: only those for one of `loaders`
+/// and this Minecraft version, and of those the newest release or beta (many mods mark nearly
+/// every build "beta"), or if there are only alphas, the newest alpha.
+fn best_of(versions: Vec<ModVersion>, game: &str, loaders: &[&str]) -> Option<ModVersion> {
     let published =
         |v: &ModVersion| DateTime::<FixedOffset>::parse_from_rfc3339(&v.date_published).ok();
     let fitting = versions
         .into_iter()
-        .filter(|v| v.loaders.iter().any(|l| l == loader))
+        .filter(|v| v.loaders.iter().any(|l| loaders.contains(&l.as_str())))
         .filter(|v| v.game_versions.iter().any(|g| g == game));
     let (alphas, others): (Vec<ModVersion>, Vec<ModVersion>) =
         fitting.partition(|v| v.version_type == "alpha");
@@ -780,19 +889,21 @@ fn best_of(versions: Vec<ModVersion>, game: &str, loader: &str) -> Option<ModVer
 }
 
 /// Downloads the files of `addons` that go in the server, checks them, and moves them into
-/// `mods/` together.
+/// `mods/` (or `plugins/`) together.
 fn put_in(
     dir: &Path,
+    flavor: Flavor,
     addons: &[Addon],
     catalog: &Catalog,
     on_progress: impl FnMut(u64, u64),
 ) -> Result<()> {
-    put_in_replacing(dir, addons, &[], catalog, on_progress)
+    put_in_replacing(dir, flavor, addons, &[], catalog, on_progress)
 }
 
 /// Like [`put_in`], and once every new file is in, removes the files of `old`.
 fn put_in_replacing(
     dir: &Path,
+    flavor: Flavor,
     addons: &[Addon],
     old: &[Addon],
     catalog: &Catalog,
@@ -817,7 +928,7 @@ fn put_in_replacing(
         }
         done += addon.size;
     }
-    let mods = dir.join(MODS_DIR);
+    let mods = dir.join(flavor.dir());
     create_dir(&mods)?;
     for addon in old.iter().filter(|a| a.on_server()) {
         remove_file(&mods.join(&addon.file_name))?;

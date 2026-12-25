@@ -131,11 +131,15 @@ pub enum Error {
         source: serde_json::Error,
     },
 
-    #[error("mods need a Fabric server; this one is {kind}")]
+    #[error("mods need a Fabric server, and plugins a Paper one; this one is {kind}")]
     NoMods { kind: ServerKind },
 
-    #[error("{title} has no Fabric version for Minecraft {version} yet")]
-    NoModVersion { title: String, version: String },
+    #[error("{title} has no {loader} version for Minecraft {version} yet")]
+    NoModVersion {
+        title: String,
+        loader: &'static str,
+        version: String,
+    },
 
     #[error("{title} has no version for Minecraft {version} yet")]
     NoShaderVersion { title: String, version: String },
