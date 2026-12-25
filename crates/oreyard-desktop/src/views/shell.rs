@@ -56,12 +56,18 @@ impl Page {
         Page::Console,
     ];
 
-    /// The pages a world of this type has: Paper worlds have no Mods (they take plugins).
-    pub fn of(kind: ServerKind) -> Vec<Page> {
-        Page::ALL
-            .into_iter()
-            .filter(|page| *page != Page::Mods || kind != ServerKind::Paper)
-            .collect()
+    /// The pages a world of this type has: all of them.
+    pub fn of(_kind: ServerKind) -> Vec<Page> {
+        Page::ALL.to_vec()
+    }
+
+    /// Its name for a world of this type: a Paper world's Mods page only has shaders (Paper
+    /// takes plugins, not mods).
+    pub fn label_for(self, kind: ServerKind) -> &'static str {
+        match (self, kind) {
+            (Page::Mods, ServerKind::Paper) => "Shaders",
+            _ => self.label(),
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -726,16 +732,6 @@ impl Shell {
         self.confirm = None;
         self.home_open = None;
         self.mods.open = None;
-        // A Paper world has no Mods page.
-        let kind = self
-            .servers
-            .read(cx)
-            .entry(self.selected.as_deref().unwrap_or_default());
-        if self.page == Page::Mods
-            && kind.is_some_and(|entry| entry.server.config.kind == ServerKind::Paper)
-        {
-            self.page = Page::Home;
-        }
         cx.notify();
     }
 

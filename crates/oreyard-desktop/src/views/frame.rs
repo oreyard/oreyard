@@ -273,7 +273,7 @@ pub fn bar(
     let unread = shell.unread(entry, shell.servers.read(cx).owner());
     let shown = Page::of(entry.server.config.kind);
     let pages = shown.iter().copied().map(|item| {
-        NavItem::new(item.label())
+        NavItem::new(item.label_for(entry.server.config.kind))
             .dot(item == Page::Friends && knocking && item != page)
             .count(if item == Page::Chat && item != page {
                 unread
