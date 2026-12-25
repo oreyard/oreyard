@@ -137,6 +137,9 @@ pub enum Error {
     #[error("{title} has no Fabric version for Minecraft {version} yet")]
     NoModVersion { title: String, version: String },
 
+    #[error("{title} has no version for Minecraft {version} yet")]
+    NoShaderVersion { title: String, version: String },
+
     #[error("{one} doesn't work together with {other}")]
     ModsClash { one: String, other: String },
 

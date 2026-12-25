@@ -70,6 +70,16 @@ fn projects() -> Value {
         project("BAD", "bad-mod", "Bad Mod", "required", "required"),
         project("OLD", "old-mod", "Old Mod", "required", "required"),
         project("WAY", "waystones", "Waystones", "required", "required"),
+        project(IRIS, "iris", "Iris Shaders", "required", "unsupported"),
+        // Says the server may have it: Oreyard keeps it for players anyway.
+        project("SODIUM", "sodium", "Sodium", "required", "optional"),
+        project(
+            "SHD",
+            "complementary-reimagined",
+            "Complementary Shaders - Reimagined",
+            "required",
+            "unsupported"
+        ),
     ])
 }
 
@@ -194,9 +204,54 @@ impl Fake {
                 needs: &[FABRIC_API, "LIB"],
                 clashes: &[],
             },
+            Made {
+                project: "SODIUM",
+                id: "sod1",
+                number: "0.9.4",
+                kind: "release",
+                date: "2026-12-01T00:00:00Z",
+                game: GAME,
+                needs: &[],
+                clashes: &[],
+            },
+            // Newer, but Iris names the one before.
+            Made {
+                project: "SODIUM",
+                id: "sod2",
+                number: "0.9.5",
+                kind: "release",
+                date: "2026-12-05T00:00:00Z",
+                game: GAME,
+                needs: &[],
+                clashes: &[],
+            },
+            Made {
+                project: IRIS,
+                id: "iris1",
+                number: "1.12.3",
+                kind: "release",
+                date: "2026-12-02T00:00:00Z",
+                game: GAME,
+                needs: &[],
+                clashes: &[],
+            },
         ] {
             fake.add(made);
         }
+        {
+            // Iris names Sodium's version, like the real one.
+            let mut state = fake.state.lock().unwrap();
+            let iris = state
+                .versions
+                .iter_mut()
+                .find(|v| v["id"] == "iris1")
+                .unwrap();
+            iris["dependencies"] = json!([
+                {"project_id": "SODIUM", "version_id": "sod1", "dependency_type": "required"},
+            ]);
+        }
+        fake.add_shader("shd1", "r5.10", "2026-11-01T00:00:00Z");
+        fake.add_shader("shd2", "r5.10.1", "2026-12-01T00:00:00Z");
         let state = fake.state.clone();
         thread::spawn(move || {
             for request in server.incoming_requests() {
@@ -239,8 +294,30 @@ impl Fake {
         state.files.push((file_name, bytes));
     }
 
+    /// A made-up version of the shader "SHD": a .zip, for Iris (and OptiFine).
+    fn add_shader(&self, id: &str, number: &str, date: &str) {
+        let file_name = format!("Complementary_{number}.zip");
+        let bytes = format!("pretend shader {id}").into_bytes();
+        let sha512 = hex::encode(sha2::Sha512::digest(&bytes));
+        let version = json!({
+            "id": id, "project_id": "SHD", "version_number": number,
+            "version_type": "release", "date_published": date,
+            "game_versions": ["1.21.11", GAME], "loaders": ["iris", "optifine"],
+            "files": [{
+                "hashes": {"sha512": sha512, "sha1": "fedcba9876543210fedcba9876543210fedcba98"},
+                "url": format!("{}/files/{file_name}", self.base),
+                "filename": file_name, "primary": true, "size": bytes.len(),
+            }],
+            "dependencies": [],
+        });
+        let mut state = self.state.lock().unwrap();
+        state.versions.push(version);
+        state.files.push((file_name, bytes));
+    }
+
     fn modrinth(&self) -> Modrinth {
         Modrinth::at(&format!("{}/v2", self.base))
+            .with_fabric_meta(&format!("{}/fabric", self.base))
     }
 }
 
@@ -284,6 +361,12 @@ fn answer(state: &State, url: &str) -> (u16, Vec<u8>) {
             }],
             "total_hits": 143, "offset": 0, "limit": 20,
         })),
+        // Fabric's loaders for a version: a newer one that isn't stable yet first, like Fabric.
+        ["fabric", "versions", "loader", game] if *game == GAME => json(json!([
+            {"loader": {"version": "0.20.2-beta", "stable": false}},
+            {"loader": {"version": "0.20.1", "stable": true}},
+        ])),
+        ["fabric", "versions", "loader", _] => (400, b"[]".to_vec()),
         ["icons", name] => (200, format!("picture of {name}").into_bytes()),
         ["files", name] => match state.files.iter().find(|(n, _)| n == name) {
             Some((_, bytes)) if state.spoiled.iter().any(|s| s == name) => {
@@ -864,4 +947,173 @@ fn a_mod_keeps_its_sha1_for_the_friends_pack() {
         mods.iter()
             .all(|m| m.sha1 == "0123456789abcdef0123456789abcdef01234567")
     );
+}
+
+/// A Vanilla server on the stand-in's Minecraft, called "plain".
+fn vanilla_server() -> (tempfile::TempDir, Oreyard, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let oreyard = Oreyard::at(temp.path());
+    let dir = oreyard.create_test_server("plain").unwrap();
+    ServerConfig {
+        kind: ServerKind::Vanilla,
+        version: GAME.to_string(),
+        memory_mb: 2048,
+        java: 25,
+        title: Some("Sunny hills".to_string()),
+        backups: Default::default(),
+    }
+    .save(&dir.join(CONFIG_FILE))
+    .unwrap();
+    (temp, oreyard, dir)
+}
+
+#[test]
+fn search_finds_shaders_for_iris_on_this_minecraft() {
+    let fake = Fake::start();
+    fake.modrinth().search_shaders("", GAME, 20).unwrap();
+    assert_eq!(
+        last_facets(&fake),
+        [
+            vec!["project_type:shader".to_string()],
+            vec!["categories:iris".to_string()],
+            vec![format!("versions:{GAME}")],
+        ]
+    );
+    let state = fake.state.lock().unwrap();
+    let url = state.asked.last().unwrap();
+    assert!(
+        url.contains("index=downloads") && url.contains("offset=20"),
+        "{url}"
+    );
+}
+
+#[test]
+fn a_shader_comes_with_iris_and_the_sodium_iris_names() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = vanilla_server();
+    let shader = oreyard
+        .set_shader("plain", "complementary-reimagined", &fake.modrinth())
+        .unwrap();
+    assert_eq!(shader.pack.project_id, "SHD");
+    assert_eq!(shader.pack.version_number, "r5.10.1");
+    assert_eq!(shader.pack.file_name, "Complementary_r5.10.1.zip");
+    assert_eq!(shader.pack.server, Side::Unsupported);
+    assert_eq!(shader.pack.sha1.len(), 40);
+    assert_eq!(ids(&shader.with), [IRIS, "SODIUM"]);
+    assert_eq!(shader.with[1].version_id, "sod1");
+    assert!(shader.with.iter().all(|a| !a.on_server()));
+    // Iris needs Sodium; nothing that isn't there.
+    assert_eq!(shader.with[0].needs, ["SODIUM"]);
+    assert!(shader.with[1].needs.is_empty());
+    assert_eq!(shader.game, GAME);
+    // The newest stable loader, not the newer test one.
+    assert_eq!(shader.loader, "0.20.1");
+    assert_eq!(oreyard.shader("plain").unwrap(), Some(shader));
+    // Nothing goes in the server.
+    assert!(!dir.join(MODS_DIR).exists());
+    assert!(!dir.join(SHADERPACKS_DIR).exists());
+    assert!(oreyard.backups("plain").unwrap().is_empty());
+
+    assert!(oreyard.remove_shader("plain").unwrap().is_some());
+    assert_eq!(oreyard.shader("plain").unwrap(), None);
+    assert_eq!(oreyard.remove_shader("plain").unwrap(), None);
+}
+
+#[test]
+fn a_shader_stays_while_mods_come_and_go() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = fabric_server(false);
+    let modrinth = fake.modrinth();
+    oreyard.set_shader("modded", "SHD", &modrinth).unwrap();
+    oreyard
+        .add_mod("modded", "BOP", &modrinth, |_, _| {})
+        .unwrap();
+    oreyard.remove_mod("modded", "BOP").unwrap();
+    assert!(oreyard.shader("modded").unwrap().is_some());
+}
+
+#[test]
+fn a_shader_without_this_minecraft_says_so() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = vanilla_server();
+    let mut config = ServerConfig::load(&dir.join(CONFIG_FILE)).unwrap();
+    config.version = "1.20.4".to_string();
+    config.save(&dir.join(CONFIG_FILE)).unwrap();
+    let error = oreyard
+        .set_shader("plain", "SHD", &fake.modrinth())
+        .unwrap_err();
+    assert!(
+        matches!(&error, Error::NoShaderVersion { version, .. } if version == "1.20.4"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn friends_get_sodium_once_when_the_world_has_it_already() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = fabric_server(false);
+    let modrinth = fake.modrinth();
+    oreyard
+        .add_mod("modded", "SODIUM", &modrinth, |_, _| {})
+        .unwrap();
+    oreyard.set_shader("modded", "SHD", &modrinth).unwrap();
+    fs::create_dir_all(dir.join(crate::FABRIC_DIR)).unwrap();
+    let launch = json!({"loader": "0.19.0", "main_class": "x", "jvm_args": [], "libraries": []});
+    fs::write(
+        dir.join(crate::FABRIC_DIR).join("launch.json"),
+        launch.to_string(),
+    )
+    .unwrap();
+
+    let friends = oreyard.for_friends("modded").unwrap();
+    // The server's own Fabric, not the shader's.
+    assert_eq!(friends.loader, "0.19.0");
+    let sodium: Vec<&Addon> = friends.mods.iter().filter(|m| m.is("SODIUM")).collect();
+    assert_eq!(sodium.len(), 1);
+    // The world's own (the newest), not the one Iris named.
+    assert_eq!(sodium[0].version_id, "sod2");
+    assert!(friends.mods.iter().any(|m| m.is(IRIS)));
+    assert_eq!(friends.shader.unwrap().project_id, "SHD");
+}
+
+#[test]
+fn a_shader_for_another_minecraft_is_picked_again() {
+    let fake = Fake::start();
+    let (_temp, oreyard, dir) = vanilla_server();
+    let modrinth = fake.modrinth();
+    oreyard.set_shader("plain", "SHD", &modrinth).unwrap();
+    // As if the world had been on another Minecraft when it was picked.
+    let path = dir.join(ADDONS_FILE);
+    let mut list: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    list["shader"]["game"] = json!("1.21.11");
+    fs::write(&path, list.to_string()).unwrap();
+
+    assert!(matches!(
+        oreyard.for_friends("plain").unwrap_err(),
+        Error::NoMods { .. }
+    ));
+    let shader = oreyard.refresh_shader("plain", &modrinth).unwrap().unwrap();
+    assert_eq!(shader.game, GAME);
+    assert!(oreyard.for_friends("plain").unwrap().shader.is_some());
+}
+
+/// Against the real Modrinth and Fabric: a real shader with Iris for a Vanilla world.
+#[test]
+#[ignore = "talks to modrinth.com"]
+fn live_modrinth_gives_a_real_shader() {
+    let (_temp, oreyard, _dir) = vanilla_server();
+    let modrinth = Modrinth::new();
+    let page = modrinth.search_shaders("complementary", GAME, 0).unwrap();
+    let found = page
+        .found
+        .iter()
+        .find(|f| f.slug == "complementary-reimagined")
+        .expect("Complementary Reimagined is found");
+    let shader = oreyard
+        .set_shader("plain", &found.project_id, &modrinth)
+        .unwrap();
+    assert!(shader.pack.file_name.ends_with(".zip"));
+    let slugs: Vec<&str> = shader.with.iter().map(|a| a.slug.as_str()).collect();
+    assert_eq!(slugs, ["iris", "sodium"]);
+    assert!(!shader.loader.is_empty());
 }
