@@ -670,7 +670,7 @@ fn mods(action: ModsCommand) -> Result<()> {
             let version = oreyard.server(&name)?.config.version;
             let query = query.join(" ");
             let page = with_spinner("Searching Modrinth", || {
-                modrinth.search(&query, &version, 0)
+                modrinth.search(&query, &version, None, 0)
             })?;
             if page.found.is_empty() {
                 out!("No Fabric mods for Minecraft {version} match \"{query}\".");

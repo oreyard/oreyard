@@ -498,6 +498,18 @@ impl Catalog {
             .map_err(|e| http_error(url, e))
     }
 
+    /// A small file (a picture, say), of at most `limit` bytes.
+    pub(crate) fn get_bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
+        self.agent
+            .get(url)
+            .config()
+            .timeout_global(Some(SKIN_TIMEOUT))
+            .build()
+            .call()
+            .and_then(|mut response| response.body_mut().with_config().limit(limit).read_to_vec())
+            .map_err(|e| http_error(url, e))
+    }
+
     pub(crate) fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T> {
         self.agent
             .get(url)

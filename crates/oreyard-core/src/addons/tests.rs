@@ -34,6 +34,8 @@ struct State {
     files: Vec<(String, Vec<u8>)>,
     /// File names served wrong, as if the download broke.
     spoiled: Vec<String>,
+    /// Every address asked for, in order.
+    asked: Vec<String>,
 }
 
 struct Fake {
@@ -73,6 +75,7 @@ fn projects() -> Value {
 fn project(id: &str, slug: &str, title: &str, client: &str, server: &str) -> Value {
     json!({
         "id": id, "slug": slug, "title": title, "client_side": client, "server_side": server,
+        "description": format!("What {title} does"),
         "icon_url": format!("https://cdn.modrinth.com/{slug}.png"),
     })
 }
@@ -186,7 +189,9 @@ impl Fake {
         thread::spawn(move || {
             for request in server.incoming_requests() {
                 let url = request.url().to_string();
-                let (status, body) = answer(&state.lock().unwrap(), &url);
+                let mut state = state.lock().unwrap();
+                state.asked.push(url.clone());
+                let (status, body) = answer(&state, &url);
                 let _ = request.respond(Response::from_data(body).with_status_code(status));
             }
         });
@@ -267,6 +272,7 @@ fn answer(state: &State, url: &str) -> (u16, Vec<u8>) {
             }],
             "total_hits": 143, "offset": 0, "limit": 20,
         })),
+        ["icons", name] => (200, format!("picture of {name}").into_bytes()),
         ["files", name] => match state.files.iter().find(|(n, _)| n == name) {
             Some((_, bytes)) if state.spoiled.iter().any(|s| s == name) => {
                 (200, [bytes.as_slice(), b" but changed"].concat())
@@ -582,7 +588,7 @@ fn only_fabric_servers_take_mods() {
 #[test]
 fn search_reads_modrinths_results() {
     let fake = Fake::start();
-    let page = fake.modrinth().search("biomes", GAME, 0).unwrap();
+    let page = fake.modrinth().search("biomes", GAME, None, 0).unwrap();
     assert_eq!(page.total, 143);
     assert_eq!(
         page.found,
@@ -660,7 +666,7 @@ fn files_oreyard_wont_download() {
 fn live_modrinth_puts_in_a_real_mod() {
     let (_temp, oreyard, dir) = fabric_server(false);
     let modrinth = Modrinth::new();
-    let page = modrinth.search("biomes o plenty", GAME, 0).unwrap();
+    let page = modrinth.search("biomes o plenty", GAME, None, 0).unwrap();
     assert!(page.total > 0);
     let bop = page
         .found
@@ -681,4 +687,133 @@ fn live_modrinth_puts_in_a_real_mod() {
     }
     assert_eq!(files_in_mods(&dir).len(), change.added.len());
     assert!(oreyard.mod_updates("modded", &modrinth).unwrap().is_empty());
+}
+
+/// The search part of the address of the last search: its facets, as Modrinth reads them.
+fn last_facets(fake: &Fake) -> Vec<Vec<String>> {
+    let state = fake.state.lock().unwrap();
+    let url = state
+        .asked
+        .iter()
+        .rev()
+        .find(|u| u.contains("/search?"))
+        .unwrap();
+    let facets = url
+        .split(['?', '&'])
+        .find_map(|part| part.strip_prefix("facets="))
+        .unwrap();
+    let decoded = percent_decode(facets);
+    serde_json::from_str(&decoded).unwrap()
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            out.push(u8::from_str_radix(&text[i + 1..i + 3], 16).unwrap());
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn search_leaves_out_libraries_and_mods_only_for_players() {
+    let fake = Fake::start();
+    fake.modrinth().search("", GAME, None, 0).unwrap();
+    let facets = last_facets(&fake);
+    assert!(facets.contains(&vec!["server_side!=unsupported".to_string()]));
+    assert!(facets.contains(&vec!["categories!=library".to_string()]));
+    assert!(facets.contains(&vec![format!("versions:{GAME}")]));
+    assert!(
+        !facets
+            .iter()
+            .flatten()
+            .any(|f| f.starts_with("categories:") && f != "categories:fabric")
+    );
+}
+
+#[test]
+fn search_can_look_at_one_kind() {
+    let fake = Fake::start();
+    fake.modrinth().search("", GAME, Some("food"), 0).unwrap();
+    assert!(last_facets(&fake).contains(&vec!["categories:food".to_string()]));
+    // Anything that isn't a category's name is left out, not sent.
+    fake.modrinth()
+        .search("", GAME, Some("food\"],[\"x"), 0)
+        .unwrap();
+    let facets = last_facets(&fake);
+    assert!(
+        !facets
+            .iter()
+            .flatten()
+            .any(|f| f.contains('x') && f.starts_with("categories:"))
+    );
+}
+
+#[test]
+fn a_mod_keeps_what_it_does() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = fabric_server(true);
+    oreyard
+        .add_mod("modded", "BOP", &fake.modrinth(), |_, _| {})
+        .unwrap();
+    let mods = oreyard.mods("modded").unwrap();
+    let bop = mods.iter().find(|m| m.is("BOP")).unwrap();
+    assert_eq!(bop.description, "What Biomes O' Plenty does");
+}
+
+#[test]
+fn lists_from_before_descriptions_still_read() {
+    let (_temp, oreyard, dir) = fabric_server(true);
+    let old = json!({"mods": [{
+        "project_id": "BOP", "slug": "biomes-o-plenty", "title": "Biomes O' Plenty",
+        "icon_url": null, "version_id": "bop1", "version_number": "1.0",
+        "file_name": "bop.jar", "url": "https://cdn.modrinth.com/bop.jar",
+        "sha512": "a", "size": 1, "client": "required", "server": "required",
+        "picked": true, "needs": [],
+    }]});
+    fs::write(dir.join(ADDONS_FILE), old.to_string()).unwrap();
+    let mods = oreyard.mods("modded").unwrap();
+    assert_eq!(mods[0].description, "");
+}
+
+#[test]
+fn a_mods_picture_is_fetched_once_and_kept() {
+    let fake = Fake::start();
+    let temp = tempfile::tempdir().unwrap();
+    let oreyard = Oreyard::at(temp.path());
+    let url = format!("{}/icons/bop.png", fake.base);
+    let file = oreyard.mod_icon(&url).unwrap().unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"picture of bop.png");
+    let again = oreyard.mod_icon(&url).unwrap().unwrap();
+    assert_eq!(file, again);
+    let asked = fake
+        .state
+        .lock()
+        .unwrap()
+        .asked
+        .iter()
+        .filter(|u| u.starts_with("/icons/"))
+        .count();
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn pictures_only_come_from_modrinth() {
+    let temp = tempfile::tempdir().unwrap();
+    let oreyard = Oreyard::at(temp.path());
+    assert!(
+        oreyard
+            .mod_icon("https://example.com/x.png")
+            .unwrap()
+            .is_none()
+    );
+    assert!(oreyard.mod_icon("file:///etc/passwd").unwrap().is_none());
+    assert!(!temp.path().join(ICONS_DIR).exists());
 }

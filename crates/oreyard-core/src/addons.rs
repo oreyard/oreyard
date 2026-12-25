@@ -37,6 +37,10 @@ const MODRINTH_API: &str = "https://api.modrinth.com/v2";
 const LOADER: &str = "fabric";
 /// Mods per page of search results.
 pub const PAGE_SIZE: u32 = 20;
+/// Mod pictures are kept here, in Oreyard's folder.
+const ICONS_DIR: &str = "mod-icons";
+/// A mod's picture is at most this big.
+const MAX_ICON_BYTES: u64 = 1024 * 1024;
 
 /// Whether a mod is needed on one side: in the server, or in each player's Minecraft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +88,9 @@ pub struct Addon {
     pub project_id: String,
     pub slug: String,
     pub title: String,
+    /// What the mod does, in its own words (one line). Empty in lists from before it was kept.
+    #[serde(default)]
+    pub description: String,
     pub icon_url: Option<String>,
     pub version_id: String,
     /// The mod's own name for its version, e.g. "0.7.4+26.3".
@@ -162,19 +169,38 @@ impl Modrinth {
         }
     }
 
-    /// Fabric mods for Minecraft `version`, best match first. An empty `query` gives the most
-    /// downloaded ones. `offset`: how many to skip, for the pages after the first.
-    pub fn search(&self, query: &str, version: &str, offset: u32) -> Result<SearchPage> {
+    /// Fabric mods for Minecraft `version` that do something in the server, best match first.
+    /// An empty `query` gives the most downloaded ones. `kind`: only mods of this Modrinth
+    /// category ("worldgen", "food", "storage"…). `offset`: how many to skip, for the pages
+    /// after the first.
+    ///
+    /// Left out: libraries (a mod that needs one brings it along) and mods that only run in
+    /// players' Minecraft (they'd do nothing here). Both can still be added by id or slug.
+    pub fn search(
+        &self,
+        query: &str,
+        version: &str,
+        kind: Option<&str>,
+        offset: u32,
+    ) -> Result<SearchPage> {
         #[derive(Deserialize)]
         struct Answer {
             hits: Vec<Found>,
             total_hits: u32,
         }
-        let facets = serde_json::json!([
+        let mut facets = serde_json::json!([
             ["project_type:mod"],
             [format!("categories:{LOADER}")],
             [format!("versions:{version}")],
+            ["server_side!=unsupported"],
+            ["categories!=library"],
         ]);
+        if let Some(kind) = kind.filter(|kind| is_category(kind)) {
+            facets
+                .as_array_mut()
+                .expect("a list")
+                .push(serde_json::json!([format!("categories:{kind}")]));
+        }
         let index = if query.trim().is_empty() {
             "downloads"
         } else {
@@ -296,6 +322,8 @@ struct Project {
     id: String,
     slug: String,
     title: String,
+    #[serde(default)]
+    description: String,
     icon_url: Option<String>,
     client_side: Side,
     server_side: Side,
@@ -318,6 +346,38 @@ impl Oreyard {
     pub fn mods(&self, name: &str) -> Result<Vec<Addon>> {
         self.server(name)?;
         read_list(&self.server_dir(name)).map(|list| list.mods)
+    }
+
+    /// A mod's picture (from `icon_url` of a [`Found`] or an [`Addon`]): the file it's kept
+    /// in, fetched the first time. Its bytes may be PNG, WebP, GIF or JPEG. `None` for an
+    /// address that isn't Modrinth's.
+    pub fn mod_icon(&self, url: &str) -> Result<Option<PathBuf>> {
+        use sha2::{Digest, Sha256};
+        if !is_icon_url(url) {
+            return Ok(None);
+        }
+        let name: String = Sha256::digest(url.as_bytes())
+            .iter()
+            .take(16)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let dir = self.root().join(ICONS_DIR);
+        let file = dir.join(name);
+        if file.is_file() {
+            return Ok(Some(file));
+        }
+        let bytes = Catalog::new().get_bytes(url, MAX_ICON_BYTES)?;
+        create_dir(&dir)?;
+        let part = file.with_extension("part");
+        fs::write(&part, &bytes).map_err(|source| Error::Write {
+            path: part.clone(),
+            source,
+        })?;
+        platform::rename(&part, &file).map_err(|source| Error::Write {
+            path: file.clone(),
+            source,
+        })?;
+        Ok(Some(file))
     }
 
     /// Puts a mod in (`project`: its id or slug), with the mods it needs (and Fabric API). `on_progress(done, total)` in
@@ -610,6 +670,7 @@ fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>) -> Result<Vec<Addon>> 
                 project_id: version.project_id,
                 slug: project.slug,
                 title: project.title,
+                description: project.description,
                 icon_url: project.icon_url.filter(|icon| !icon.is_empty()),
                 version_id: version.id,
                 version_number: version.version_number,
@@ -624,6 +685,19 @@ fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>) -> Result<Vec<Addon>> 
             })
         })
         .collect()
+}
+
+/// Whether `kind` looks like one of Modrinth's category names ("worldgen", "game-mechanics").
+fn is_category(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 32
+        && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+}
+
+/// Where Modrinth keeps pictures. A mod's picture is only fetched from there.
+fn is_icon_url(url: &str) -> bool {
+    url.starts_with("https://cdn.modrinth.com/")
+        || cfg!(test) && url.starts_with("http://127.0.0.1:")
 }
 
 /// The version to use, from Modrinth's list for one project: only those for Fabric and this
