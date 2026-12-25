@@ -163,7 +163,10 @@ impl Setup {
         cx: &mut Context<Setup>,
     ) -> impl IntoElement + use<> {
         let version_fits = match &self.version {
-            Version::Found { version, .. } => self.fits(version),
+            // Fabric only once Fabric has the version.
+            Version::Found {
+                version, fabric, ..
+            } => self.fits(version) && (*fabric || self.kind != ServerKind::Fabric),
             _ => false,
         };
         let has_world = !self.bring.on || self.world_to_bring().is_some();
@@ -252,9 +255,18 @@ impl Setup {
             )
     }
 
-    /// Paper or Vanilla.
+    /// Paper, Vanilla or Fabric.
     fn kind_section(&self, cx: &mut Context<Setup>) -> impl IntoElement + use<> {
         let about = match (&self.version, &self.paper_newest) {
+            (
+                Version::Found {
+                    version,
+                    fabric: false,
+                    ..
+                },
+                _,
+            ) if self.kind == ServerKind::Fabric => format!("Fabric doesn't have {version} yet"),
+            _ if self.kind == ServerKind::Fabric => "For mods".into(),
             (Version::Found { paper: false, .. }, Some(newest)) => {
                 format!("Paper only goes up to {newest} so far")
             }
@@ -273,13 +285,18 @@ impl Setup {
         Field::new("Server type").value(about).child(
             Segmented::new(
                 "kind",
-                ["Paper", "Vanilla"],
-                Some(usize::from(self.kind == ServerKind::Vanilla)),
+                ["Paper", "Vanilla", "Fabric"],
+                Some(match self.kind {
+                    ServerKind::Paper => 0,
+                    ServerKind::Vanilla => 1,
+                    ServerKind::Fabric => 2,
+                }),
             )
             .on_select(move |index, _, _, cx| {
                 let kind = match index {
                     0 => ServerKind::Paper,
-                    _ => ServerKind::Vanilla,
+                    1 => ServerKind::Vanilla,
+                    _ => ServerKind::Fabric,
                 };
                 let _ = this.update(cx, |setup, cx| setup.pick_kind(kind, cx));
             }),

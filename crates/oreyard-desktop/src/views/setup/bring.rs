@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, PathPromptOptions, SharedString, div, prelude::*,
     px,
 };
-use oreyard_core::{DriveBackup, World};
+use oreyard_core::{DriveBackup, ServerKind, World};
 use oreyard_ui::{Button, Icon, IconName, Link, Segmented, Theme, focus_ring, status_dot};
 
 use super::{Setup, VersionFrom};
@@ -136,7 +136,7 @@ impl Setup {
         let title = Some(world.title).filter(|title| !title.eq_ignore_ascii_case("world"));
         self.name_world(title, cx);
         if world.paper {
-            self.prefer_paper = true;
+            self.preferred = ServerKind::Paper;
         }
         self.offline = world.offline.unwrap_or(self.launcher.bought == Some(false));
         self.before_paper = None;

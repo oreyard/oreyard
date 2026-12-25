@@ -63,6 +63,8 @@ enum Version {
         from: VersionFrom,
         /// Paper has this version too (new versions reach Paper a little later).
         paper: bool,
+        /// Fabric has it too.
+        fabric: bool,
     },
     Failed(String),
 }
@@ -129,8 +131,9 @@ pub struct Setup {
     versions: Vec<String>,
     /// The newest version Paper has, offered when Paper doesn't have the one picked.
     paper_newest: Option<String>,
-    /// Paper unless the person picked Vanilla: kept when the version changes.
-    prefer_paper: bool,
+    /// The type the person picked (Paper at first): kept when the version changes, and used
+    /// whenever that version has it.
+    preferred: ServerKind,
     /// The version picked before Paper moved to the newest one it has, to go back to when
     /// Vanilla is picked again.
     before_paper: Option<(String, VersionFrom)>,
@@ -249,7 +252,7 @@ impl Setup {
             all_versions: false,
             versions: Vec::new(),
             paper_newest: None,
-            prefer_paper: true,
+            preferred: ServerKind::Paper,
             kind: ServerKind::Paper,
             memory_mb: DEFAULT_MEMORY_MB.min(max_memory).max(MIN_MEMORY_MB),
             eula: false,
@@ -369,10 +372,11 @@ impl Setup {
                         return;
                     }
                     if let Version::Found { paper, .. } = &found {
-                        setup.kind = if *paper && setup.prefer_paper {
-                            ServerKind::Paper
-                        } else {
-                            ServerKind::Vanilla
+                        setup.kind = match setup.preferred {
+                            ServerKind::Paper if *paper => ServerKind::Paper,
+                            // Fabric stays picked even without the version: it says so.
+                            ServerKind::Fabric => ServerKind::Fabric,
+                            _ => ServerKind::Vanilla,
                         };
                     }
                     setup.version = found;
@@ -428,18 +432,19 @@ impl Setup {
         }
     }
 
-    /// Paper or Vanilla. Paper without the version picked moves to the newest one Paper has.
+    /// Paper, Vanilla or Fabric. Paper without the version picked moves to the newest one Paper has.
     ///
     /// Vanilla after that moves back to the version from before, so switching back and forth
     /// never leaves a version nobody picked.
     fn pick_kind(&mut self, kind: ServerKind, cx: &mut Context<Setup>) {
-        self.prefer_paper = kind == ServerKind::Paper;
+        self.preferred = kind;
         match (&self.version, kind) {
             (
                 Version::Found {
                     paper: false,
                     version,
                     from,
+                    ..
                 },
                 ServerKind::Paper,
             ) => {
@@ -454,8 +459,9 @@ impl Setup {
                     from: VersionFrom::PaperNewest,
                     ..
                 },
-                ServerKind::Vanilla,
+                ServerKind::Vanilla | ServerKind::Fabric,
             ) if self.before_paper.is_some() => {
+                self.kind = kind;
                 let before = self.before_paper.take().expect("checked just above");
                 self.wanted_version = Some(before.0.clone());
                 self.look_up_version(Some(before), cx);
@@ -654,10 +660,12 @@ fn resolve_version(
         return Version::Failed(sentence(&error.to_string()));
     }
     let paper = catalog.find_jar(ServerKind::Paper, &version).is_ok();
+    let fabric = catalog.find_jar(ServerKind::Fabric, &version).is_ok();
     Version::Found {
         version,
         from,
         paper,
+        fabric,
     }
 }
 
@@ -696,7 +704,7 @@ impl Build {
         let jar = catalog
             .find_jar(self.kind, &self.version)
             .map_err(|e| e.to_string())?;
-        let total = jar.size.max(1);
+        let total = jar.download_size().max(1);
         let mut last = u8::MAX;
         self.oreyard
             .create_server(&self.name, &jar, &self.options, &catalog, |bytes| {
