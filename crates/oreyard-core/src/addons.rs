@@ -176,6 +176,7 @@ impl Modrinth {
     ///
     /// Left out: libraries (a mod that needs one brings it along) and mods that only run in
     /// players' Minecraft (they'd do nothing here). Both can still be added by id or slug.
+    /// Looking around without a query shows only mods the server needs.
     pub fn search(
         &self,
         query: &str,
@@ -188,11 +189,19 @@ impl Modrinth {
             hits: Vec<Found>,
             total_hits: u32,
         }
+        // Looking around (nothing typed): only mods the server itself needs, so the ones that
+        // change the game for everyone. A minimap says "optional" for the server, and fills
+        // the most-downloaded list otherwise. A name typed finds anything a server can run.
+        let server_side = if query.trim().is_empty() {
+            "server_side:required"
+        } else {
+            "server_side!=unsupported"
+        };
         let mut facets = serde_json::json!([
             ["project_type:mod"],
             [format!("categories:{LOADER}")],
             [format!("versions:{version}")],
-            ["server_side!=unsupported"],
+            [server_side],
             ["categories!=library"],
         ]);
         if let Some(kind) = kind.filter(|kind| is_category(kind)) {
@@ -665,7 +674,8 @@ fn addons_for(modrinth: &Modrinth, planned: Vec<Planned>) -> Result<Vec<Addon>> 
             if version.project_id != FABRIC_API {
                 needs.push(FABRIC_API.to_string());
             }
-            needs.dedup();
+            let mut seen = HashSet::new();
+            needs.retain(|need| seen.insert(need.clone()));
             Ok(Addon {
                 project_id: version.project_id,
                 slug: project.slug,

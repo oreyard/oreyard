@@ -69,6 +69,7 @@ fn projects() -> Value {
         ),
         project("BAD", "bad-mod", "Bad Mod", "required", "required"),
         project("OLD", "old-mod", "Old Mod", "required", "required"),
+        project("WAY", "waystones", "Waystones", "required", "required"),
     ])
 }
 
@@ -180,6 +181,17 @@ impl Fake {
                 date: "2026-01-01T00:00:00Z",
                 game: "1.20.4",
                 needs: &[],
+                clashes: &[],
+            },
+            // Says itself that it needs Fabric API, before another mod.
+            Made {
+                project: "WAY",
+                id: "way1",
+                number: "1.0",
+                kind: "release",
+                date: "2026-12-01T00:00:00Z",
+                game: GAME,
+                needs: &[FABRIC_API, "LIB"],
                 clashes: &[],
             },
         ] {
@@ -725,7 +737,7 @@ fn percent_decode(text: &str) -> String {
 #[test]
 fn search_leaves_out_libraries_and_mods_only_for_players() {
     let fake = Fake::start();
-    fake.modrinth().search("", GAME, None, 0).unwrap();
+    fake.modrinth().search("map", GAME, None, 0).unwrap();
     let facets = last_facets(&fake);
     assert!(facets.contains(&vec!["server_side!=unsupported".to_string()]));
     assert!(facets.contains(&vec!["categories!=library".to_string()]));
@@ -736,6 +748,15 @@ fn search_leaves_out_libraries_and_mods_only_for_players() {
             .flatten()
             .any(|f| f.starts_with("categories:") && f != "categories:fabric")
     );
+}
+
+#[test]
+fn looking_around_shows_mods_the_server_needs() {
+    let fake = Fake::start();
+    fake.modrinth().search("  ", GAME, None, 0).unwrap();
+    let facets = last_facets(&fake);
+    assert!(facets.contains(&vec!["server_side:required".to_string()]));
+    assert!(!facets.contains(&vec!["server_side!=unsupported".to_string()]));
 }
 
 #[test]
@@ -816,4 +837,16 @@ fn pictures_only_come_from_modrinth() {
     );
     assert!(oreyard.mod_icon("file:///etc/passwd").unwrap().is_none());
     assert!(!temp.path().join(ICONS_DIR).exists());
+}
+
+#[test]
+fn fabric_api_is_needed_only_once() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = fabric_server(true);
+    oreyard
+        .add_mod("modded", "WAY", &fake.modrinth(), |_, _| {})
+        .unwrap();
+    let mods = oreyard.mods("modded").unwrap();
+    let way = mods.iter().find(|m| m.is("WAY")).unwrap();
+    assert_eq!(way.needs, [FABRIC_API, "LIB"]);
 }
