@@ -813,29 +813,69 @@ impl Shell {
     /// "Save as .zip": the system's save dialog (in Downloads, named after the world), then
     /// the zip is made there.
     pub(crate) fn save_zip(&mut self, file_name: String, cx: &mut Context<Shell>) {
-        let Some(name) = self.selected_name(cx) else {
+        let Some((name, title)) = self.selected_title(cx) else {
             return;
         };
-        let Some(title) = self
+        let suggested = format!("{}.zip", oreyard_core::zip_folder_name(&title));
+        self.ask_where_to_save(suggested, "zip", cx, move |shell, dest, cx| {
+            shell.servers.update(cx, |servers, cx| {
+                servers.save_zip(&name, file_name, dest, cx)
+            });
+        });
+    }
+
+    /// "Pack for friends": the save dialog, then the friends' pack is made there.
+    pub(crate) fn save_pack(&mut self, cx: &mut Context<Shell>) {
+        let Some((name, title)) = self.selected_title(cx) else {
+            return;
+        };
+        let suggested = format!(
+            "{}.{}",
+            oreyard_core::zip_folder_name(&title),
+            oreyard_core::PACK_EXTENSION
+        );
+        self.ask_where_to_save(
+            suggested,
+            oreyard_core::PACK_EXTENSION,
+            cx,
+            move |shell, dest, cx| {
+                shell
+                    .servers
+                    .update(cx, |servers, cx| servers.save_pack(&name, dest, cx));
+            },
+        );
+    }
+
+    /// The chosen world's name and title.
+    fn selected_title(&self, cx: &gpui::App) -> Option<(String, String)> {
+        let name = self.selected_name(cx)?;
+        let title = self
             .servers
             .read(cx)
-            .entry(&name)
-            .map(|entry| entry.server.title().to_string())
-        else {
-            return;
-        };
+            .entry(&name)?
+            .server
+            .title()
+            .to_string();
+        Some((name, title))
+    }
+
+    /// The system's save dialog, in Downloads, offering `suggested`; then `save` gets the file
+    /// picked, ending in `.extension`.
+    fn ask_where_to_save(
+        &mut self,
+        suggested: String,
+        extension: &'static str,
+        cx: &mut Context<Shell>,
+        save: impl FnOnce(&mut Shell, std::path::PathBuf, &mut Context<Shell>) + 'static,
+    ) {
         let home = std::env::home_dir().unwrap_or_default();
         let downloads = home.join("Downloads");
         let folder = if downloads.is_dir() { downloads } else { home };
-        let suggested = format!("{}.zip", oreyard_core::zip_folder_name(&title));
         // Off-screen checks have no save dialog: debug builds can be told where to save.
         #[cfg(debug_assertions)]
         if let Some(dest) = std::env::var_os("OREYARD_DEV_SAVE_TO") {
             let dest = std::path::PathBuf::from(dest).join(&suggested);
-            self.servers.update(cx, |servers, cx| {
-                servers.save_zip(&name, file_name, dest, cx)
-            });
-            return;
+            return save(self, dest, cx);
         }
         let picked = cx.prompt_for_new_path(&folder, Some(&suggested));
         cx.spawn(async move |shell, cx| {
@@ -844,15 +884,11 @@ impl Shell {
             };
             if !dest
                 .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+                .is_some_and(|ending| ending.eq_ignore_ascii_case(extension))
             {
-                dest.as_mut_os_string().push(".zip");
+                dest.as_mut_os_string().push(format!(".{extension}"));
             }
-            let _ = shell.update(cx, |shell, cx| {
-                shell.servers.update(cx, |servers, cx| {
-                    servers.save_zip(&name, file_name, dest, cx)
-                });
-            });
+            let _ = shell.update(cx, |shell, cx| save(shell, dest, cx));
         })
         .detach();
     }
