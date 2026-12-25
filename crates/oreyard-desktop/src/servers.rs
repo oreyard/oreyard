@@ -437,7 +437,9 @@ impl Servers {
             .flatten()
             .map(|(host, port)| format!("{host}:{port}"));
         let kind = entry.server.config.kind.to_string();
-        let friends_mods = oreyard_core::mods_for_friends(&entry.mods);
+        let mut friends_mods = oreyard_core::mods_for_friends(&entry.mods);
+        // The ones the owner picked first: the invite page names the first few.
+        friends_mods.sort_by_key(|addon| !addon.picked);
         let loader = (!friends_mods.is_empty())
             .then(|| self.oreyard.as_ref()?.fabric_loader(entry.name()).ok())
             .flatten();
