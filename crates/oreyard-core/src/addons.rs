@@ -151,6 +151,8 @@ pub struct ModUpdate {
 pub struct Modrinth {
     catalog: Catalog,
     api: String,
+    /// Fabric's list of versions, for the Fabric Loader a shader's players need.
+    fabric_meta: String,
 }
 
 impl Default for Modrinth {
@@ -169,7 +171,15 @@ impl Modrinth {
         Modrinth {
             catalog: Catalog::new(),
             api: api.trim_end_matches('/').to_string(),
+            fabric_meta: crate::catalog::FABRIC_META.to_string(),
         }
+    }
+
+    /// With Fabric's list at another address: the tests' stand-in.
+    #[cfg(test)]
+    pub(crate) fn with_fabric_meta(mut self, meta: &str) -> Modrinth {
+        self.fabric_meta = meta.trim_end_matches('/').to_string();
+        self
     }
 
     /// Fabric mods for Minecraft `version` that do something in the server, best match first.
@@ -187,11 +197,6 @@ impl Modrinth {
         kind: Option<&str>,
         offset: u32,
     ) -> Result<SearchPage> {
-        #[derive(Deserialize)]
-        struct Answer {
-            hits: Vec<Found>,
-            total_hits: u32,
-        }
         // Looking around (nothing typed): only mods the server itself needs, so the ones that
         // change the game for everyone. A minimap says "optional" for the server, and fills
         // the most-downloaded list otherwise. A name typed finds anything a server can run.
@@ -212,6 +217,21 @@ impl Modrinth {
                 .as_array_mut()
                 .expect("a list")
                 .push(serde_json::json!([format!("categories:{kind}")]));
+        }
+        self.search_with(query, &facets, offset)
+    }
+
+    /// One page of Modrinth's search: most downloaded first when nothing is typed.
+    fn search_with(
+        &self,
+        query: &str,
+        facets: &serde_json::Value,
+        offset: u32,
+    ) -> Result<SearchPage> {
+        #[derive(Deserialize)]
+        struct Answer {
+            hits: Vec<Found>,
+            total_hits: u32,
         }
         let index = if query.trim().is_empty() {
             "downloads"
@@ -241,6 +261,16 @@ impl Modrinth {
 
     /// The version of `project` to put in a Fabric world on Minecraft `game` (see [`best_of`]).
     fn best_version(&self, project: &str, game: &str) -> Result<Option<ModVersion>> {
+        self.best_version_for(project, game, LOADER)
+    }
+
+    /// The version of `project` for `loader` ("fabric", or "iris" for shaders) on `game`.
+    fn best_version_for(
+        &self,
+        project: &str,
+        game: &str,
+        loader: &str,
+    ) -> Result<Option<ModVersion>> {
         if !is_plain_id(project) {
             return Err(Error::BadModFile {
                 name: project.to_string(),
@@ -249,11 +279,11 @@ impl Modrinth {
         let url = format!(
             "{}/project/{project}/version?loaders={}&game_versions={}",
             self.api,
-            encode(&format!("[\"{LOADER}\"]")),
+            encode(&serde_json::json!([loader]).to_string()),
             encode(&serde_json::json!([game]).to_string()),
         );
         let versions: Vec<ModVersion> = self.catalog.get_json(&url)?;
-        Ok(best_of(versions, game))
+        Ok(best_of(versions, game, loader))
     }
 
     fn version(&self, id: &str) -> Result<ModVersion> {
@@ -364,6 +394,9 @@ struct Planned {
 struct AddonList {
     #[serde(default)]
     mods: Vec<Addon>,
+    /// The world's shader, for players' Minecraft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shader: Option<Shader>,
 }
 
 impl Oreyard {
@@ -730,15 +763,15 @@ fn is_icon_url(url: &str) -> bool {
         || cfg!(test) && url.starts_with("http://127.0.0.1:")
 }
 
-/// The version to use, from Modrinth's list for one project: only those for Fabric and this
+/// The version to use, from Modrinth's list for one project: only those for `loader` and this
 /// Minecraft version, and of those the newest release or beta (many mods mark nearly every
 /// build "beta"), or if there are only alphas, the newest alpha.
-fn best_of(versions: Vec<ModVersion>, game: &str) -> Option<ModVersion> {
+fn best_of(versions: Vec<ModVersion>, game: &str, loader: &str) -> Option<ModVersion> {
     let published =
         |v: &ModVersion| DateTime::<FixedOffset>::parse_from_rfc3339(&v.date_published).ok();
     let fitting = versions
         .into_iter()
-        .filter(|v| v.loaders.iter().any(|l| l == LOADER))
+        .filter(|v| v.loaders.iter().any(|l| l == loader))
         .filter(|v| v.game_versions.iter().any(|g| g == game));
     let (alphas, others): (Vec<ModVersion>, Vec<ModVersion>) =
         fitting.partition(|v| v.version_type == "alpha");
@@ -846,11 +879,16 @@ fn remove_file(path: &Path) -> Result<()> {
 /// A file Oreyard will download into `mods/`: a plain `.jar` name (so it can't land anywhere
 /// else), from an https address, with a whole SHA-512 to check it by.
 fn is_trusted_file(file: &ModFile) -> bool {
+    is_trusted(file, ".jar")
+}
+
+/// Like [`is_trusted_file`], for a name ending in `ending`.
+fn is_trusted(file: &ModFile, ending: &str) -> bool {
     let name = &file.filename;
     let plain_name = !name.is_empty()
         && !name.starts_with('.')
         && !name.contains(['/', '\\', ':'])
-        && name.ends_with(".jar");
+        && name.ends_with(ending);
     let https = file.url.starts_with("https://")
         || (cfg!(test) && file.url.starts_with("http://127.0.0.1:"));
     let sha512 = file.hashes.sha512.len() == 128
@@ -879,6 +917,9 @@ fn encode(value: &str) -> String {
     }
     out
 }
+
+mod shaders;
+pub use shaders::{IRIS, SHADERPACKS_DIR, Shader};
 
 #[cfg(test)]
 mod tests;

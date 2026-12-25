@@ -27,7 +27,7 @@ use crate::server::ServerKind;
 
 const MOJANG_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const PAPER_API: &str = "https://fill.papermc.io/v3/projects/paper";
-const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
+pub(crate) const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
 const ADOPTIUM_API: &str = "https://api.adoptium.net/v3";
 const MOJANG_PROFILES: &str = "https://api.mojang.com/users/profiles/minecraft";
 const MOJANG_SESSIONS: &str = "https://sessionserver.mojang.com/session/minecraft/profile";
@@ -321,27 +321,9 @@ impl Catalog {
             kind: ServerKind::Fabric,
             version: version.to_string(),
         };
-        #[derive(Deserialize)]
-        struct Entry {
-            loader: LoaderInfo,
-        }
-        #[derive(Deserialize)]
-        struct LoaderInfo {
-            version: String,
-            stable: bool,
-        }
-        // Fabric answers a version it doesn't know with "400" and an empty list.
-        let loaders: Vec<Entry> = self
-            .get_json(&format!("{FABRIC_META}/versions/loader/{version}"))
-            .map_err(|e| if is_bad_request(&e) { unknown() } else { e })?;
-        let loader = loaders
-            .iter()
-            .find(|entry| entry.loader.stable)
-            .or(loaders.first())
-            .ok_or_else(unknown)?
-            .loader
-            .version
-            .clone();
+        let loader = self
+            .newest_fabric_loader(FABRIC_META, version)?
+            .ok_or_else(unknown)?;
         let profile: FabricProfile = self.get_json(&format!(
             "{FABRIC_META}/versions/loader/{version}/{loader}/server/json"
         ))?;
@@ -373,6 +355,32 @@ impl Catalog {
             }),
             ..vanilla
         })
+    }
+
+    /// The newest stable Fabric Loader for Minecraft `version` (the newest of any, if none is
+    /// stable), from Fabric's list at `meta`. `None` for a version Fabric doesn't know.
+    pub(crate) fn newest_fabric_loader(&self, meta: &str, version: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Entry {
+            loader: LoaderInfo,
+        }
+        #[derive(Deserialize)]
+        struct LoaderInfo {
+            version: String,
+            stable: bool,
+        }
+        // Fabric answers a version it doesn't know with "400" and an empty list.
+        let loaders: Vec<Entry> = match self.get_json(&format!("{meta}/versions/loader/{version}"))
+        {
+            Ok(loaders) => loaders,
+            Err(e) if is_bad_request(&e) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(loaders
+            .iter()
+            .find(|entry| entry.loader.stable)
+            .or(loaders.first())
+            .map(|entry| entry.loader.version.clone()))
     }
 
     /// The SHA-256 a Maven repository publishes next to a file, as `<file>.sha256`.
