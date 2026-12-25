@@ -107,7 +107,7 @@ enum Command {
         yes: bool,
     },
 
-    /// Fabric mods from Modrinth: list, search, add, remove, update
+    /// Fabric mods and shaders from Modrinth: list, search, add, remove, update, pick a shader
     Mods {
         #[command(subcommand)]
         action: ModsCommand,
@@ -156,8 +156,32 @@ enum ModsCommand {
         name: String,
     },
 
-    /// Save the friends' pack: a .mrpack file with the mods players need, for the Modrinth App
-    /// or Prism Launcher
+    /// Search Modrinth for shaders (for Iris) for the server's Minecraft version
+    Shaders {
+        /// The server's name
+        name: String,
+
+        /// What to look for (nothing: the most downloaded)
+        query: Vec<String>,
+    },
+
+    /// Show, pick or remove the world's shader. It runs only in players' Minecraft (through
+    /// Iris), so it goes in the friends' pack, turned on; the server doesn't change. Any type
+    /// of server can have one
+    Shader {
+        /// The server's name
+        name: String,
+
+        /// The shader's name on Modrinth, as `oreyard mods shaders` shows it
+        shader: Option<String>,
+
+        /// Take the shader away
+        #[arg(long, conflicts_with = "shader")]
+        remove: bool,
+    },
+
+    /// Save the friends' pack: a .mrpack file with the mods players need (and the shader), for
+    /// the Modrinth App or Prism Launcher
     Pack {
         /// The server's name
         name: String,
@@ -734,16 +758,93 @@ fn mods(action: ModsCommand) -> Result<()> {
             })?;
             report(&change);
         }
+        ModsCommand::Shaders { name, query } => {
+            let version = oreyard.server(&name)?.config.version;
+            let query = query.join(" ");
+            let page = with_spinner("Searching Modrinth", || {
+                modrinth.search_shaders(&query, &version, 0)
+            })?;
+            if page.found.is_empty() {
+                out!("No shaders for Minecraft {version} match \"{query}\".");
+                return Ok(());
+            }
+            out!(
+                "{} of {} shaders for Minecraft {version}:",
+                page.found.len(),
+                page.total
+            );
+            for found in &page.found {
+                out!(
+                    "  {}  ({}, {} downloads)",
+                    found.slug,
+                    found.title,
+                    human_count(found.downloads)
+                );
+                if !found.description.is_empty() {
+                    out!("      {}", found.description);
+                }
+            }
+            out!("Pick one with `oreyard mods shader {name} <name>`.");
+        }
+        ModsCommand::Shader {
+            name,
+            shader: None,
+            remove: false,
+        } => match oreyard.shader(&name)? {
+            Some(shader) => out!(
+                "\"{name}\" has the shader {} ({}), with {}.",
+                shader.pack.title,
+                shader.pack.version_number,
+                shader
+                    .with
+                    .iter()
+                    .map(|a| a.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ),
+            None => out!("\"{name}\" has no shader. Find one with `oreyard mods shaders {name}`."),
+        },
+        ModsCommand::Shader {
+            name, remove: true, ..
+        } => match oreyard.remove_shader(&name)? {
+            Some(shader) => out!("{} is out of the friends' pack.", shader.pack.title),
+            None => out!("\"{name}\" has no shader."),
+        },
+        ModsCommand::Shader {
+            name,
+            shader: Some(project),
+            ..
+        } => {
+            let shader = with_spinner("Asking Modrinth", || {
+                oreyard.set_shader(&name, &project, &modrinth)
+            })?;
+            out!(
+                "{} ({}) is the world's shader. It goes in the friends' pack with {}, turned on.",
+                shader.pack.title,
+                shader.pack.version_number,
+                shader
+                    .with
+                    .iter()
+                    .map(|a| a.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            );
+        }
         ModsCommand::Pack { name, file } => {
             let file = file.unwrap_or_else(|| format!("{name}.{PACK_EXTENSION}").into());
             let pack = with_spinner("Making the friends' pack", || {
                 oreyard.save_friends_pack(&name, &modrinth, &file)
             })?;
-            let loader = oreyard.fabric_loader(&name)?;
-            let version = oreyard.server(&name)?.config.version;
-            out!("Saved {} ({} mods).", file.display(), pack.mods);
+            let friends = oreyard.for_friends(&name)?;
+            let what = match &pack.shader {
+                Some(shader) => format!("{} mods and the shader {shader}", pack.mods),
+                None => format!("{} mods", pack.mods),
+            };
+            out!("Saved {} ({what}).", file.display());
             out!(
-                "Friends open it in the Modrinth App or Prism Launcher. It brings Minecraft {version}, Fabric {loader} and the mods."
+                "Friends open it in the Modrinth App or Prism Launcher. It brings Minecraft {}, Fabric {} and the rest.",
+                friends.game,
+                friends.loader
             );
         }
     }
