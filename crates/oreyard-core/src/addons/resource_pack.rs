@@ -5,6 +5,14 @@
 //!
 //! The server only reads `server.properties` when it starts, so picking one is refused while it
 //! runs, like a mod.
+//!
+//! Some packs only work with mods in players' Minecraft (OptiFine and the mods that copy it:
+//! Entity Model Features for Fresh Animations, custom skies), and Modrinth doesn't say so.
+//! Their files do: Oreyard reads a pack's list of files (only the end of the `.zip`, where the
+//! list is) and leaves out packs made mostly for those mods.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use super::*;
 
@@ -14,6 +22,29 @@ const PACK_KEY: &str = "resource-pack";
 const SHA1_KEY: &str = "resource-pack-sha1";
 /// Minecraft keeps downloaded packs by this id, so a new pack needs a new one.
 const ID_KEY: &str = "resource-pack-id";
+
+/// Folders only mods read, anywhere in a pack's `assets/`.
+const MOD_FOLDERS: [&str; 7] = [
+    "/optifine/",
+    "/mcpatcher/",
+    "/emf/",
+    "/etf/",
+    "/polytone/",
+    "/fabricskyboxes/",
+    "/nostalgic_tweaks/",
+];
+/// A pack with at least this share of its files in those folders is made for mods…
+const MOD_SHARE: f64 = 0.4;
+/// …unless it still changes this many of Minecraft's own files (a big texture pack with
+/// extras for OptiFine works without it).
+const STILL_PLAIN: usize = 1000;
+/// The end of a `.zip` read first: its last record, and the comment that may follow it.
+const ZIP_TAIL: u64 = 22 + 65_535;
+/// A pack's list of files is read only up to this size.
+const MAX_LIST: u64 = 8 << 20;
+
+/// What was found out about each pack file (by its address), while Oreyard runs.
+static CHECKED: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Default::default);
 
 /// A world's resource pack, as it's kept in `oreyard-addons.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +69,100 @@ impl Modrinth {
             [format!("versions:{version}")],
             ["categories!=modded"],
         ]);
-        self.search_with(query, &facets, offset)
+        let (hits, total) = self.search_hits(query, &facets, offset)?;
+        // Each result's newest version: which file to look into. (The one Oreyard would pick
+        // is looked into again before it's used.)
+        let ids: Vec<String> = (hits.iter())
+            .map(|(_, version)| version.clone())
+            .filter(|id| is_plain_id(id))
+            .collect();
+        let files: HashMap<String, (String, u64)> = self
+            .versions(&ids)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|version| {
+                let file = (version.files.iter().find(|f| f.primary))
+                    .or(version.files.first())
+                    .filter(|f| is_trusted(f, ".zip"))?;
+                Some((version.id, (file.url.clone(), file.size)))
+            })
+            .collect();
+        let for_mods: Vec<bool> = std::thread::scope(|scope| {
+            let looks: Vec<_> = (hits.iter())
+                .map(|(_, version)| {
+                    let file = files.get(version);
+                    scope.spawn(move || {
+                        file.is_some_and(|(url, size)| self.made_for_mods(url, *size))
+                    })
+                })
+                .collect();
+            looks
+                .into_iter()
+                .map(|look| look.join().unwrap_or(false))
+                .collect()
+        });
+        let found = (hits.into_iter().zip(for_mods))
+            .filter(|(_, for_mods)| !for_mods)
+            .map(|((found, _), _)| found)
+            .collect();
+        Ok(SearchPage { found, total })
+    }
+
+    /// Whether the pack at `url` (`size` bytes) is made for mods, from its list of files. A
+    /// pack whose list can't be read counts as fine: Minecraft itself checks it on joining.
+    fn made_for_mods(&self, url: &str, size: u64) -> bool {
+        if let Some(known) = CHECKED.lock().ok().and_then(|c| c.get(url).copied()) {
+            return known;
+        }
+        let Ok(Some(names)) = self.file_names(url, size) else {
+            return false;
+        };
+        let for_mods = made_for_mods(&names);
+        if let Ok(mut checked) = CHECKED.lock() {
+            checked.insert(url.to_string(), for_mods);
+        }
+        for_mods
+    }
+
+    /// The names in a `.zip` on the web, from its central directory (read with two requests
+    /// for parts of the file). `None` for a zip this doesn't read (zip64, or not a zip).
+    fn file_names(&self, url: &str, size: u64) -> Result<Option<Vec<String>>> {
+        if size < 22 {
+            return Ok(None);
+        }
+        let start = size.saturating_sub(ZIP_TAIL);
+        let tail = self.catalog.get_range(url, start, size - 1)?;
+        let Some(end) = tail.windows(4).rposition(|w| w == b"PK\x05\x06") else {
+            return Ok(None);
+        };
+        let Some(record) = tail.get(end..end + 22) else {
+            return Ok(None);
+        };
+        let read_u32 = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().unwrap());
+        let (list_size, list_at) = (u64::from(read_u32(12)), u64::from(read_u32(16)));
+        if list_at == u64::from(u32::MAX) || list_size > MAX_LIST || list_at + list_size > size {
+            return Ok(None);
+        }
+        let list = match list_size {
+            0 => Vec::new(),
+            n => self.catalog.get_range(url, list_at, list_at + n - 1)?,
+        };
+        let mut names = Vec::new();
+        let mut at = 0;
+        while list.get(at..at + 4) == Some(b"PK\x01\x02") {
+            let Some(head) = list.get(at..at + 46) else {
+                break;
+            };
+            let read_u16 =
+                |from: usize| usize::from(u16::from_le_bytes([head[from], head[from + 1]]));
+            let (name, extra, comment) = (read_u16(28), read_u16(30), read_u16(32));
+            let Some(bytes) = list.get(at + 46..at + 46 + name) else {
+                break;
+            };
+            names.push(String::from_utf8_lossy(bytes).into_owned());
+            at += 46 + name + extra + comment;
+        }
+        Ok(Some(names))
     }
 
     /// The resource pack `project` (an id or a slug) for Minecraft `game`.
@@ -59,6 +183,9 @@ impl Modrinth {
         // Minecraft checks the download by its SHA-1: without one, a pack can't be offered.
         if pack.sha1.is_empty() {
             return Err(Error::BadModFile { name: pack.title });
+        }
+        if self.made_for_mods(&pack.url, pack.size) {
+            return Err(Error::PackNeedsMods { title: pack.title });
         }
         Ok(ResourcePack {
             pack,
@@ -115,6 +242,22 @@ impl Oreyard {
     }
 }
 
+/// Whether a pack with these files is made for mods: most of what it has is for them, and it
+/// changes little of Minecraft's own.
+pub(crate) fn made_for_mods(names: &[String]) -> bool {
+    let files: Vec<&String> = (names.iter())
+        .filter(|name| !name.ends_with('/') && name.contains("assets/"))
+        .collect();
+    let for_mods = (files.iter())
+        .filter(|name| {
+            let name = format!("/{name}");
+            MOD_FOLDERS.iter().any(|folder| name.contains(folder))
+        })
+        .count();
+    let plain = files.len() - for_mods;
+    !files.is_empty() && for_mods as f64 / files.len() as f64 >= MOD_SHARE && plain < STILL_PLAIN
+}
+
 /// The pack's id for `resource-pack-id`: a UUID made from its SHA-1 (40 hex digits), so each
 /// version of a pack has its own, marked as a name-based UUID (version 5, as Minecraft's own
 /// would be version 3).
@@ -133,6 +276,35 @@ fn pack_id(sha1: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::made_for_mods;
+
+    fn names(for_mods: usize, plain: usize) -> Vec<String> {
+        let mut names = vec!["pack.mcmeta".to_string(), "assets/minecraft/".to_string()];
+        names.extend((0..for_mods).map(|n| format!("assets/minecraft/optifine/cem/m{n}.jem")));
+        names.extend((0..plain).map(|n| format!("assets/minecraft/textures/block/b{n}.png")));
+        names
+    }
+
+    #[test]
+    fn packs_made_mostly_for_mods_are_known() {
+        // Fresh Animations, 26.1: 309 of 595 files for Entity Model Features.
+        assert!(made_for_mods(&names(309, 286)));
+        // Dramatic Skys: 37 of 79, OptiFine's skies.
+        assert!(made_for_mods(&names(37, 42)));
+        // Faithful 32x: OptiFine extras, but most of it is plain textures.
+        assert!(!made_for_mods(&names(897, 4166)));
+        // Patrix 32x: mostly OptiFine, but still 8,852 of Minecraft's own files.
+        assert!(!made_for_mods(&names(26_858, 8_852)));
+        assert!(!made_for_mods(&names(0, 14)));
+        assert!(!made_for_mods(&[]));
+        // Etf/emf folders anywhere under assets, in any namespace.
+        let emf = vec![
+            "assets/minecraft/emf/cem/a.jem".to_string(),
+            "assets/x/etf/b.png".to_string(),
+        ];
+        assert!(made_for_mods(&emf));
+    }
+
     #[test]
     fn a_packs_id_is_a_uuid_from_its_sha1() {
         assert_eq!(

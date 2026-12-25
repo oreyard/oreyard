@@ -308,9 +308,31 @@ impl Modrinth {
         facets: &serde_json::Value,
         offset: u32,
     ) -> Result<SearchPage> {
+        let (hits, total) = self.search_hits(query, facets, offset)?;
+        Ok(SearchPage {
+            found: hits.into_iter().map(|(found, _)| found).collect(),
+            total,
+        })
+    }
+
+    /// Like [`Modrinth::search_with`]: each result with the id of its newest version, and the
+    /// number of results.
+    fn search_hits(
+        &self,
+        query: &str,
+        facets: &serde_json::Value,
+        offset: u32,
+    ) -> Result<(Vec<(Found, String)>, u32)> {
+        #[derive(Deserialize)]
+        struct Hit {
+            #[serde(flatten)]
+            found: Found,
+            #[serde(default)]
+            latest_version: String,
+        }
         #[derive(Deserialize)]
         struct Answer {
-            hits: Vec<Found>,
+            hits: Vec<Hit>,
             total_hits: u32,
         }
         let index = if query.trim().is_empty() {
@@ -325,18 +347,33 @@ impl Modrinth {
             encode(&facets.to_string()),
         );
         let answer: Answer = self.catalog.get_json(&url)?;
-        let found = answer
+        let hits = answer
             .hits
             .into_iter()
-            .map(|mut found| {
-                found.icon_url = found.icon_url.filter(|icon| !icon.is_empty());
-                found
-            })
+            .map(
+                |Hit {
+                     mut found,
+                     latest_version,
+                 }| {
+                    found.icon_url = found.icon_url.filter(|icon| !icon.is_empty());
+                    (found, latest_version)
+                },
+            )
             .collect();
-        Ok(SearchPage {
-            found,
-            total: answer.total_hits,
-        })
+        Ok((hits, answer.total_hits))
+    }
+
+    /// Several versions at once, by id.
+    fn versions(&self, ids: &[String]) -> Result<Vec<ModVersion>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!(
+            "{}/versions?ids={}",
+            self.api,
+            encode(&serde_json::json!(ids).to_string())
+        );
+        self.catalog.get_json(&url)
     }
 
     /// Plugins for a Paper world on Minecraft `version`, like [`Modrinth::search`] for mods.

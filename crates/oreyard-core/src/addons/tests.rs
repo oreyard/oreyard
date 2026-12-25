@@ -94,6 +94,13 @@ fn projects() -> Value {
             "unsupported"
         ),
         project(
+            "RPF",
+            "fresh-looks",
+            "Fresh Looks",
+            "required",
+            "unsupported"
+        ),
+        project(
             "PLIB",
             "plugin-lib",
             "Plugin Lib",
@@ -320,6 +327,13 @@ impl Fake {
             &["minecraft"],
         );
         fake.add_for(
+            paper("RPF", "rpf1", "1.0", "2026-12-01T00:00:00Z", &[]),
+            &["minecraft"],
+        );
+        // Real .zips: a plain pack, and one made for Entity Model Features.
+        fake.set_file("rp-rp1.zip", pack_zip(0, 14));
+        fake.set_file("rpf-rpf1.zip", pack_zip(300, 280));
+        fake.add_for(
             paper("RPM", "rpm1", "1.0", "2026-12-01T00:00:00Z", &["SODIUM"]),
             &["minecraft"],
         );
@@ -329,9 +343,24 @@ impl Fake {
         thread::spawn(move || {
             for request in server.incoming_requests() {
                 let url = request.url().to_string();
+                let range = (request.headers().iter())
+                    .find(|h| h.field.equiv("Range"))
+                    .and_then(|h| h.value.as_str().strip_prefix("bytes=").map(str::to_string))
+                    .and_then(|r| {
+                        let (from, to) = r.split_once('-')?;
+                        Some((from.parse::<usize>().ok()?, to.parse::<usize>().ok()?))
+                    });
                 let mut state = state.lock().unwrap();
                 state.asked.push(url.clone());
-                let (status, body) = answer(&state, &url);
+                let (mut status, mut body) = answer(&state, &url);
+                // Like Modrinth's: parts of files on asking, and never "the last n bytes".
+                if let (200, Some((from, to))) = (status, range)
+                    && from <= to
+                    && to < body.len()
+                {
+                    body = body[from..=to].to_vec();
+                    status = 206;
+                }
                 let _ = request.respond(Response::from_data(body).with_status_code(status));
             }
         });
@@ -397,6 +426,22 @@ impl Fake {
         state.files.push((file_name, bytes));
     }
 
+    /// Serves `bytes` as `name`, with the SHA-512 and size every version naming it says.
+    fn set_file(&self, name: &str, bytes: Vec<u8>) {
+        let sha512 = hex::encode(sha2::Sha512::digest(&bytes));
+        let mut state = self.state.lock().unwrap();
+        for version in &mut state.versions {
+            for file in version["files"].as_array_mut().unwrap() {
+                if file["filename"] == name {
+                    file["hashes"]["sha512"] = json!(sha512);
+                    file["size"] = json!(bytes.len());
+                }
+            }
+        }
+        state.files.retain(|(n, _)| n != name);
+        state.files.push((name.to_string(), bytes));
+    }
+
     fn modrinth(&self) -> Modrinth {
         Modrinth::at(&format!("{}/v2", self.base))
             .with_fabric_meta(&format!("{}/fabric", self.base))
@@ -434,6 +479,23 @@ fn answer(state: &State, url: &str) -> (u16, Vec<u8>) {
             None => (404, Vec::new()),
         },
         ["v2", "projects"] => json(projects()),
+        ["v2", "versions"] => json(Value::Array(
+            (state.versions.iter())
+                .filter(|v| url.contains(&format!("%22{}%22", v["id"].as_str().unwrap())))
+                .cloned()
+                .collect(),
+        )),
+        ["v2", "search"] if url.contains("resourcepack") => json(json!({
+            "hits": [
+                {"project_id": "RPF", "slug": "fresh-looks", "title": "Fresh Looks",
+                 "icon_url": "", "client_side": "required", "server_side": "unsupported",
+                 "latest_version": "rpf1"},
+                {"project_id": "RP", "slug": "low-on-fire", "title": "Low on Fire",
+                 "icon_url": "", "client_side": "required", "server_side": "unsupported",
+                 "latest_version": "rp1"},
+            ],
+            "total_hits": 2, "offset": 0, "limit": 20,
+        })),
         ["v2", "search"] => json(json!({
             "hits": [{
                 "project_id": "BOP", "slug": "biomes-o-plenty", "title": "Biomes O' Plenty",
@@ -459,6 +521,21 @@ fn answer(state: &State, url: &str) -> (u16, Vec<u8>) {
         },
         _ => (404, Vec::new()),
     }
+}
+
+/// A resource pack's `.zip`: `for_mods` files in OptiFine's folder, `plain` textures.
+fn pack_zip(for_mods: usize, plain: usize) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    let mut put = |name: String| {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(b"pretend").unwrap();
+    };
+    put("pack.mcmeta".to_string());
+    (0..for_mods).for_each(|n| put(format!("assets/minecraft/optifine/cem/m{n}.jem")));
+    (0..plain).for_each(|n| put(format!("assets/minecraft/textures/block/b{n}.png")));
+    zip.finish().unwrap().into_inner()
 }
 
 /// A Fabric server called "modded", with a world unless `world` is false.
@@ -1535,4 +1612,44 @@ fn live_modrinth_gives_a_real_data_pack_and_resource_pack() {
         .unwrap();
     assert!(pack.pack.url.starts_with("https://cdn.modrinth.com/"));
     assert_eq!(pack.pack.sha1.len(), 40);
+}
+
+#[test]
+fn resource_packs_made_for_mods_are_left_out_of_search() {
+    let fake = Fake::start();
+    let page = fake.modrinth().search_resource_packs("", GAME, 0).unwrap();
+    let ids: Vec<&str> = page.found.iter().map(|f| f.project_id.as_str()).collect();
+    assert_eq!(ids, ["RP"]);
+    let asked = fake.state.lock().unwrap().asked.clone();
+    assert!(
+        asked.iter().any(|a| a.starts_with("/v2/versions?ids=")),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_resource_pack_made_for_mods_is_refused() {
+    let fake = Fake::start();
+    let (_temp, oreyard, _dir) = vanilla_server();
+    let error = oreyard
+        .set_resource_pack("plain", "fresh-looks", &fake.modrinth())
+        .unwrap_err();
+    assert!(matches!(error, Error::PackNeedsMods { .. }), "{error:?}");
+    assert_eq!(oreyard.server_property("plain", "resource-pack"), None);
+}
+
+/// Against the real Modrinth: Fresh Animations is left out, and refused when asked for.
+#[test]
+#[ignore = "talks to modrinth.com"]
+fn live_modrinth_leaves_out_packs_made_for_mods() {
+    let modrinth = Modrinth::new();
+    let page = modrinth.search_resource_packs("", GAME, 0).unwrap();
+    let slugs: Vec<&str> = page.found.iter().map(|f| f.slug.as_str()).collect();
+    assert!(!slugs.contains(&"fresh-animations"), "{slugs:?}");
+    assert!(slugs.contains(&"low-on-fire"), "{slugs:?}");
+    let (_temp, oreyard, _dir) = vanilla_server();
+    let error = oreyard
+        .set_resource_pack("plain", "fresh-animations", &modrinth)
+        .unwrap_err();
+    assert!(matches!(error, Error::PackNeedsMods { .. }), "{error:?}");
 }

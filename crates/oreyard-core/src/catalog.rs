@@ -518,6 +518,24 @@ impl Catalog {
             .map_err(|e| http_error(url, e))
     }
 
+    /// Bytes `start` to `end` (both included) of the file at `url`, for a server that sends
+    /// parts of files (Modrinth's does). One that sends more is refused by the limit.
+    pub(crate) fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>> {
+        self.agent
+            .get(url)
+            .header("Range", &format!("bytes={start}-{end}"))
+            .config()
+            .timeout_global(Some(SKIN_TIMEOUT))
+            .build()
+            .call()
+            .and_then(|mut response| {
+                (response.body_mut().with_config())
+                    .limit(end.saturating_sub(start) + 1)
+                    .read_to_vec()
+            })
+            .map_err(|e| http_error(url, e))
+    }
+
     pub(crate) fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T> {
         self.agent
             .get(url)
