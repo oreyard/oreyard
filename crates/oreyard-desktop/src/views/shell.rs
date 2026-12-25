@@ -66,6 +66,7 @@ impl Page {
     pub fn label_for(self, kind: ServerKind) -> &'static str {
         match (self, kind) {
             (Page::Mods, ServerKind::Paper) => "Plugins",
+            (Page::Mods, ServerKind::Vanilla) => "Data packs",
             _ => self.label(),
         }
     }

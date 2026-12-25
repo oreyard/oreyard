@@ -4,9 +4,10 @@
 //!
 //! A Paper world's page is the same with plugins (called Plugins in the nav).
 //!
-//! Any world can have a shader too (it only runs in players' Minecraft): on the shelf under the
-//! mods, "Shaders" in the shop. Vanilla worlds get the page with shaders alone, and a way to
-//! change to Fabric.
+//! Every world can also have data packs, a resource pack (offered to players when they join)
+//! and a shader (it only runs in players' Minecraft): each with its place on the shelf under
+//! the mods, and its own kind in the shop. A Vanilla world's page (called Data packs) has those
+//! alone, and a way to change to Fabric.
 
 use std::thread;
 use std::time::Duration;
@@ -15,7 +16,9 @@ use gpui::{
     AnyElement, Context, Div, Entity, Focusable, FontWeight, IntoElement, SharedString, Stateful,
     Window, div, img, prelude::*, px,
 };
-use oreyard_core::{Addon, Flavor, Found, Modrinth, PAGE_SIZE, ServerKind, Shader, Side};
+use oreyard_core::{
+    Addon, Flavor, Found, Modrinth, PAGE_SIZE, ResourcePack, ServerKind, Shader, Shelf, Side,
+};
 use oreyard_ui::{
     Button, Icon, IconName, IconTile, Pill, TextInput, Theme, focus_ring, status_dot, tip,
 };
@@ -35,11 +38,13 @@ const CARD: f32 = 196.;
 /// Typing waits this long for a pause before it searches.
 const PAUSE: Duration = Duration::from_millis(300);
 
-/// Not a kind of mod: the shop shows shaders.
+/// Not kinds of mods: the shop shows shaders, data packs or resource packs.
 const SHADERS: &str = "shaders";
+const DATAPACKS: &str = "datapacks";
+const RESOURCE_PACKS: &str = "resourcepacks";
 
 /// The kinds of mods to look through: the words, and Modrinth's own name for each.
-const MOD_KINDS: [(&str, Option<&str>); 8] = [
+const MOD_KINDS: [(&str, Option<&str>); 10] = [
     ("All", None),
     ("New places", Some("worldgen")),
     ("Adventure", Some("adventure")),
@@ -47,17 +52,28 @@ const MOD_KINDS: [(&str, Option<&str>); 8] = [
     ("Storage", Some("storage")),
     ("Magic", Some("magic")),
     ("Tech", Some("technology")),
+    ("Data packs", Some(DATAPACKS)),
+    ("Resource packs", Some(RESOURCE_PACKS)),
     ("Shaders", Some(SHADERS)),
 ];
 
 /// The kinds of plugins.
-const PLUGIN_KINDS: [(&str, Option<&str>); 7] = [
+const PLUGIN_KINDS: [(&str, Option<&str>); 9] = [
     ("All", None),
     ("Gameplay", Some("game-mechanics")),
     ("Admin", Some("management")),
     ("Chat", Some("social")),
     ("Economy", Some("economy")),
     ("Minigames", Some("minigame")),
+    ("Data packs", Some(DATAPACKS)),
+    ("Resource packs", Some(RESOURCE_PACKS)),
+    ("Shaders", Some(SHADERS)),
+];
+
+/// What a Vanilla world's shop looks through.
+const VANILLA_KINDS: [(&str, Option<&str>); 3] = [
+    ("Data packs", Some(DATAPACKS)),
+    ("Resource packs", Some(RESOURCE_PACKS)),
     ("Shaders", Some(SHADERS)),
 ];
 
@@ -67,8 +83,12 @@ pub enum Open {
     Shop,
     /// One mod's page, by its project id.
     Mod(String),
+    /// One data pack's page, by its project id.
+    DataPack(String),
     /// The shader's page.
     Shader,
+    /// The resource pack's page.
+    ResourcePack,
 }
 
 /// One search: what was looked for.
@@ -152,6 +172,10 @@ fn ask(shell: &mut Shell, wanted: Wanted, from: u32, cx: &mut Context<Shell>) {
         let modrinth = Modrinth::new();
         let page = match looking.kind {
             Some(SHADERS) => modrinth.search_shaders(&looking.query, &looking.version, from),
+            Some(DATAPACKS) => modrinth.search_datapacks(&looking.query, &looking.version, from),
+            Some(RESOURCE_PACKS) => {
+                modrinth.search_resource_packs(&looking.query, &looking.version, from)
+            }
             kind if looking.plugins => {
                 modrinth.search_plugins(&looking.query, &looking.version, kind, from)
             }
@@ -230,6 +254,8 @@ pub fn render(
     let looking = looking_for(shell, kind);
     let placeholder = match looking {
         Some(SHADERS) => "Find shaders",
+        Some(DATAPACKS) => "Find data packs",
+        Some(RESOURCE_PACKS) => "Find resource packs",
         _ if kind == ServerKind::Paper => "Find plugins",
         _ => "Find mods",
     };
@@ -267,7 +293,31 @@ pub fn render(
     let beside = match &open {
         Some(Open::Shop) => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
         Some(Open::Mod(project)) => match entry.mods.iter().find(|m| m.is(project)) {
-            Some(addon) => Some(mod_page(shell, entry, servers, addon, side_by_side, cx)),
+            Some(addon) => Some(mod_page(
+                shell,
+                entry,
+                servers,
+                addon,
+                Shelf::Mods,
+                side_by_side,
+                cx,
+            )),
+            None => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
+        },
+        Some(Open::DataPack(project)) => match entry.datapacks.iter().find(|m| m.is(project)) {
+            Some(addon) => Some(mod_page(
+                shell,
+                entry,
+                servers,
+                addon,
+                Shelf::DataPacks,
+                side_by_side,
+                cx,
+            )),
+            None => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
+        },
+        Some(Open::ResourcePack) => match &entry.resource_pack {
+            Some(pack) => Some(resource_page(shell, entry, servers, pack, side_by_side, cx)),
             None => Some(shop(shell, entry, servers, width, side_by_side, window, cx)),
         },
         Some(Open::Shader) => match &entry.shader {
@@ -293,20 +343,29 @@ pub fn render(
         .into_any_element()
 }
 
-/// What the shop looks through: the kind picked, or shaders alone in a world without mods.
+/// What the shop looks through: the kind picked, or data packs first in a world without mods.
 fn looking_for(shell: &Shell, kind: ServerKind) -> Option<&'static str> {
     match Flavor::of(kind) {
         Some(_) => shell.mods.kind,
-        None => Some(SHADERS),
+        None => shell.mods.kind.or(Some(DATAPACKS)),
     }
 }
 
 /// The kinds the shop offers, for what the world takes.
-fn kinds(flavor: Flavor) -> &'static [(&'static str, Option<&'static str>)] {
-    match flavor {
-        Flavor::Mods => &MOD_KINDS,
-        Flavor::Plugins => &PLUGIN_KINDS,
+fn kinds(kind: ServerKind) -> &'static [(&'static str, Option<&'static str>)] {
+    match Flavor::of(kind) {
+        Some(Flavor::Mods) => &MOD_KINDS,
+        Some(Flavor::Plugins) => &PLUGIN_KINDS,
+        _ => &VANILLA_KINDS,
     }
+}
+
+/// Shows the shop, on one kind.
+fn open_shop(shell: &mut Shell, kind: &'static str, cx: &mut Context<Shell>) {
+    shell.mods.kind = Some(kind);
+    shell.mods.open = Some(Open::Shop);
+    shell.confirm = None;
+    cx.notify();
 }
 
 /// The page's name in the nav, for the way back in a small window.
@@ -373,7 +432,11 @@ fn can_change(entry: &ServerEntry) -> bool {
 /// restarts for it). Taking a mod out always asks.
 fn change(shell: &mut Shell, name: &str, action: ModAction, cx: &mut Context<Shell>) {
     let on = (shell.servers.read(cx).entry(name)).is_some_and(|entry| entry.takes_commands());
-    if on || matches!(action, ModAction::Remove { .. }) {
+    let removes = matches!(
+        action,
+        ModAction::Remove { .. } | ModAction::NoResourcePack { .. }
+    );
+    if on || removes {
         shell.confirm = Some(Confirm::Mods(action));
         cx.notify();
         return;
@@ -412,18 +475,18 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
     let theme = *Theme::of(cx);
     let kind = entry.server.config.kind;
     let flavor = Flavor::of(kind);
-    let fabric = flavor.is_some();
-    let (one, many) = addon_words(kind);
-    let mods: &[Addon] = if fabric { &entry.mods } else { &[] };
-    let picked: Vec<&Addon> = mods.iter().filter(|m| m.picked).collect();
+    let takes_mods = flavor.is_some();
+    let (_, many) = addon_words(kind);
+    let mods: &[Addon] = if takes_mods { &entry.mods } else { &[] };
+    let picked = mods.iter().filter(|m| m.picked).count();
     let helpers: Vec<&Addon> = mods.iter().filter(|m| !m.picked).collect();
-    let (find_icon, find_words) = match flavor {
-        Some(Flavor::Mods) => (IconName::Compass, "Find mods"),
-        Some(Flavor::Plugins) => (IconName::Compass, "Find plugins"),
-        None => (IconName::Sun, "Find shaders"),
+    let find_words = match flavor {
+        Some(Flavor::Mods) => "Find mods",
+        Some(Flavor::Plugins) => "Find plugins",
+        _ => "Find data packs",
     };
     let find = row("find-mods", open == Some(&Open::Shop), &theme)
-        .child(IconTile::new(find_icon, theme.primary, 32.))
+        .child(IconTile::new(IconName::Compass, theme.primary, 32.))
         .child(div().font_weight(FontWeight::MEDIUM).child(find_words))
         .on_click(cx.listener(|shell, _event, _window, cx| {
             shell.mods.open = Some(Open::Shop);
@@ -441,158 +504,98 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
             .text_color(theme.muted_foreground)
             .child(words)
     };
-    let mods_label = fabric.then(|| {
-        label(match picked.len() {
-            0 => "In your world".to_string(),
-            n => format!("In your world · {n}"),
-        })
-    });
-    let rows = picked.iter().map(|addon| {
-        let this = open == Some(&Open::Mod(addon.project_id.clone()));
-        let update = entry
-            .mod_updates
-            .iter()
-            .any(|update| update.project_id == addon.project_id);
-        let working =
-            (entry.mod_work.as_ref()).filter(|work| work.action.touches(&addon.project_id));
-        let right = match working {
-            Some(_) => Some(small("Working…", &theme).flex_none().into_any_element()),
-            None if update => Some(
+    let counted = |words: &str, n: usize| match n {
+        0 => words.to_string(),
+        n => format!("{words} · {n}"),
+    };
+    let mods_part =
+        takes_mods.then(|| {
+            let rows = addon_rows(entry, servers, mods, Shelf::Mods, open, cx);
+            let nothing = rows.is_empty().then(|| {
                 div()
-                    .id(SharedString::from(format!(
-                        "update-dot-{}",
-                        addon.project_id
-                    )))
-                    .flex_none()
-                    .tooltip(tip("Update ready"))
-                    .child(status_dot(theme.busy))
-                    .into_any_element(),
-            ),
-            None => None,
-        };
-        let project = addon.project_id.clone();
-        row(format!("mod-{}", addon.project_id), this, &theme)
-            .child(picture(addon.icon_url.as_deref(), 32., servers, &theme))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(addon.title.clone()),
-                    )
-                    .child(small(addon.version_number.clone(), &theme)),
-            )
-            .children(right)
-            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                shell.mods.open = Some(Open::Mod(project.clone()));
-                shell.confirm = None;
-                cx.notify();
-            }))
-            .into_any_element()
-    });
-    // A mod on its way in shows at once, faded, until it's there.
-    let coming = entry.mod_work.as_ref().and_then(|work| match &work.action {
-        ModAction::Add {
-            project,
-            title,
-            icon,
-        } if !entry.mods.iter().any(|m| m.is(project)) => {
-            let progress = match work.progress {
-                Some(part) => format!("{}%", (part * 100.).round()),
-                None => "Restarting…".to_string(),
-            };
-            Some(
-                row("mod-coming", false, &theme)
-                    .cursor_default()
-                    .child(
-                        div()
-                            .opacity(0.5)
-                            .child(picture(icon.as_deref(), 32., servers, &theme)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.muted_foreground)
-                                    .truncate()
-                                    .child(title.clone()),
-                            )
-                            .child(small("Adding…", &theme)),
-                    )
-                    .child(small(progress, &theme).flex_none()),
-            )
-        }
-        _ => None,
-    });
-    let nothing = (fabric && picked.is_empty() && coming.is_none()).then(|| {
-        div()
-            .px_3()
-            .py_1()
-            .text_color(theme.muted_foreground)
-            .child("Nothing yet")
-    });
-    let helpers_line = (!helpers.is_empty()).then(|| {
-        let names = helpers
-            .iter()
-            .map(|addon| addon.title.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        div()
-            .id("helpers")
-            .px_3()
-            .py_2()
-            .flex()
-            .items_center()
-            .gap_2()
-            .tooltip(tip(names))
-            .child(
-                div().flex().flex_none().gap_1().children(
-                    helpers
+                    .px_3()
+                    .py_1()
+                    .text_color(theme.muted_foreground)
+                    .child("Nothing yet")
+            });
+            let helpers_line =
+                (!helpers.is_empty()).then(|| {
+                    let names = helpers
                         .iter()
-                        .take(4)
-                        .map(|addon| picture(addon.icon_url.as_deref(), 16., servers, &theme)),
-                ),
-            )
-            .child(small(
-                match helpers.len() {
-                    1 => "1 more comes with them".to_string(),
-                    n => format!("{n} more come with them"),
-                },
-                &theme,
-            ))
-    });
+                        .map(|addon| addon.title.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    div()
+                        .id("helpers")
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .tooltip(tip(names))
+                        .child(div().flex().flex_none().gap_1().children(
+                            helpers.iter().take(4).map(|addon| {
+                                picture(addon.icon_url.as_deref(), 16., servers, &theme)
+                            }),
+                        ))
+                        .child(small(
+                            match helpers.len() {
+                                1 => "1 more comes with them".to_string(),
+                                n => format!("{n} more come with them"),
+                            },
+                            &theme,
+                        ))
+                });
+            div()
+                .child(label(counted("In your world", picked)))
+                .children(rows)
+                .children(nothing)
+                .children(helpers_line)
+        });
+    let datapacks = {
+        let rows = addon_rows(entry, servers, &entry.datapacks, Shelf::DataPacks, open, cx);
+        let count = entry.datapacks.iter().filter(|m| m.picked).count();
+        let none = rows.is_empty().then(|| {
+            none_yet("no-datapacks", &theme)
+                .on_click(cx.listener(|shell, _event, _window, cx| open_shop(shell, DATAPACKS, cx)))
+        });
+        div()
+            .child(label(counted("Data packs", count)))
+            .children(rows)
+            .children(none)
+    };
     let updates = entry.mod_updates.len();
     let update_all = (updates > 0).then(|| {
         let projects: Vec<String> = (entry.mod_updates.iter())
             .map(|update| update.project_id.clone())
             .collect();
+        let packs = (projects.iter())
+            .filter(|p| entry.datapacks.iter().any(|d| d.is(p)))
+            .count();
+        let what = match packs {
+            0 => many,
+            n if n == updates => "data packs",
+            _ => "",
+        };
+        let words = match (updates, what) {
+            (1, _) => "Update 1".to_string(),
+            (n, "") => format!("Update {n}"),
+            (n, what) => format!("Update {n} {what}"),
+        };
         let name = entry.server.name.clone();
         div().child(
-            Button::new(
-                "update-all",
-                match updates {
-                    1 => format!("Update 1 {one}"),
-                    n => format!("Update {n} {many}"),
-                },
-            )
-            .icon(IconName::Refresh)
-            .full_width()
-            .disabled(!can_change(entry))
-            .on_click(cx.listener(move |shell, _event, _window, cx| {
-                let action = ModAction::Update {
-                    projects: projects.clone(),
-                };
-                change(shell, &name, action, cx);
-            })),
+            Button::new("update-all", words)
+                .icon(IconName::Refresh)
+                .full_width()
+                .disabled(!can_change(entry))
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    let action = ModAction::Update {
+                        projects: projects.clone(),
+                    };
+                    change(shell, &name, action, cx);
+                })),
         )
     });
-    let shader = shader_shelf(entry, servers, open, cx);
     // The mods friends need in their own Minecraft, and the shader, in one file to send them.
     let for_friends = kind == ServerKind::Fabric
         && mods.iter().any(|m| m.client != Side::Unsupported)
@@ -632,16 +635,194 @@ fn shelf(entry: &ServerEntry, servers: &Servers, open: Option<&Open>, cx: &Conte
                 .overflow_y_scroll()
                 .px_2()
                 .pb_2()
-                .children(mods_label)
-                .children(rows)
-                .children(coming)
-                .children(nothing)
-                .children(helpers_line)
+                .children(mods_part)
+                .child(datapacks)
+                .child(label("Resource pack".to_string()))
+                .child(resource_shelf(entry, servers, open, cx))
                 .child(label("Shader".to_string()))
-                .child(shader)
+                .child(shader_shelf(entry, servers, open, cx))
                 .children(to_fabric(entry, cx)),
         )
         .children(bottom)
+}
+
+/// "None yet" on the shelf: opens the shop on what's missing.
+fn none_yet(id: &'static str, theme: &Theme) -> Stateful<Div> {
+    row(id, false, theme)
+        .h(px(36.))
+        .child(div().text_color(theme.muted_foreground).child("None yet"))
+}
+
+/// The shelf's rows for one list: what was picked (what came with it is summed up apart), and
+/// one on its way in, faded, until it's there.
+fn addon_rows(
+    entry: &ServerEntry,
+    servers: &Servers,
+    list: &[Addon],
+    shelf: Shelf,
+    open: Option<&Open>,
+    cx: &Context<Shell>,
+) -> Vec<AnyElement> {
+    let theme = *Theme::of(cx);
+    let opens = move |project: String| match shelf {
+        Shelf::Mods => Open::Mod(project),
+        Shelf::DataPacks => Open::DataPack(project),
+    };
+    let mut rows: Vec<AnyElement> = (list.iter().filter(|m| m.picked))
+        .map(|addon| {
+            let page = opens(addon.project_id.clone());
+            let this = open == Some(&page);
+            let update = entry
+                .mod_updates
+                .iter()
+                .any(|update| update.project_id == addon.project_id);
+            let working =
+                (entry.mod_work.as_ref()).filter(|work| work.action.touches(&addon.project_id));
+            let right = match working {
+                Some(_) => Some(small("Working…", &theme).flex_none().into_any_element()),
+                None if update => Some(
+                    div()
+                        .id(SharedString::from(format!(
+                            "update-dot-{}",
+                            addon.project_id
+                        )))
+                        .flex_none()
+                        .tooltip(tip("Update ready"))
+                        .child(status_dot(theme.busy))
+                        .into_any_element(),
+                ),
+                None => None,
+            };
+            row(format!("mod-{}", addon.project_id), this, &theme)
+                .child(picture(addon.icon_url.as_deref(), 32., servers, &theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(addon.title.clone()),
+                        )
+                        .child(small(addon.version_number.clone(), &theme)),
+                )
+                .children(right)
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    shell.mods.open = Some(page.clone());
+                    shell.confirm = None;
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let coming = entry.mod_work.as_ref().and_then(|work| match &work.action {
+        ModAction::Add {
+            shelf: to,
+            project,
+            title,
+            icon,
+        } if *to == shelf && !list.iter().any(|m| m.is(project)) => Some(coming_row(
+            "mod-coming",
+            title,
+            icon.as_deref(),
+            "Adding…",
+            work.progress,
+            servers,
+            &theme,
+        )),
+        _ => None,
+    });
+    rows.extend(coming);
+    rows
+}
+
+/// A row for something on its way in: its picture faded, and how far it is.
+fn coming_row(
+    id: &'static str,
+    title: &str,
+    icon: Option<&str>,
+    doing: &'static str,
+    progress: Option<f32>,
+    servers: &Servers,
+    theme: &Theme,
+) -> AnyElement {
+    let progress = match progress {
+        Some(part) => format!("{}%", (part * 100.).round()),
+        None => "Restarting…".to_string(),
+    };
+    row(id, false, theme)
+        .cursor_default()
+        .child(div().opacity(0.5).child(picture(icon, 32., servers, theme)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(title.to_string()),
+                )
+                .child(small(doing, theme)),
+        )
+        .child(small(progress, theme).flex_none())
+        .into_any_element()
+}
+
+/// The shelf's resource pack line: the pack, one on its way, or none yet (which opens the
+/// resource packs).
+fn resource_shelf(
+    entry: &ServerEntry,
+    servers: &Servers,
+    open: Option<&Open>,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let coming = entry.mod_work.as_ref().and_then(|work| match &work.action {
+        ModAction::ResourcePack { title, icon, .. } => Some((title, icon, work.progress)),
+        _ => None,
+    });
+    match (&entry.resource_pack, coming) {
+        (_, Some((title, icon, progress))) => coming_row(
+            "resource-coming",
+            title,
+            icon.as_deref(),
+            "Setting up…",
+            progress,
+            servers,
+            &theme,
+        ),
+        (Some(pack), None) => {
+            let pack = &pack.pack;
+            row("resource-pack", open == Some(&Open::ResourcePack), &theme)
+                .child(picture(pack.icon_url.as_deref(), 32., servers, &theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(pack.title.clone()),
+                        )
+                        .child(small(pack.version_number.clone(), &theme)),
+                )
+                .on_click(cx.listener(|shell, _event, _window, cx| {
+                    shell.mods.open = Some(Open::ResourcePack);
+                    shell.confirm = None;
+                    cx.notify();
+                }))
+                .into_any_element()
+        }
+        (None, None) => none_yet("no-resource-pack", &theme)
+            .on_click(
+                cx.listener(|shell, _event, _window, cx| open_shop(shell, RESOURCE_PACKS, cx)),
+            )
+            .into_any_element(),
+    }
 }
 
 /// The shelf's shader line: the shader, one on its way, or none yet (which opens the shaders).
@@ -687,15 +868,8 @@ fn shader_shelf(
                 }))
                 .into_any_element()
         }
-        (None, None) => row("no-shader", false, &theme)
-            .h(px(36.))
-            .child(div().text_color(theme.muted_foreground).child("None yet"))
-            .on_click(cx.listener(|shell, _event, _window, cx| {
-                shell.mods.kind = Some(SHADERS);
-                shell.mods.open = Some(Open::Shop);
-                shell.confirm = None;
-                cx.notify();
-            }))
+        (None, None) => none_yet("no-shader", &theme)
+            .on_click(cx.listener(|shell, _event, _window, cx| open_shop(shell, SHADERS, cx)))
             .into_any_element(),
     }
 }
@@ -766,21 +940,22 @@ fn shop(
     let columns = (((inner + 12.) / (CARD + 12.)).floor() as usize).clamp(1, 3);
     let question = question(shell, entry, servers, cx);
     let (_, many) = addon_words(entry.server.config.kind);
-    let pills = Flavor::of(entry.server.config.kind).map(|flavor| {
+    let looking = looking_for(shell, entry.server.config.kind);
+    let pills = {
         div()
             .flex()
             .flex_wrap()
             .gap_1()
-            .children(kinds(flavor).iter().map(|(words, kind)| {
+            .children(kinds(entry.server.config.kind).iter().map(|(words, kind)| {
                 let kind = *kind;
                 Pill::new(SharedString::from(format!("kind-{words}")), *words)
-                    .selected(shell.mods.kind == kind)
+                    .selected(looking == kind)
                     .on_click(cx.listener(move |shell, _event, _window, cx| {
                         shell.mods.kind = kind;
                         cx.notify();
                     }))
             }))
-    });
+    };
     let wanted_query = shell.mods.search.read(cx).text().trim().to_string();
     let searching = shell
         .mods
@@ -816,6 +991,10 @@ fn shop(
             .child(
                 if wanted_query.is_empty() && shown.wanted.kind == Some(SHADERS) {
                     "No shaders for this Minecraft version yet".to_string()
+                } else if wanted_query.is_empty() && shown.wanted.kind == Some(DATAPACKS) {
+                    "No data packs for this Minecraft version yet".to_string()
+                } else if wanted_query.is_empty() && shown.wanted.kind == Some(RESOURCE_PACKS) {
+                    "No resource packs for this Minecraft version yet".to_string()
                 } else if wanted_query.is_empty() {
                     format!("No {many} of this kind for this Minecraft version yet")
                 } else {
@@ -829,7 +1008,11 @@ fn shop(
                 .iter()
                 .map(|found| match shown.wanted.kind {
                     Some(SHADERS) => shader_card(entry, servers, found, cx),
-                    _ => shop_card(shell, entry, servers, found, cx),
+                    Some(RESOURCE_PACKS) => resource_card(shell, entry, servers, found, cx),
+                    Some(DATAPACKS) => {
+                        shop_card(shell, entry, servers, found, Shelf::DataPacks, cx)
+                    }
+                    _ => shop_card(shell, entry, servers, found, Shelf::Mods, cx),
                 })
                 .collect();
             let mut rows = Vec::new();
@@ -886,7 +1069,7 @@ fn shop(
                 .children((!side_by_side).then(|| back(entry, cx)))
                 .children(question)
                 .child(search_box(shell, window, cx))
-                .children(pills),
+                .child(pills),
         )
         .child(
             div()
@@ -947,11 +1130,16 @@ fn shop_card(
     entry: &ServerEntry,
     servers: &Servers,
     found: &Found,
+    shelf: Shelf,
     cx: &Context<Shell>,
 ) -> AnyElement {
     let theme = *Theme::of(cx);
     let id = &found.project_id;
-    let inside = entry.mods.iter().any(|m| m.is(id));
+    let list = match shelf {
+        Shelf::Mods => &entry.mods,
+        Shelf::DataPacks => &entry.datapacks,
+    };
+    let inside = list.iter().any(|m| m.is(id));
     let working = entry
         .mod_work
         .as_ref()
@@ -981,6 +1169,7 @@ fn shop_card(
         }
         (false, None) => {
             let action = ModAction::Add {
+                shelf,
                 project: found.project_id.clone(),
                 title: found.title.clone(),
                 icon: found.icon_url.clone(),
@@ -995,7 +1184,10 @@ fn shop_card(
                 .into_any_element()
         }
     };
-    let open = inside.then(|| found.project_id.clone());
+    let open = inside.then(|| match shelf {
+        Shelf::Mods => Open::Mod(found.project_id.clone()),
+        Shelf::DataPacks => Open::DataPack(found.project_id.clone()),
+    });
     div()
         .id(SharedString::from(format!("card-{id}")))
         .h_full()
@@ -1006,12 +1198,12 @@ fn shop_card(
         .rounded(theme.radius_small)
         .border_1()
         .border_color(if asked { theme.ring } else { theme.border })
-        .when_some(open, |card, project| {
+        .when_some(open, |card, page| {
             let wash = theme.hover;
             card.cursor_pointer()
                 .hover(move |style| style.bg(wash))
                 .on_click(cx.listener(move |shell, _event, _window, cx| {
-                    shell.mods.open = Some(Open::Mod(project.clone()));
+                    shell.mods.open = Some(page.clone());
                     cx.notify();
                 }))
         })
@@ -1163,8 +1355,20 @@ fn question(
             title.clone(),
             if on { "Restart and add" } else { "Add" },
         ),
-        ModAction::Remove { project, title } => (
-            (entry.mods.iter().find(|m| m.is(project))).and_then(|m| m.icon_url.clone()),
+        ModAction::Remove { project, title, .. } => (
+            (entry.mods.iter().chain(&entry.datapacks))
+                .find(|m| m.is(project))
+                .and_then(|m| m.icon_url.clone()),
+            title.clone(),
+            if on { "Restart and remove" } else { "Remove" },
+        ),
+        ModAction::ResourcePack { title, icon, .. } => (
+            icon.clone(),
+            title.clone(),
+            if on { "Restart and use" } else { "Use" },
+        ),
+        ModAction::NoResourcePack { title, .. } => (
+            (entry.resource_pack.as_ref()).and_then(|r| r.pack.icon_url.clone()),
             title.clone(),
             if on { "Restart and remove" } else { "Remove" },
         ),
@@ -1183,13 +1387,22 @@ fn question(
         .into_iter()
         .map(|(name, _)| name.to_string())
         .collect();
+    let pack_only = matches!(
+        action,
+        ModAction::ResourcePack { .. } | ModAction::NoResourcePack { .. }
+    );
     let about = match (on, playing.len()) {
+        // Only server.properties changes: nothing to back up.
+        (false, _) if pack_only => "Players are asked when they join".to_string(),
         (false, _) => "A backup is made first".to_string(),
         (true, 0) => "Your world restarts for a moment".to_string(),
         (true, 1) => "Your world restarts for a moment · 1 playing".to_string(),
         (true, n) => format!("Your world restarts for a moment · {n} playing"),
     };
-    let remove = matches!(action, ModAction::Remove { .. });
+    let remove = matches!(
+        action,
+        ModAction::Remove { .. } | ModAction::NoResourcePack { .. }
+    );
     let (name, action) = (entry.server.name.clone(), action.clone());
     let yes = Button::new("mods-yes", yes)
         .map(|button| match (on, remove) {
@@ -1270,32 +1483,41 @@ fn mod_page(
     entry: &ServerEntry,
     servers: &Servers,
     addon: &Addon,
+    shelf: Shelf,
     side_by_side: bool,
     cx: &Context<Shell>,
 ) -> AnyElement {
     let theme = *Theme::of(cx);
+    let list = match shelf {
+        Shelf::Mods => &entry.mods,
+        Shelf::DataPacks => &entry.datapacks,
+    };
+    let opens = move |project: String| match shelf {
+        Shelf::Mods => Open::Mod(project),
+        Shelf::DataPacks => Open::DataPack(project),
+    };
     let update = entry
         .mod_updates
         .iter()
         .find(|update| update.project_id == addon.project_id);
-    let needed_by: Vec<&Addon> = entry
-        .mods
+    let needed_by: Vec<&Addon> = list
         .iter()
         .filter(|other| other.needs.contains(&addon.project_id))
         .collect();
     let mut came_with: Vec<&Addon> = addon
         .needs
         .iter()
-        .filter_map(|need| entry.mods.iter().find(|m| m.is(need)))
+        .filter_map(|need| list.iter().find(|m| m.is(need)))
         .filter(|need| !need.picked)
         .collect();
     // Lists from before named a mod twice now and then.
     let mut seen = std::collections::HashSet::new();
     came_with.retain(|m| seen.insert(m.project_id.clone()));
     let paper = entry.server.config.kind == ServerKind::Paper;
-    let url = match paper {
-        true => format!("https://modrinth.com/plugin/{}", addon.slug),
-        false => format!("https://modrinth.com/mod/{}", addon.slug),
+    let url = match (shelf, paper) {
+        (Shelf::DataPacks, _) => format!("https://modrinth.com/datapack/{}", addon.slug),
+        (Shelf::Mods, true) => format!("https://modrinth.com/plugin/{}", addon.slug),
+        (Shelf::Mods, false) => format!("https://modrinth.com/mod/{}", addon.slug),
     };
     let modrinth = Button::new("on-modrinth", "Modrinth")
         .icon(IconName::Out)
@@ -1361,7 +1583,7 @@ fn mod_page(
                     .child(other.title.clone()),
             )
             .on_click(cx.listener(move |shell, _event, _window, cx| {
-                shell.mods.open = Some(Open::Mod(project.clone()));
+                shell.mods.open = Some(opens(project.clone()));
                 shell.confirm = None;
                 cx.notify();
             }))
@@ -1385,8 +1607,8 @@ fn mod_page(
         )
     });
     let friends: Vec<String> = entry.friends.iter().map(|f| f.name.clone()).collect();
-    // Friends of a Paper world join with plain Minecraft.
-    let players = (addon.client == Side::Required && !paper).then(|| {
+    // Friends of a Paper world join with plain Minecraft, and data packs stay in the world.
+    let players = (addon.client == Side::Required && !paper && shelf == Shelf::Mods).then(|| {
         div()
             .child(label("Your friends need it too"))
             .children(people::faces(&friends, 28., 6, &theme))
@@ -1434,6 +1656,7 @@ fn mod_page(
         });
         let remove = addon.picked.then(|| {
             let action = ModAction::Remove {
+                shelf,
                 project: addon.project_id.clone(),
                 title: addon.title.clone(),
             };
@@ -1625,6 +1848,229 @@ fn shader_page(
                                 .text_color(theme.muted_foreground)
                                 .child("Once they open the pack")
                         })),
+                ),
+        )
+        .child(div().flex_none().px_6().pb_5().pt_2().child(actions))
+        .into_any_element()
+}
+
+// ----- The resource pack -----
+
+/// A resource pack in the shop: Use it (the world restarts for it while it's on), or it's the
+/// one in use.
+fn resource_card(
+    shell: &Shell,
+    entry: &ServerEntry,
+    servers: &Servers,
+    found: &Found,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let id = &found.project_id;
+    let in_use = (entry.resource_pack.as_ref()).is_some_and(|r| r.pack.project_id == *id);
+    let working = (entry.mod_work.as_ref()).filter(|work| work.action.touches(id));
+    let asked = matches!(&shell.confirm, Some(Confirm::Mods(action)) if action.touches(id));
+    let name = entry.server.name.clone();
+    let button: AnyElement = match (in_use, working) {
+        (_, Some(_)) => Button::new(SharedString::from(format!("use-{id}")), "Setting up…")
+            .small()
+            .busy(true)
+            .disabled(true)
+            .into_any_element(),
+        (true, None) => div()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(px(12.))
+            .text_color(theme.muted_foreground)
+            .child(Icon::new(IconName::Check).color(theme.live))
+            .child("In use")
+            .into_any_element(),
+        (false, None) => {
+            let action = ModAction::ResourcePack {
+                project: found.project_id.clone(),
+                title: found.title.clone(),
+                icon: found.icon_url.clone(),
+            };
+            Button::new(SharedString::from(format!("use-{id}")), "Use")
+                .small()
+                .icon(IconName::Plus)
+                .disabled(!can_change(entry) || asked)
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    change(shell, &name, action.clone(), cx);
+                }))
+                .into_any_element()
+        }
+    };
+    div()
+        .id(SharedString::from(format!("card-{id}")))
+        .h_full()
+        .p_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .rounded(theme.radius_small)
+        .border_1()
+        .border_color(if asked { theme.ring } else { theme.border })
+        .when(in_use, |card| {
+            let wash = theme.hover;
+            card.cursor_pointer()
+                .hover(move |style| style.bg(wash))
+                .on_click(cx.listener(|shell, _event, _window, cx| {
+                    shell.mods.open = Some(Open::ResourcePack);
+                    cx.notify();
+                }))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(picture(found.icon_url.as_deref(), 44., servers, &theme))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(found.title.clone()),
+                        )
+                        .child(small(downloads(found.downloads), &theme)),
+                ),
+        )
+        .child(
+            div()
+                .h(px(40.))
+                .overflow_hidden()
+                .text_color(theme.muted_foreground)
+                .text_ellipsis()
+                .line_clamp(2)
+                .child(found.description.clone()),
+        )
+        .child(div().flex().justify_end().child(button))
+        .into_any_element()
+}
+
+/// The resource pack's own page: what it is, who gets it, and a way to change it or stop
+/// offering it.
+fn resource_page(
+    shell: &Shell,
+    entry: &ServerEntry,
+    servers: &Servers,
+    resource: &ResourcePack,
+    side_by_side: bool,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let theme = *Theme::of(cx);
+    let pack = &resource.pack;
+    let url = format!("https://modrinth.com/resourcepack/{}", pack.slug);
+    let modrinth = Button::new("on-modrinth", "Modrinth")
+        .icon(IconName::Out)
+        .small()
+        .on_click(move |_event, _window, cx| cx.open_url(&url));
+    let head = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(picture(pack.icon_url.as_deref(), 64., servers, &theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(32.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(pack.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .truncate()
+                        .child(format!("Version {}", pack.version_number)),
+                ),
+        )
+        .child(modrinth);
+    let label = |text: &'static str| {
+        div()
+            .mb_2()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.muted_foreground)
+            .child(text)
+    };
+    let friends: Vec<String> = entry.friends.iter().map(|f| f.name.clone()).collect();
+    let name = entry.server.name.clone();
+    let asked =
+        matches!(&shell.confirm, Some(Confirm::Mods(action)) if action.touches(&pack.project_id));
+    let actions: AnyElement = if asked {
+        question(shell, entry, servers, cx)
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| div().into_any_element())
+    } else {
+        let action = ModAction::NoResourcePack {
+            project: pack.project_id.clone(),
+            title: pack.title.clone(),
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("change-resource-pack", "Change")
+                    .icon(IconName::Refresh)
+                    .disabled(!can_change(entry))
+                    .on_click(cx.listener(|shell, _event, _window, cx| {
+                        open_shop(shell, RESOURCE_PACKS, cx)
+                    })),
+            )
+            .child(
+                Button::new("remove-resource-pack", "Remove")
+                    .ghost()
+                    .icon(IconName::Trash)
+                    .disabled(!can_change(entry))
+                    .on_click(cx.listener(move |shell, _event, _window, cx| {
+                        change(shell, &name, action.clone(), cx);
+                    })),
+            )
+            .into_any_element()
+    };
+    card(&theme)
+        .child(
+            div()
+                .id("resource-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .children((!side_by_side).then(|| back(entry, cx)))
+                .child(head)
+                .children((!pack.description.is_empty()).then(|| {
+                    div()
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .child(pack.description.clone())
+                }))
+                .child(
+                    div()
+                        .text_color(theme.muted_foreground)
+                        .child("Offered to friends when they join"),
+                )
+                .child(
+                    div()
+                        .child(label("Your friends get it"))
+                        .children(people::faces(&friends, 28., 6, &theme)),
                 ),
         )
         .child(div().flex_none().px_6().pb_5().pt_2().child(actions))
