@@ -109,11 +109,14 @@ pub struct JavaDownload {
     pub size: u64,
 }
 
-/// The expected hash of a download, as lowercase hex. Mojang publishes SHA-1, Paper SHA-256.
+/// The expected hash of a download, as lowercase hex. Mojang publishes SHA-1, Paper SHA-256,
+/// Modrinth SHA-512.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Checksum {
     Sha1(String),
     Sha256(String),
+    /// Modrinth's.
+    Sha512(String),
 }
 
 /// Talks to Mojang and PaperMC. Keep one around: it reuses connections between requests.
@@ -519,7 +522,7 @@ pub(crate) fn file_matches(path: &Path, expected: &Checksum) -> bool {
         }
     }
     let wanted = match expected {
-        Checksum::Sha1(hex) | Checksum::Sha256(hex) => hex,
+        Checksum::Sha1(hex) | Checksum::Sha256(hex) | Checksum::Sha512(hex) => hex,
     };
     hasher.finish_hex() == wanted.to_ascii_lowercase()
 }
@@ -558,7 +561,7 @@ fn copy_verified(
     })?;
 
     let wanted = match expected {
-        Checksum::Sha1(hex) | Checksum::Sha256(hex) => hex,
+        Checksum::Sha1(hex) | Checksum::Sha256(hex) | Checksum::Sha512(hex) => hex,
     };
     if hasher.finish_hex() != wanted.to_ascii_lowercase() {
         return Err(Error::ChecksumMismatch {
@@ -615,6 +618,7 @@ fn https_from(host: &str, url: &str) -> Option<String> {
 enum Hasher {
     Sha1(sha1::Sha1),
     Sha256(sha2::Sha256),
+    Sha512(sha2::Sha512),
 }
 
 impl Hasher {
@@ -622,6 +626,7 @@ impl Hasher {
         match expected {
             Checksum::Sha1(_) => Hasher::Sha1(sha1::Sha1::new()),
             Checksum::Sha256(_) => Hasher::Sha256(sha2::Sha256::new()),
+            Checksum::Sha512(_) => Hasher::Sha512(sha2::Sha512::new()),
         }
     }
 
@@ -629,6 +634,7 @@ impl Hasher {
         match self {
             Hasher::Sha1(h) => h.update(bytes),
             Hasher::Sha256(h) => h.update(bytes),
+            Hasher::Sha512(h) => h.update(bytes),
         }
     }
 
@@ -636,6 +642,7 @@ impl Hasher {
         let bytes: Vec<u8> = match self {
             Hasher::Sha1(h) => h.finalize().to_vec(),
             Hasher::Sha256(h) => h.finalize().to_vec(),
+            Hasher::Sha512(h) => h.finalize().to_vec(),
         };
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }

@@ -77,6 +77,8 @@ pub enum BackupKind {
     AfterStop,
     /// The world as it was just before a restore replaced it. Tag `.before-restore`.
     BeforeRestore,
+    /// The world as it was before mods were added, updated or removed. Tag `.before-mods`.
+    BeforeMods,
 }
 
 impl BackupKind {
@@ -85,13 +87,18 @@ impl BackupKind {
             BackupKind::Manual => "",
             BackupKind::AfterStop => ".stop",
             BackupKind::BeforeRestore => ".before-restore",
+            BackupKind::BeforeMods => ".before-mods",
         }
     }
 
     /// The kind, and the name without tag and extension, from a backup's file name.
     pub(crate) fn from_file_name(file_name: &str) -> (BackupKind, &str) {
         let base = file_name.strip_suffix(EXTENSION).unwrap_or(file_name);
-        for kind in [BackupKind::AfterStop, BackupKind::BeforeRestore] {
+        for kind in [
+            BackupKind::AfterStop,
+            BackupKind::BeforeRestore,
+            BackupKind::BeforeMods,
+        ] {
             if let Some(rest) = base.strip_suffix(kind.tag()) {
                 return (kind, rest);
             }
@@ -295,6 +302,31 @@ impl Oreyard {
                 name: name.to_string(),
                 backup: wanted.to_string(),
             })
+    }
+
+    /// A backup before mods change, so a mod that harms the world can be undone. None when
+    /// there's no world yet, or the newest backup was made after the world last changed.
+    /// The caller must hold the server's lock.
+    pub(crate) fn backup_before_change(&self, name: &str, dir: &Path) -> Result<Option<Backup>> {
+        let worlds = world_dirs(dir)?;
+        let Some(world) = worlds.first() else {
+            return Ok(None);
+        };
+        let changed = fs::metadata(dir.join(world).join("level.dat"))
+            .and_then(|meta| meta.modified())
+            .ok();
+        let newest = self.backups(name)?.into_iter().next().and_then(|backup| {
+            fs::metadata(&backup.path)
+                .and_then(|meta| meta.modified())
+                .ok()
+        });
+        if let (Some(changed), Some(newest)) = (changed, newest)
+            && newest >= changed
+        {
+            return Ok(None);
+        }
+        self.write_backup(name, dir, BackupKind::BeforeMods)
+            .map(Some)
     }
 
     /// Writes a backup of the world folders. The caller must hold the server's lock.

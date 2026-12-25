@@ -1035,6 +1035,7 @@ fn to_backup(file: &Value) -> Option<DriveBackup> {
         kind: match labels["oreyard_kind"].as_str() {
             Some("stop") => BackupKind::AfterStop,
             Some("before-restore") => BackupKind::BeforeRestore,
+            Some("before-mods") => BackupKind::BeforeMods,
             _ => BackupKind::Manual,
         },
         pinned: labels["oreyard_pinned"] == "1",
@@ -1046,6 +1047,7 @@ fn kind_word(kind: BackupKind) -> &'static str {
         BackupKind::Manual => "manual",
         BackupKind::AfterStop => "stop",
         BackupKind::BeforeRestore => "before-restore",
+        BackupKind::BeforeMods => "before-mods",
     }
 }
 
