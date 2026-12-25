@@ -59,6 +59,15 @@ pub enum Error {
     #[error("Paper {version} has no stable build yet; pick an older version")]
     NoStableBuild { version: String },
 
+    #[error("Fabric lists a file Oreyard doesn't trust: \"{name}\"")]
+    BadFabricLibrary { name: String },
+
+    #[error("{} is missing; change the server type again to put Fabric back", path.display())]
+    NoFabricLaunch { path: PathBuf },
+
+    #[error("a {from} server can't be changed to {to}")]
+    CantChangeKind { from: ServerKind, to: ServerKind },
+
     #[error("Minecraft {version} has no server download")]
     NoServerJar { version: String },
 

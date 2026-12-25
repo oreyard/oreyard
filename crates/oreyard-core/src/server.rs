@@ -11,12 +11,15 @@ use crate::error::{Error, Result};
 /// The name of the settings file inside every server folder.
 pub const CONFIG_FILE: &str = "oreyard.toml";
 
-/// Which server software a server runs. Written in `oreyard.toml` as `"paper"` or `"vanilla"`.
+/// Which server software a server runs. Written in `oreyard.toml` as `"paper"`, `"vanilla"`
+/// or `"fabric"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ServerKind {
     Paper,
     Vanilla,
+    /// Mojang's server with Fabric Loader, which loads mods.
+    Fabric,
 }
 
 /// Lets a `ServerKind` be printed with `{}`, e.g. `println!("{}", kind)` prints `Paper`.
@@ -25,6 +28,7 @@ impl fmt::Display for ServerKind {
         let name = match self {
             ServerKind::Paper => "Paper",
             ServerKind::Vanilla => "Vanilla",
+            ServerKind::Fabric => "Fabric",
         };
         // `pad` (rather than `write!`) respects widths like `{:<10}`, so tables line up.
         f.pad(name)

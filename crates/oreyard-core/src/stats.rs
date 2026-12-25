@@ -427,6 +427,7 @@ fn facts(oreyard: &Oreyard, app: &str, now: Timestamp) -> (Facts, Vec<&'static s
             match config.kind {
                 ServerKind::Paper => "paper",
                 ServerKind::Vanilla => "vanilla",
+                ServerKind::Fabric => "fabric",
             },
         );
         if is_version(&config.version) {

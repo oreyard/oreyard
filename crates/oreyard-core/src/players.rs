@@ -333,13 +333,15 @@ impl Oreyard {
             let command = if admin { "op" } else { "deop" };
             match server.config.kind {
                 ServerKind::Paper => Ok(format!("{command} {player}")),
-                ServerKind::Vanilla if !has_selectors(&server.config.version) => {
+                ServerKind::Vanilla | ServerKind::Fabric
+                    if !has_selectors(&server.config.version) =>
+                {
                     Ok(format!("{command} {player}"))
                 }
-                ServerKind::Vanilla if playing => {
+                ServerKind::Vanilla | ServerKind::Fabric if playing => {
                     Ok(format!("{command} @a[name={player},limit=1]"))
                 }
-                ServerKind::Vanilla => Err(Error::AdminNotPlaying {
+                ServerKind::Vanilla | ServerKind::Fabric => Err(Error::AdminNotPlaying {
                     name: player.to_string(),
                 }),
             }
