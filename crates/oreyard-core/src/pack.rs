@@ -1,7 +1,8 @@
-//! The friends' pack: a `.mrpack` file (Modrinth's modpack format) with a Fabric world's
-//! Minecraft version, its Fabric Loader and the mods friends need in their own Minecraft. They
-//! open it in the Modrinth App or Prism Launcher, which download everything from Modrinth
-//! themselves: the file only says where each mod comes from, so it's a few kilobytes.
+//! The friends' pack: a `.mrpack` file (Modrinth's modpack format) with a world's Minecraft
+//! version, Fabric Loader, the mods friends need in their own Minecraft, and the world's shader
+//! (with Iris, and turned on). They open it in the Modrinth App or Prism Launcher, which
+//! download everything from Modrinth themselves: the file only says where each mod comes from,
+//! so it's a few kilobytes.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -13,8 +14,9 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::Oreyard;
-use crate::addons::{Addon, Modrinth, Side};
+use crate::addons::{Addon, Modrinth, SHADERPACKS_DIR, Side};
 use crate::error::{Error, Result};
+use crate::server::ServerKind;
 use crate::{fabric, platform};
 
 /// What a friends' pack file ends in.
@@ -22,20 +24,74 @@ pub const PACK_EXTENSION: &str = "mrpack";
 /// The list inside a pack.
 const INDEX_FILE: &str = "modrinth.index.json";
 
+/// Where Iris keeps its settings, inside the pack's files for players' Minecraft.
+const IRIS_SETTINGS: &str = "overrides/config/iris.properties";
+
 /// A friends' pack that was saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FriendsPack {
-    /// How many mods are in it.
+    /// How many mods are in it (the shader's Iris and Sodium too).
     pub mods: usize,
+    /// The shader's name, if it has one.
+    pub shader: Option<String>,
+}
+
+/// What friends need in their own Minecraft for a world: in the pack, and in the invite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForFriends {
+    /// The Minecraft version.
+    pub game: String,
+    /// The Fabric Loader version: the server's own, or for a world that doesn't run Fabric,
+    /// the one the shader was picked with.
+    pub loader: String,
+    /// The world's mods that run in players' Minecraft (see [`mods_for_friends`]), then the
+    /// ones the shader needs that aren't among them.
+    pub mods: Vec<Addon>,
+    /// The shader (a `.zip`), if the world has one.
+    pub shader: Option<Addon>,
+}
+
+impl ForFriends {
+    /// Whether there's nothing to give friends.
+    pub fn is_empty(&self) -> bool {
+        self.mods.is_empty() && self.shader.is_none()
+    }
 }
 
 impl Oreyard {
-    /// The mods friends need in their own Minecraft: every mod that runs there, and whatever
-    /// those need (even a library that says it's optional). Mods only for the server are left
-    /// out. In the order they went in.
-    pub fn friends_mods(&self, name: &str) -> Result<Vec<Addon>> {
-        self.fabric_world(name)?;
-        Ok(mods_for_friends(&self.mods(name)?))
+    /// What friends need in their own Minecraft for this world. Only Fabric worlds have mods;
+    /// any world can have a shader. A shader picked for another Minecraft version (the world's
+    /// changed since) is left out: [`Oreyard::refresh_shader`] picks it again.
+    pub fn for_friends(&self, name: &str) -> Result<ForFriends> {
+        let server = self.server(name)?;
+        let game = server.config.version.clone();
+        let shader = self.shader(name)?.filter(|shader| shader.game == game);
+        let (loader, mut mods) = if server.config.kind == ServerKind::Fabric {
+            let (dir, _) = self.fabric_world(name)?;
+            (fabric::loader(&dir)?, mods_for_friends(&self.mods(name)?))
+        } else {
+            match &shader {
+                Some(shader) => (shader.loader.clone(), Vec::new()),
+                None => {
+                    return Err(Error::NoMods {
+                        kind: server.config.kind,
+                    });
+                }
+            }
+        };
+        if let Some(shader) = &shader {
+            for addon in &shader.with {
+                if !mods.iter().any(|m| m.project_id == addon.project_id) {
+                    mods.push(addon.clone());
+                }
+            }
+        }
+        Ok(ForFriends {
+            game,
+            loader,
+            mods,
+            shader: shader.map(|shader| shader.pack),
+        })
     }
 
     /// The version of Fabric Loader a Fabric world runs, e.g. "0.20.1".
@@ -45,31 +101,37 @@ impl Oreyard {
     }
 
     /// Writes the friends' pack to `file` (it should end in `.mrpack`). `modrinth` is only
-    /// asked for the SHA-1 of mods put in before Oreyard kept it.
+    /// asked for the SHA-1 of mods put in before Oreyard kept it, and for the shader again if
+    /// the world's Minecraft version changed.
     pub fn save_friends_pack(
         &self,
         name: &str,
         modrinth: &Modrinth,
         file: &Path,
     ) -> Result<FriendsPack> {
-        let (dir, game) = self.fabric_world(name)?;
-        let loader = fabric::loader(&dir)?;
+        self.refresh_shader(name, modrinth)?;
+        let ForFriends {
+            game,
+            loader,
+            mods,
+            shader,
+        } = self.for_friends(name)?;
         let server = self.server(name)?;
-        let mods = mods_for_friends(&self.mods(name)?);
         let needed: HashSet<&str> = mods
             .iter()
             .flat_map(|addon| addon.needs.iter().map(String::as_str))
             .collect();
+        let sha1_of = |addon: &Addon| match addon.sha1.is_empty() {
+            false => Ok(addon.sha1.clone()),
+            true => modrinth
+                .sha1_of(&addon.version_id, &addon.file_name)?
+                .ok_or_else(|| Error::BadModFile {
+                    name: addon.title.clone(),
+                }),
+        };
         let mut files = Vec::new();
         for addon in &mods {
-            let sha1 = match addon.sha1.is_empty() {
-                false => addon.sha1.clone(),
-                true => modrinth
-                    .sha1_of(&addon.version_id, &addon.file_name)?
-                    .ok_or_else(|| Error::BadModFile {
-                        name: addon.title.clone(),
-                    })?,
-            };
+            let sha1 = sha1_of(addon)?;
             let client = match addon.client {
                 Side::Required => "required",
                 _ if needed.contains(addon.project_id.as_str()) => "required",
@@ -88,6 +150,17 @@ impl Oreyard {
                 "fileSize": addon.size,
             }));
         }
+        let mut extra = Vec::new();
+        if let Some(shader) = &shader {
+            files.push(json!({
+                "path": format!("{SHADERPACKS_DIR}/{}", shader.file_name),
+                "hashes": {"sha1": sha1_of(shader)?, "sha512": shader.sha512},
+                "env": {"client": "required", "server": "unsupported"},
+                "downloads": [shader.url],
+                "fileSize": shader.size,
+            }));
+            extra.push((IRIS_SETTINGS, iris_settings(&shader.file_name)));
+        }
         let index = json!({
             "formatVersion": 1,
             "game": "minecraft",
@@ -97,8 +170,11 @@ impl Oreyard {
             "dependencies": {"minecraft": game, "fabric-loader": loader},
         });
         let text = serde_json::to_string_pretty(&index).expect("a pack's list is always JSON");
-        write_pack(file, &text)?;
-        Ok(FriendsPack { mods: mods.len() })
+        write_pack(file, &text, &extra)?;
+        Ok(FriendsPack {
+            mods: mods.len(),
+            shader: shader.map(|shader| shader.title),
+        })
     }
 }
 
@@ -129,15 +205,24 @@ pub fn mods_for_friends(mods: &[Addon]) -> Vec<Addon> {
         .collect()
 }
 
+/// Iris's settings with `shader` turned on. Iris reads them when Minecraft starts.
+pub fn iris_settings(shader: &str) -> String {
+    format!("enableShaders=true\nshaderPack={shader}\n")
+}
+
 /// Writes the pack next to `file` first, then puts it in place: a pack that fails halfway
-/// never looks finished.
-fn write_pack(file: &Path, index: &str) -> Result<()> {
+/// never looks finished. `extra`: more files (path in the pack, text).
+fn write_pack(file: &Path, index: &str, extra: &[(&str, String)]) -> Result<()> {
     let part = file.with_extension(format!("{PACK_EXTENSION}.part"));
     let write = || -> std::io::Result<()> {
         let mut zip = ZipWriter::new(BufWriter::new(File::create(&part)?));
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         zip.start_file(INDEX_FILE, options)?;
         zip.write_all(index.as_bytes())?;
+        for (path, text) in extra {
+            zip.start_file(*path, options)?;
+            zip.write_all(text.as_bytes())?;
+        }
         zip.finish()?.flush()
     };
     write().map_err(|source| Error::Write {
@@ -241,14 +326,36 @@ mod tests {
     }
 
     fn read_index(file: &Path) -> Value {
-        let mut zip = zip::ZipArchive::new(File::open(file).unwrap()).unwrap();
+        let zip = zip::ZipArchive::new(File::open(file).unwrap()).unwrap();
         assert_eq!(zip.len(), 1);
+        serde_json::from_str(&read_in(file, INDEX_FILE)).unwrap()
+    }
+
+    fn read_in(file: &Path, inside: &str) -> String {
+        let mut zip = zip::ZipArchive::new(File::open(file).unwrap()).unwrap();
         let mut text = String::new();
-        zip.by_name(INDEX_FILE)
+        zip.by_name(inside)
             .unwrap()
             .read_to_string(&mut text)
             .unwrap();
-        serde_json::from_str(&text).unwrap()
+        text
+    }
+
+    /// A shader picked for 26.3, with Iris and Sodium.
+    fn shader() -> crate::Shader {
+        let mut pack = addon("SHD", Side::Required, Side::Unsupported, &[]);
+        pack.file_name = "Complementary_r5.10.1.zip".to_string();
+        pack.url = "https://cdn.modrinth.com/data/SHD/Complementary_r5.10.1.zip".to_string();
+        pack.title = "Complementary Reimagined".to_string();
+        crate::Shader {
+            pack,
+            with: vec![
+                addon(crate::IRIS, Side::Required, Side::Unsupported, &["SODIUM"]),
+                addon("SODIUM", Side::Required, Side::Unsupported, &[]),
+            ],
+            game: "26.3".to_string(),
+            loader: "0.20.1".to_string(),
+        }
     }
 
     #[test]
@@ -291,6 +398,86 @@ mod tests {
         assert_eq!(env("LIB"), ("required".into(), "required".into()));
         assert_eq!(env("LITHIUM"), ("optional".into(), "optional".into()));
         assert_eq!(env("MAP"), ("required".into(), "unsupported".into()));
+    }
+
+    #[test]
+    fn a_vanilla_world_with_a_shader_has_a_pack_with_the_shader_on() {
+        let temp = tempfile::tempdir().unwrap();
+        let oreyard = Oreyard::at(temp.path());
+        let dir = oreyard.create_test_server("plain").unwrap();
+        let mut config = ServerConfig::load(&dir.join(CONFIG_FILE)).unwrap();
+        config.version = "26.3".to_string();
+        config.save(&dir.join(CONFIG_FILE)).unwrap();
+        fs::write(
+            dir.join(ADDONS_FILE),
+            json!({ "mods": [], "shader": shader() }).to_string(),
+        )
+        .unwrap();
+        let file = temp.path().join("plain.mrpack");
+        let pack = oreyard
+            .save_friends_pack("plain", &Modrinth::at("http://127.0.0.1:9"), &file)
+            .unwrap();
+        assert_eq!(pack.mods, 2);
+        assert_eq!(pack.shader.as_deref(), Some("Complementary Reimagined"));
+
+        let mut zip = zip::ZipArchive::new(File::open(&file).unwrap()).unwrap();
+        assert_eq!(zip.len(), 2);
+        drop(zip.by_name(IRIS_SETTINGS).unwrap());
+        let index: Value = serde_json::from_str(&read_in(&file, INDEX_FILE)).unwrap();
+        assert_eq!(index["dependencies"]["fabric-loader"], "0.20.1");
+        let paths: Vec<&str> = index["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                format!("mods/{}.jar", crate::IRIS).as_str(),
+                "mods/SODIUM.jar",
+                "shaderpacks/Complementary_r5.10.1.zip"
+            ]
+        );
+        let shader = &index["files"][2];
+        assert_eq!(shader["env"]["client"], "required");
+        assert_eq!(shader["env"]["server"], "unsupported");
+        assert_eq!(
+            read_in(&file, IRIS_SETTINGS),
+            "enableShaders=true\nshaderPack=Complementary_r5.10.1.zip\n"
+        );
+    }
+
+    #[test]
+    fn a_fabric_world_adds_iris_to_its_own_mods() {
+        let (temp, oreyard) = fabric_world(&world_mods(), true);
+        let dir = oreyard.server_dir("modded");
+        fs::write(
+            dir.join(ADDONS_FILE),
+            json!({ "mods": world_mods(), "shader": shader() }).to_string(),
+        )
+        .unwrap();
+        let friends = oreyard.for_friends("modded").unwrap();
+        let ids: Vec<&str> = friends.mods.iter().map(|m| m.project_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "BOP",
+                "LIB",
+                FABRIC_API,
+                "LITHIUM",
+                "MAP",
+                crate::IRIS,
+                "SODIUM"
+            ]
+        );
+        // The server's own loader.
+        assert_eq!(friends.loader, "0.20.1");
+        let file = temp.path().join("x.mrpack");
+        let pack = oreyard
+            .save_friends_pack("modded", &Modrinth::at("http://127.0.0.1:9"), &file)
+            .unwrap();
+        assert_eq!(pack.mods, 7);
     }
 
     #[test]

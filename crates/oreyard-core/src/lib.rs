@@ -37,8 +37,8 @@ use std::path::{Path, PathBuf};
 
 pub use activity::{Activity, FeedItem, FeedKind, PlayerRecord, Run, Timestamp};
 pub use addons::{
-    ADDONS_FILE, Addon, FABRIC_API, Found, MODS_DIR, ModChange, ModUpdate, Modrinth, PAGE_SIZE,
-    SearchPage, Side,
+    ADDONS_FILE, Addon, FABRIC_API, Found, IRIS, MODS_DIR, ModChange, ModUpdate, Modrinth,
+    PAGE_SIZE, SHADERPACKS_DIR, SearchPage, Shader, Side,
 };
 pub use backup::{
     AfterStop, Backup, BackupKind, BackupRules, KeepFor, Restored, STOP_BACKUPS_ALWAYS_KEPT,
@@ -55,7 +55,7 @@ pub use icon::ICON_FILE;
 pub use java::{Java, JavaSource, java_to_install};
 pub use launcher::{GameVersion, Launcher};
 pub use network::{DEFAULT_PORT, local_address, with_port};
-pub use pack::{FriendsPack, PACK_EXTENSION, mods_for_friends};
+pub use pack::{ForFriends, FriendsPack, PACK_EXTENSION, iris_settings, mods_for_friends};
 pub use players::{
     Friend, FriendChange, PlayerEvent, TurnedAway, offline_uuid, player_event, valid_player_name,
 };
