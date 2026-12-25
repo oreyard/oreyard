@@ -16,8 +16,8 @@ use gpui::{AppContext, Context, Entity};
 use oreyard_core::{
     Activity, Addon, Backup, BackupRules, Catalog, Console as ServerConsole, FeedKind, Friend,
     FriendChange, Java, Link, Live, ModUpdate, Monitor, NewVersion, Oreyard, PcUsage, PlayerEvent,
-    ProcessUsage, Reach, Server, ServerEvent, ServerKind, ServerState, Shader, Stats, TunnelEvent,
-    Tunnels, TurnedAway, local_address, player_event, with_port,
+    ProcessUsage, Reach, ResourcePack, Server, ServerEvent, ServerKind, ServerState, Shader, Shelf,
+    Stats, TunnelEvent, Tunnels, TurnedAway, local_address, player_event, with_port,
 };
 use oreyard_ui::{Console, ThemeId, Tone};
 
@@ -140,6 +140,10 @@ pub struct ServerEntry {
     pub changing_to: Option<ServerKind>,
     /// The mods Oreyard put in (Fabric worlds), in the order they went in.
     pub mods: Vec<Addon>,
+    /// The data packs Oreyard put in its world.
+    pub datapacks: Vec<Addon>,
+    /// The resource pack it offers players.
+    pub resource_pack: Option<ResourcePack>,
     /// A change to them that's under way.
     pub mod_work: Option<ModWork>,
     /// Newer versions of them, and when they were last looked for.
@@ -812,6 +816,8 @@ impl Servers {
                     zipping: None,
                     changing_to: None,
                     mods: Vec::new(),
+                    datapacks: Vec::new(),
+                    resource_pack: None,
                     mod_work: None,
                     mod_updates: Vec::new(),
                     mod_updates_looked: None,
@@ -2143,6 +2149,8 @@ fn read_files(oreyard: &Oreyard, entry: &mut ServerEntry) {
     entry.whitelist_on = oreyard.whitelist_on(&name);
     entry.backups = oreyard.backups(&name).unwrap_or_default();
     entry.mods = oreyard.mods(&name).unwrap_or_default();
+    entry.datapacks = (oreyard.list_of(&name, Shelf::DataPacks)).unwrap_or_default();
+    entry.resource_pack = oreyard.resource_pack(&name).ok().flatten();
     entry.shader = oreyard.shader(&name).ok().flatten();
     entry.icon = oreyard
         .server_icon(&name)

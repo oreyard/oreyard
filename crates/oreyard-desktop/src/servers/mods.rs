@@ -1,7 +1,8 @@
-//! Mods in Fabric worlds and plugins in Paper worlds: putting them in, taking them out and
-//! updating them, each on a thread
-//! of its own. A world that's on is stopped first and started again after: a mod only loads when
-//! the server starts, and Java holds the files open while it runs.
+//! Mods in Fabric worlds, plugins in Paper worlds and data packs in any world: putting them in,
+//! taking them out and updating them, each on a thread of its own; and the resource pack a world
+//! offers. A world that's on is stopped first and started again after: a mod only loads when
+//! the server starts, Java holds the files open while it runs, and the server reads
+//! `server.properties` (where the resource pack is named) only when it starts.
 //!
 //! Also the world's shader (any type of world), which only changes Oreyard's list: the server
 //! never runs it, so picking one needs no restart. And the mods' pictures, fetched one after the
@@ -14,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Image, ImageFormat};
-use oreyard_core::{Flavor, Modrinth, ServerKind};
+use oreyard_core::{Addon, Flavor, ModChange, Modrinth, Oreyard, ResourcePack, ServerKind, Shelf};
 
 use super::{Next, Servers, Task, sentence};
 
@@ -31,34 +32,57 @@ const LOOK_FOR_UPDATES_EVERY: Duration = Duration::from_secs(30 * 60);
 /// After a look that failed (no internet), the next one is this much later.
 const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
-/// A change to a world's mods.
+/// A change to a world's mods (or plugins, or data packs), or to its resource pack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModAction {
     /// `icon`: its picture, to show while it comes in.
     Add {
+        shelf: Shelf,
         project: String,
         title: String,
         icon: Option<String>,
     },
     Remove {
+        shelf: Shelf,
         project: String,
         title: String,
     },
-    /// These projects, to their newest versions.
-    Update {
-        projects: Vec<String>,
+    /// These projects (mods and data packs alike), to their newest versions.
+    Update { projects: Vec<String> },
+    /// Offer this resource pack, in place of the one before.
+    ResourcePack {
+        project: String,
+        title: String,
+        icon: Option<String>,
     },
+    /// Stop offering the resource pack `project`.
+    NoResourcePack { project: String, title: String },
 }
 
 impl ModAction {
     /// Whether this change is about `project`.
     pub fn touches(&self, project: &str) -> bool {
         match self {
-            ModAction::Add { project: p, .. } | ModAction::Remove { project: p, .. } => {
-                p == project
-            }
+            ModAction::Add { project: p, .. }
+            | ModAction::Remove { project: p, .. }
+            | ModAction::ResourcePack { project: p, .. }
+            | ModAction::NoResourcePack { project: p, .. } => p == project,
             ModAction::Update { projects } => projects.iter().any(|p| p == project),
         }
+    }
+
+    /// Whether it changes mods (or plugins): only worlds that take them can.
+    fn needs_mods(&self) -> bool {
+        matches!(
+            self,
+            ModAction::Add {
+                shelf: Shelf::Mods,
+                ..
+            } | ModAction::Remove {
+                shelf: Shelf::Mods,
+                ..
+            }
+        )
     }
 }
 
@@ -93,7 +117,7 @@ impl Servers {
         let Some(entry) = self.entry_mut(name) else {
             return;
         };
-        if Flavor::of(entry.server.config.kind).is_none() {
+        if action.needs_mods() && Flavor::of(entry.server.config.kind).is_none() {
             return;
         }
         if entry.takes_commands() {
@@ -147,17 +171,29 @@ impl Servers {
                 }
             };
             let result = match &work {
-                ModAction::Add { project, .. } => {
-                    oreyard.add_mod(&owned_name, project, &modrinth, on_progress)
+                ModAction::Add { shelf, project, .. } => {
+                    oreyard.add_to(&owned_name, *shelf, project, &modrinth, on_progress)
                 }
-                ModAction::Remove { project, .. } => oreyard.remove_mod(&owned_name, project),
+                ModAction::Remove { shelf, project, .. } => {
+                    oreyard.remove_from(&owned_name, *shelf, project)
+                }
                 ModAction::Update { projects } => {
-                    oreyard.update_mods(&owned_name, projects, &modrinth, on_progress)
+                    update_both(&oreyard, &owned_name, projects, &modrinth, on_progress)
                 }
+                ModAction::ResourcePack { project, .. } => oreyard
+                    .set_resource_pack(&owned_name, project, &modrinth)
+                    .map(|_| ModChange::default()),
+                ModAction::NoResourcePack { .. } => oreyard
+                    .remove_resource_pack(&owned_name)
+                    .map(|_| ModChange::default()),
             };
             drop(progress_sender);
-            let mods = oreyard.mods(&owned_name).unwrap_or_default();
-            let _ = sender.send_blocking((result.map_err(|e| e.to_string()), mods));
+            let lists = Lists {
+                mods: oreyard.mods(&owned_name).unwrap_or_default(),
+                datapacks: (oreyard.list_of(&owned_name, Shelf::DataPacks)).unwrap_or_default(),
+                resource_pack: oreyard.resource_pack(&owned_name).ok().flatten(),
+            };
+            let _ = sender.send_blocking((result.map_err(|e| e.to_string()), lists));
         });
         let name = name.to_string();
         let watched = name.clone();
@@ -176,7 +212,7 @@ impl Servers {
         })
         .detach();
         cx.spawn(async move |servers, cx| {
-            let Ok((result, mods)) = receiver.recv().await else {
+            let Ok((result, lists)) = receiver.recv().await else {
                 return;
             };
             let _ = servers.update(cx, |servers, cx| {
@@ -184,7 +220,9 @@ impl Servers {
                 if let Some(entry) = servers.entry_mut(&name) {
                     entry.task = None;
                     entry.mod_work = None;
-                    entry.mods = mods;
+                    entry.mods = lists.mods;
+                    entry.datapacks = lists.datapacks;
+                    entry.resource_pack = lists.resource_pack;
                     if let Ok(change) = &result {
                         let changed: Vec<&str> = (change.updated.iter())
                             .chain(&change.added)
@@ -198,9 +236,9 @@ impl Servers {
                 let icons: Vec<String> = servers
                     .entry(&name)
                     .map(|entry| {
-                        entry
-                            .mods
-                            .iter()
+                        (entry.mods.iter())
+                            .chain(&entry.datapacks)
+                            .chain(entry.resource_pack.iter().map(|r| &r.pack))
                             .filter_map(|m| m.icon_url.clone())
                             .collect()
                     })
@@ -208,8 +246,14 @@ impl Servers {
                 servers.want_icons(icons, cx);
                 match result {
                     Ok(change) => {
-                        let (one, many) = (servers.entry(&name))
-                            .map_or(("mod", "mods"), |e| addon_words(e.server.config.kind));
+                        let (one, many) = match &action {
+                            ModAction::Add {
+                                shelf: Shelf::DataPacks,
+                                ..
+                            } => ("data pack", "data packs"),
+                            _ => (servers.entry(&name))
+                                .map_or(("mod", "mods"), |e| addon_words(e.server.config.kind)),
+                        };
                         let words = match &action {
                             ModAction::Add { title, .. } => match change.added.len() {
                                 0 | 1 => format!("{title} is in your world."),
@@ -223,10 +267,16 @@ impl Servers {
                                 format!("{title} is out of your world.")
                             }
                             ModAction::Update { .. } => match change.updated.as_slice() {
-                                [] => format!("Every {one} is up to date."),
+                                [] => "Everything is up to date.".to_string(),
                                 [just] => format!("{} is up to date.", just.title),
-                                all => format!("{} {many} are up to date.", all.len()),
+                                all => format!("{} are up to date.", all.len()),
                             },
+                            ModAction::ResourcePack { title, .. } => {
+                                format!("Friends get {title} when they join.")
+                            }
+                            ModAction::NoResourcePack { title, .. } => {
+                                format!("{title} is no longer offered.")
+                            }
                         };
                         servers.say(&name, words, true, cx);
                     }
@@ -378,6 +428,8 @@ impl Servers {
             return;
         };
         let icons: Vec<String> = (entry.mods.iter())
+            .chain(&entry.datapacks)
+            .chain(entry.resource_pack.iter().map(|r| &r.pack))
             .chain(
                 entry
                     .shader
@@ -395,20 +447,31 @@ impl Servers {
             .map(|shader| shader.pack.project_id.clone())
             .filter(|_| due && entry.picking_shader.is_none());
         let takes = Flavor::of(entry.server.config.kind).is_some();
-        if due && (stale_shader.is_some() || takes && !entry.mods.is_empty()) {
+        let mods = takes && !entry.mods.is_empty();
+        let datapacks = !entry.datapacks.is_empty();
+        if due && (stale_shader.is_some() || mods || datapacks) {
             entry.mod_updates_looked = Some(Instant::now());
         }
         if let Some(project) = stale_shader {
             self.pick_shader(name, &project, true, cx);
         }
-        let Some(entry) = self.entry_mut(name) else {
+        if self.entry(name).is_none() {
             return;
-        };
-        if due && takes && !entry.mods.is_empty() {
+        }
+        if due && (mods || datapacks) {
             let (sender, receiver) = async_channel::bounded(1);
             let owned_name = name.to_string();
             thread::spawn(move || {
-                let _ = sender.send_blocking(oreyard.mod_updates(&owned_name, &Modrinth::new()));
+                let modrinth = Modrinth::new();
+                let look = |shelf, there: bool| match there {
+                    true => oreyard.updates_in(&owned_name, shelf, &modrinth),
+                    false => Ok(Vec::new()),
+                };
+                let found = look(Shelf::Mods, mods).and_then(|mut updates| {
+                    updates.extend(look(Shelf::DataPacks, datapacks)?);
+                    Ok(updates)
+                });
+                let _ = sender.send_blocking(found);
             });
             let name = name.to_string();
             cx.spawn(async move |servers, cx| {
@@ -509,6 +572,38 @@ fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
+/// What Oreyard put in a world, read again after a change.
+struct Lists {
+    mods: Vec<Addon>,
+    datapacks: Vec<Addon>,
+    resource_pack: Option<ResourcePack>,
+}
+
+/// Updates `projects`, each on the list it's on (mods or data packs), as one change.
+fn update_both(
+    oreyard: &Oreyard,
+    name: &str,
+    projects: &[String],
+    modrinth: &Modrinth,
+    mut on_progress: impl FnMut(u64, u64),
+) -> oreyard_core::Result<ModChange> {
+    let datapacks = oreyard.list_of(name, Shelf::DataPacks)?;
+    let (packs, mods): (Vec<String>, Vec<String>) =
+        (projects.iter().cloned()).partition(|p| datapacks.iter().any(|d| d.project_id == *p));
+    let mut change = ModChange::default();
+    for (shelf, projects) in [(Shelf::Mods, mods), (Shelf::DataPacks, packs)] {
+        if projects.is_empty() {
+            continue;
+        }
+        let done = oreyard.update_in(name, shelf, &projects, modrinth, &mut on_progress)?;
+        change.added.extend(done.added);
+        change.updated.extend(done.updated);
+        change.removed.extend(done.removed);
+        change.backup = change.backup.or(done.backup);
+    }
+    Ok(change)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +623,7 @@ mod tests {
     #[test]
     fn a_change_knows_which_mods_it_touches() {
         let add = ModAction::Add {
+            shelf: Shelf::Mods,
             project: "BOP".into(),
             title: "Biomes O' Plenty".into(),
             icon: None,
