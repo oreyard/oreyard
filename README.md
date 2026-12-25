@@ -122,6 +122,12 @@ Minecraft version. What it put in is listed in the server's `oreyard-addons.json
 `mods/` yourself are left alone. Mods that only run in players' Minecraft (like Sodium) are listed but
 not put in the server.
 
+Players need most mods in their own Minecraft too. `oreyard mods pack survival` saves
+`survival.mrpack`, a small file that lists the server's Minecraft version, its Fabric version and
+every mod that runs in players' Minecraft. Friends open it in the
+[Modrinth App](https://modrinth.com/app) or [Prism Launcher](https://prismlauncher.org), which
+download it all from Modrinth.
+
 ### Offline mode
 
 `oreyard new <name> --offline` sets `online-mode=false`, so players without a bought Minecraft

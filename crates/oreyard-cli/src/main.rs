@@ -11,7 +11,7 @@ use dialoguer::{Confirm, Input, Select};
 use indicatif::{ProgressBar, ProgressStyle};
 use oreyard_core::{
     Addon, BackupKind, Catalog, Java, JavaSource, ModChange, Modrinth, NewServerOptions, Oreyard,
-    PlayerEvent, Server, ServerEvent, ServerKind, ServerState, player_event,
+    PACK_EXTENSION, PlayerEvent, Server, ServerEvent, ServerKind, ServerState, player_event,
 };
 
 /// Prints a line, like `println!`, but never crashes when nobody reads the output any more.
@@ -154,6 +154,16 @@ enum ModsCommand {
     Update {
         /// The server's name
         name: String,
+    },
+
+    /// Save the friends' pack: a .mrpack file with the mods players need, for the Modrinth App
+    /// or Prism Launcher
+    Pack {
+        /// The server's name
+        name: String,
+
+        /// Where to save it (default: the server's name with .mrpack, in this folder)
+        file: Option<std::path::PathBuf>,
     },
 }
 
@@ -723,6 +733,18 @@ fn mods(action: ModsCommand) -> Result<()> {
                 oreyard.update_mods(&name, &projects, &modrinth, on_progress)
             })?;
             report(&change);
+        }
+        ModsCommand::Pack { name, file } => {
+            let file = file.unwrap_or_else(|| format!("{name}.{PACK_EXTENSION}").into());
+            let pack = with_spinner("Making the friends' pack", || {
+                oreyard.save_friends_pack(&name, &modrinth, &file)
+            })?;
+            let loader = oreyard.fabric_loader(&name)?;
+            let version = oreyard.server(&name)?.config.version;
+            out!("Saved {} ({} mods).", file.display(), pack.mods);
+            out!(
+                "Friends open it in the Modrinth App or Prism Launcher. It brings Minecraft {version}, Fabric {loader} and the mods."
+            );
         }
     }
     Ok(())

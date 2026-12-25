@@ -52,6 +52,16 @@ pub(crate) fn install(
 
 /// What comes after the memory options in the command that starts a Fabric server.
 pub(crate) fn start_arguments(dir: &Path) -> Result<Vec<OsString>> {
+    arguments(&read_launch(dir)?)
+}
+
+/// The version of Fabric Loader the server in `dir` runs, e.g. "0.20.1".
+pub(crate) fn loader(dir: &Path) -> Result<String> {
+    read_launch(dir).map(|launch| launch.loader)
+}
+
+/// What `install` wrote for the server in `dir`.
+fn read_launch(dir: &Path) -> Result<FabricLaunch> {
     let path = dir.join(FABRIC_DIR).join(LAUNCH_FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -60,9 +70,7 @@ pub(crate) fn start_arguments(dir: &Path) -> Result<Vec<OsString>> {
         }
         Err(source) => return Err(Error::Read { path, source }),
     };
-    let launch: FabricLaunch =
-        serde_json::from_str(&text).map_err(|_| Error::NoFabricLaunch { path: path.clone() })?;
-    arguments(&launch)
+    serde_json::from_str(&text).map_err(|_| Error::NoFabricLaunch { path })
 }
 
 /// Where a library goes in `fabric` (the `.fabric` folder). Its path is a Maven one, with `/`
