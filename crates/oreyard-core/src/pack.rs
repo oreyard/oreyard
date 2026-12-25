@@ -35,7 +35,7 @@ impl Oreyard {
     /// out. In the order they went in.
     pub fn friends_mods(&self, name: &str) -> Result<Vec<Addon>> {
         self.fabric_world(name)?;
-        Ok(for_friends(&self.mods(name)?))
+        Ok(mods_for_friends(&self.mods(name)?))
     }
 
     /// The version of Fabric Loader a Fabric world runs, e.g. "0.20.1".
@@ -55,7 +55,7 @@ impl Oreyard {
         let (dir, game) = self.fabric_world(name)?;
         let loader = fabric::loader(&dir)?;
         let server = self.server(name)?;
-        let mods = for_friends(&self.mods(name)?);
+        let mods = mods_for_friends(&self.mods(name)?);
         let needed: HashSet<&str> = mods
             .iter()
             .flat_map(|addon| addon.needs.iter().map(String::as_str))
@@ -103,7 +103,7 @@ impl Oreyard {
 }
 
 /// The mods that go in the friends' pack, out of a world's list (see [`Oreyard::friends_mods`]).
-fn for_friends(mods: &[Addon]) -> Vec<Addon> {
+pub fn mods_for_friends(mods: &[Addon]) -> Vec<Addon> {
     let mut wanted: HashSet<&str> = mods
         .iter()
         .filter(|addon| addon.client != Side::Unsupported)
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn friends_get_every_mod_that_runs_in_their_minecraft() {
-        let ids: Vec<String> = for_friends(&world_mods())
+        let ids: Vec<String> = mods_for_friends(&world_mods())
             .into_iter()
             .map(|addon| addon.project_id)
             .collect();
@@ -212,7 +212,7 @@ mod tests {
             addon("A", Side::Required, Side::Required, &["S"]),
             addon("S", Side::Unsupported, Side::Required, &[]),
         ];
-        assert_eq!(for_friends(&mods).len(), 2);
+        assert_eq!(mods_for_friends(&mods).len(), 2);
     }
 
     fn fabric_world(mods: &[Addon], loader: bool) -> (tempfile::TempDir, Oreyard) {

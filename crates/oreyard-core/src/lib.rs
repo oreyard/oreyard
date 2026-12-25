@@ -55,7 +55,7 @@ pub use icon::ICON_FILE;
 pub use java::{Java, JavaSource, java_to_install};
 pub use launcher::{GameVersion, Launcher};
 pub use network::{DEFAULT_PORT, local_address, with_port};
-pub use pack::{FriendsPack, PACK_EXTENSION};
+pub use pack::{FriendsPack, PACK_EXTENSION, mods_for_friends};
 pub use players::{
     Friend, FriendChange, PlayerEvent, TurnedAway, offline_uuid, player_event, valid_player_name,
 };
