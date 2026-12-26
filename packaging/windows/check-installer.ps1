@@ -80,6 +80,36 @@ java = 25
     }
 }
 
+# The same, typed in a console window of its own, as a person does: Oreyard.exe then joins that
+# console, and output sent to a file or a pipe, or input read from one, must stay there. (Above,
+# PowerShell started it without a console to join.)
+Step 'the oreyard command keeps to files and pipes in a console' {
+    $work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
+    New-Item -ItemType Directory $work | Out-Null
+    $env:OREYARD_HOME = "$work\home"
+    $out = "$work\out.txt"
+    # Runs one line in a new cmd window, and gives back its exit code and what went to $out.
+    function InConsole([string] $line) {
+        Remove-Item -ErrorAction SilentlyContinue $out
+        $process = Start-Process cmd.exe "/d /s /c `"$line`"" -PassThru
+        if (-not $process.WaitForExit(60000)) { throw "it takes too long: $line" }
+        @{ Code = $process.ExitCode; Text = (Get-Content -Raw -ErrorAction SilentlyContinue $out) }
+    }
+    try {
+        $run = InConsole "`"$command`" --version > `"$out`""
+        if ($run.Code -ne 0 -or $run.Text -notmatch '^oreyard \d') { throw "--version > file gave $($run.Code): [$($run.Text)]" }
+        $run = InConsole "`"$command`" --help | findstr new > `"$out`""
+        if ($run.Code -ne 0 -or $run.Text -notmatch 'new') { throw "--help | findstr gave $($run.Code): [$($run.Text)]" }
+        # With its input from NUL there's nobody to answer, so it must say so and stop.
+        $run = InConsole "`"$command`" new test < NUL > `"$out`" 2>&1"
+        if ($run.Code -ne 1 -or $run.Text -notmatch 'no terminal') { throw "new < NUL gave $($run.Code): [$($run.Text)]" }
+        if (Get-Process Oreyard -ErrorAction SilentlyContinue) { throw 'the app opened' }
+    } finally {
+        Remove-Item Env:\OREYARD_HOME
+        Remove-Item -Recurse -Force $work
+    }
+}
+
 Step 'its window opens' {
     $script:app = Start-Process "$folder\Oreyard.exe" -PassThru
     for ($i = 0; $i -lt 60; $i++) {
