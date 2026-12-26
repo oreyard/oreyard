@@ -40,12 +40,16 @@ pub enum Installer {
     Windows,
     /// `Oreyard-<version>-x86_64.AppImage`
     AppImage,
+    /// `Oreyard-<version>-macOS.dmg`, for Apple's chips and Intel's.
+    Mac,
 }
 
 impl Installer {
     /// The one this build of Oreyard uses.
     pub const HERE: Installer = if cfg!(windows) {
         Installer::Windows
+    } else if cfg!(target_os = "macos") {
+        Installer::Mac
     } else {
         Installer::AppImage
     };
@@ -54,6 +58,7 @@ impl Installer {
         match self {
             Installer::Windows => file_name.ends_with("-Setup.exe"),
             Installer::AppImage => file_name.ends_with("-x86_64.AppImage"),
+            Installer::Mac => file_name.ends_with("-macOS.dmg"),
         }
     }
 }
@@ -183,7 +188,8 @@ mod tests {
     #[test]
     fn each_pc_gets_its_own_file() {
         let both = format!(
-            "{},{},{}",
+            "{},{},{},{}",
+            asset("Oreyard-0.2.0-macOS.dmg", &format!("sha256:{SHA}")),
             asset("Oreyard-0.2.0-Setup.exe", &format!("sha256:{SHA}")),
             asset("Oreyard-0.2.0-x86_64.AppImage", &format!("sha256:{SHA}")),
             asset("SHA256SUMS", &format!("sha256:{SHA}")),
@@ -195,6 +201,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(file(Installer::Windows).name, "Oreyard-0.2.0-Setup.exe");
+        assert_eq!(file(Installer::Mac).name, "Oreyard-0.2.0-macOS.dmg");
         let image = file(Installer::AppImage);
         assert_eq!(image.name, "Oreyard-0.2.0-x86_64.AppImage");
         assert_eq!(image.size, 20);
@@ -208,11 +215,12 @@ mod tests {
         // `oreyard` command's own downloads, which releases had up to 0.1.9.
         let sum = format!("sha256:{SHA}");
         let all = format!(
-            "{},{},{},{},{}",
+            "{},{},{},{},{},{}",
             asset("oreyard-v0.2.0-linux-x86_64.tar.gz", &sum),
             asset("oreyard-v0.2.0-windows-x86_64.zip", &sum),
             asset("Oreyard-0.2.0-Setup.exe", &sum),
             asset("Oreyard-0.2.0-x86_64.AppImage", &sum),
+            asset("Oreyard-0.2.0-macOS.dmg", &sum),
             asset("SHA256SUMS", &sum),
         );
         let file = |installer| {
@@ -224,6 +232,21 @@ mod tests {
         };
         assert_eq!(file(Installer::Windows), "Oreyard-0.2.0-Setup.exe");
         assert_eq!(file(Installer::AppImage), "Oreyard-0.2.0-x86_64.AppImage");
+        assert_eq!(file(Installer::Mac), "Oreyard-0.2.0-macOS.dmg");
+    }
+
+    #[test]
+    fn a_release_without_a_mac_file_installs_nothing_on_a_mac() {
+        // Like every release up to 0.1.10: the version is offered, its page opens.
+        let sum = format!("sha256:{SHA}");
+        let linux_and_windows = format!(
+            "{},{}",
+            asset("Oreyard-0.2.0-Setup.exe", &sum),
+            asset("Oreyard-0.2.0-x86_64.AppImage", &sum),
+        );
+        let new = newest(release_with(&linux_and_windows), "0.1.0", Installer::Mac).unwrap();
+        assert_eq!(new.tag, "v0.2.0");
+        assert_eq!(new.file, None);
     }
 
     #[test]
