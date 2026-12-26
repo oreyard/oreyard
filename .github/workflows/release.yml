@@ -2,8 +2,8 @@ name: release
 
 # Make a release with `scripts/release.sh 0.1.0`, then push the tag it creates: this tests and
 # builds everything, and publishes it on GitHub with that version's CHANGELOG section as notes.
-# The app looks for releases here, so publishing one is what tells people to update. The same
-# release carries the `oreyard` command for Linux and Windows.
+# The app looks for releases here, so publishing one is what tells people to update. The app is
+# also the `oreyard` command, so there is nothing else to publish for it.
 #
 # To try it without publishing, run the "ci" workflow by hand: it builds the same files.
 
@@ -61,16 +61,6 @@ jobs:
           name: windows
           path: dist
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: oreyard-linux-x86_64
-          path: dist
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: oreyard-windows-x86_64
-          path: dist
-
       - name: checksums
         run: cd dist && sha256sum * > SHA256SUMS
 
@@ -78,7 +68,6 @@ jobs:
         run: |
           set -eu
           tag="$GITHUB_REF_NAME"
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag"
           {
             scripts/changelog-section.sh "${tag#v}"
             echo
@@ -90,21 +79,8 @@ jobs:
             echo "Linux: download the \`.AppImage\` below, allow it to run (right-click → Properties →"
             echo "Executable), and double-click it."
             echo
-            echo "## The \`oreyard\` command"
-            echo
-            echo "For a terminal or a PC without a screen. One file for any 64-bit Linux, and one for"
-            echo "64-bit Windows 10 and 11. Nothing else to install."
-            echo
-            echo "Linux:"
-            echo
-            echo '```sh'
-            echo "curl -LO $url/oreyard-$tag-linux-x86_64.tar.gz"
-            echo "tar -xzf oreyard-$tag-linux-x86_64.tar.gz"
-            echo "install -Dm 755 oreyard-$tag-linux-x86_64/oreyard ~/.local/bin/oreyard"
-            echo '```'
-            echo
-            echo "Windows: download \`oreyard-$tag-windows-x86_64.zip\` below, unpack it, open a terminal in"
-            echo "its folder and type \`.\\oreyard.exe\`."
+            echo "Oreyard is also the \`oreyard\` command in a terminal, with nothing else to install:"
+            echo "[how to use it](https://github.com/oreyard/oreyard#the-oreyard-command)."
           } > notes.md
 
       # A tag with a dash, like v0.2.0-beta.1, is published as a pre-release.
