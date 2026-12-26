@@ -5,6 +5,12 @@ style.
 
 ## [Unreleased]
 
+### Changed
+
+- Oreyard Core and the `oreyard` command now live in this repository and are released with the app:
+  each release has the command for Linux and Windows next to the app. Their history up to 0.1.9 is
+  in [crates/oreyard-cli/CHANGELOG.md](https://github.com/oreyard/oreyard/blob/main/crates/oreyard-cli/CHANGELOG.md).
+
 ## [0.1.9] - 2026-12-26
 
 ### Added
