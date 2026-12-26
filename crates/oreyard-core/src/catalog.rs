@@ -243,12 +243,8 @@ impl Catalog {
     }
 
     fn temurin_java(&self, major: u32) -> Result<JavaDownload> {
-        let arch = match std::env::consts::ARCH {
-            "x86_64" => "x64",
-            "aarch64" => "aarch64",
-            other => return Err(Error::UnsupportedPlatform(other.to_string())),
-        };
-        let os = if cfg!(windows) { "windows" } else { "linux" };
+        let arch = java_arch()?;
+        let os = JavaSystem::HERE.adoptium;
         let url = format!(
             "{ADOPTIUM_API}/assets/latest/{major}/hotspot?architecture={arch}&image_type=jre&os={os}&vendor=eclipse"
         );
@@ -268,16 +264,10 @@ impl Catalog {
     }
 
     fn zulu_java(&self, major: u32) -> Result<JavaDownload> {
-        let arch = match std::env::consts::ARCH {
-            "x86_64" => "x64",
-            "aarch64" => "aarch64",
-            other => return Err(Error::UnsupportedPlatform(other.to_string())),
-        };
-        let (os, archive) = if cfg!(windows) {
-            ("windows", "zip")
-        } else {
-            ("linux-glibc", "tar.gz")
-        };
+        let arch = java_arch()?;
+        let JavaSystem {
+            azul: os, archive, ..
+        } = JavaSystem::HERE;
         let url = format!(
             "{AZUL_API}?java_version={major}&os={os}&arch={arch}&archive_type={archive}\
              &java_package_type=jre&javafx_bundled=false&crac_supported=false&latest=true\
@@ -737,6 +727,51 @@ fn newest_stable(builds: Vec<PaperBuild>) -> Option<PaperBuild> {
 
 /// Azul lists its newest security release next to the one before: the higher version is the one
 /// with the fixes.
+/// How Adoptium and Azul name this computer's processor.
+fn java_arch() -> Result<&'static str> {
+    match std::env::consts::ARCH {
+        "x86_64" => Ok("x64"),
+        "aarch64" => Ok("aarch64"),
+        other => Err(Error::UnsupportedPlatform(other.to_string())),
+    }
+}
+
+/// How Adoptium and Azul name a system, and how its Javas come packed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct JavaSystem {
+    adoptium: &'static str,
+    azul: &'static str,
+    archive: &'static str,
+}
+
+impl JavaSystem {
+    const WINDOWS: JavaSystem = JavaSystem {
+        adoptium: "windows",
+        azul: "windows",
+        archive: "zip",
+    };
+    /// A Mac's Java is a `.tar.gz` too, but holds an app bundle: see `java::program_in`.
+    const MAC: JavaSystem = JavaSystem {
+        adoptium: "mac",
+        azul: "macos",
+        archive: "tar.gz",
+    };
+    const LINUX: JavaSystem = JavaSystem {
+        adoptium: "linux",
+        azul: "linux-glibc",
+        archive: "tar.gz",
+    };
+
+    /// This computer's.
+    const HERE: JavaSystem = if cfg!(windows) {
+        JavaSystem::WINDOWS
+    } else if cfg!(target_os = "macos") {
+        JavaSystem::MAC
+    } else {
+        JavaSystem::LINUX
+    };
+}
+
 fn newest_zulu(packages: Vec<ZuluPackage>, major: u32) -> Option<JavaDownload> {
     let package = packages
         .into_iter()
@@ -1089,6 +1124,21 @@ mod tests {
         assert_eq!(java.url, "https://example/5.zip");
         assert_eq!(java.checksum, Checksum::Sha256("bb".into()));
         assert!(newest_zulu(packages(), 21).is_none());
+    }
+
+    #[test]
+    fn each_system_asks_for_its_own_java() {
+        let here = JavaSystem::HERE;
+        if cfg!(windows) {
+            assert_eq!(here, JavaSystem::WINDOWS);
+        } else if cfg!(target_os = "macos") {
+            assert_eq!((here.adoptium, here.azul), ("mac", "macos"));
+        } else {
+            assert_eq!((here.adoptium, here.azul), ("linux", "linux-glibc"));
+        }
+        // Only Windows gets a `.zip`.
+        assert_eq!(here.archive == "zip", cfg!(windows));
+        assert!(matches!(java_arch(), Ok("x64" | "aarch64")));
     }
 
     /// Installs a real Java from the fallback, whether or not Adoptium works.
