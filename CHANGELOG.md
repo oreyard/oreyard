@@ -5,6 +5,11 @@ style.
 
 ## [Unreleased]
 
+### Fixed
+
+- When Adoptium's download service is down, Java comes from Azul Zulu instead, so new servers can
+  still be made.
+
 ## [0.1.8] - 2026-12-22
 
 For the app; the `oreyard` command works as before.
