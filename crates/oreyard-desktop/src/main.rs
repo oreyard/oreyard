@@ -12,10 +12,12 @@ mod door;
 mod faces;
 mod invite;
 mod logo;
+#[cfg(target_os = "macos")]
+mod mac;
 mod notify;
 mod numbers;
 mod servers;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod single;
 #[cfg(windows)]
 mod terminal;
@@ -30,7 +32,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext, Bounds, Entity, Global, QuitMode, TitlebarOptions, WindowBounds,
+    App, AppContext, Application, Bounds, Entity, Global, QuitMode, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
 use gpui_platform::application;
@@ -52,7 +54,8 @@ struct AppServers(Entity<Servers>);
 impl Global for AppServers {}
 
 /// Whether this desktop shows Oreyard's tray icon: without one, a closed window couldn't
-/// come back, so closing it can't keep servers running.
+/// come back, so closing it can't keep servers running. (A Mac always has one way back: the
+/// Dock.)
 pub struct HasTray(pub bool);
 
 impl Global for HasTray {}
@@ -106,14 +109,16 @@ fn main() -> ExitCode {
     if tray::show_if_open() {
         return ExitCode::SUCCESS;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let door = match single::start() {
         single::Start::First(door) => door,
         single::Start::AlreadyOpen => return ExitCode::SUCCESS,
     };
+    #[cfg(target_os = "macos")]
+    mac::before_start();
     // `Explicit`: closing the window doesn't quit, so servers keep running and the tray icon
     // brings the window back. Quitting goes through `quit`, which stops servers first.
-    application()
+    back_from_the_dock(application())
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
@@ -127,7 +132,7 @@ fn main() -> ExitCode {
             let servers = cx.new(Servers::new);
             cx.set_global(AppServers(servers));
             open_window(cx);
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Some(door) = door {
                 door.listen(sender.clone());
             }
@@ -143,6 +148,9 @@ fn main() -> ExitCode {
                 eprintln!("Couldn't listen for the system's quit signal: {error}");
             }
             let servers = cx.global::<AppServers>().0.clone();
+            // The menus at the top of the screen, and quitting from the Dock.
+            #[cfg(target_os = "macos")]
+            mac::start(sender.clone(), &servers, cx);
             cx.on_app_quit({
                 let servers = servers.clone();
                 move |cx| {
@@ -152,7 +160,7 @@ fn main() -> ExitCode {
             })
             .detach();
             let tray = tray::start(sender, TrayState::of(servers.read(cx)));
-            cx.set_global(HasTray(tray.is_some()));
+            cx.set_global(HasTray(tray.is_some() || cfg!(target_os = "macos")));
             // Keep the tray showing what's on. It's told only when what it shows changed.
             if let Some(tray) = tray {
                 let tray = Rc::new(tray);
@@ -198,13 +206,27 @@ fn main() -> ExitCode {
 /// name. The app itself is always started with nothing there: by the app menu and its
 /// `.desktop` file, a double-click, the Windows installer's "open Oreyard" (also after a
 /// one-click update) and the Linux update's restart. One word is the app's too: a Windows
-/// notification's button clicked after Oreyard has closed starts it with the button's name.
+/// notification's button clicked after Oreyard has closed starts it with the button's name,
+/// and Finder may start a Mac app with a word of its own (`-psn_0_12345`).
 fn is_command(args: &[OsString]) -> bool {
     match args {
         [] | [_] => false,
-        [_, word] => word != notify::LET_IN,
+        [_, word] => word != notify::LET_IN && !(cfg!(target_os = "macos") && from_finder(word)),
         _ => true,
     }
+}
+
+/// The word older macOS adds when Finder opens an app: its "process serial number".
+fn from_finder(word: &OsString) -> bool {
+    word.to_str().is_some_and(|word| word.starts_with("-psn_"))
+}
+
+/// On a Mac, clicking Oreyard in the Dock (or opening it again from Finder) while its window
+/// is closed brings the window back.
+fn back_from_the_dock(app: Application) -> Application {
+    #[cfg(target_os = "macos")]
+    app.on_reopen(show_window);
+    app
 }
 
 /// Whether there's a screen to open the window on: a Wayland or an X11 desktop.
@@ -345,5 +367,10 @@ mod tests {
         assert!(is_command(&args(&["oreyard", ""])));
         assert!(!is_command(&args(&["Oreyard.exe", "let-in"])));
         assert!(is_command(&args(&["oreyard", "let-in", "x"])));
+        let finder = args(&[
+            "/Applications/Oreyard.app/Contents/MacOS/Oreyard",
+            "-psn_0_1234",
+        ]);
+        assert_eq!(is_command(&finder), !cfg!(target_os = "macos"));
     }
 }

@@ -32,10 +32,11 @@ pub enum GameVersion {
 
 impl Launcher {
     /// Looks in the usual places: `~/.minecraft` and `~/.tlauncher` on Linux, the same folders
-    /// in `%APPDATA%` on Windows.
+    /// in `%APPDATA%` on Windows, and `minecraft` and `tlauncher` in
+    /// `~/Library/Application Support` on a Mac.
     pub fn detect() -> Launcher {
-        match base_dir() {
-            Some(base) => Launcher::read(&base.join(".minecraft"), &base.join(".tlauncher")),
+        match launcher_folders() {
+            Some(folders) => Launcher::read(&folders.minecraft, &folders.tlauncher),
             None => Launcher::default(),
         }
     }
@@ -67,21 +68,24 @@ pub(crate) fn saves_folders() -> Vec<PathBuf> {
     let mut games = Vec::new();
     // Folders that hold a game folder each.
     let mut sets = Vec::new();
-    if let Some(base) = base_dir() {
-        let minecraft = base.join(".minecraft");
+    if let Some(LauncherFolders { minecraft, .. }) = launcher_folders() {
         // TLauncher can keep a game folder for each version.
         sets.push(minecraft.join("versions"));
         games.push(minecraft);
     }
     if let Some(home) = dirs::home_dir() {
         sets.push(home.join("curseforge/minecraft/Instances"));
+        if cfg!(target_os = "macos") {
+            sets.push(home.join("Documents/curseforge/minecraft/Instances"));
+        }
         if cfg!(target_os = "linux") {
             let flatpak = home.join(".var/app");
             games.push(flatpak.join("com.mojang.Minecraft/.minecraft"));
             sets.push(flatpak.join("org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"));
         }
     }
-    // `~/.local/share` on Linux, `%APPDATA%` on Windows.
+    // `~/.local/share` on Linux, `%APPDATA%` on Windows, `~/Library/Application Support` on a
+    // Mac.
     if let Some(data) = dirs::data_dir() {
         sets.push(data.join("PrismLauncher/instances"));
         sets.push(data.join("ModrinthApp/profiles"));
@@ -99,15 +103,35 @@ pub(crate) fn saves_folders() -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(windows)]
-fn base_dir() -> Option<PathBuf> {
-    // `%APPDATA%` (the "Roaming" folder).
-    dirs::config_dir()
+/// The game folder of the official launcher and TLauncher, and TLauncher's own folder.
+struct LauncherFolders {
+    minecraft: PathBuf,
+    tlauncher: PathBuf,
 }
 
-#[cfg(not(windows))]
-fn base_dir() -> Option<PathBuf> {
-    dirs::home_dir()
+impl LauncherFolders {
+    /// The folders in `base`: hidden ones (`.minecraft`), except on a Mac (`minecraft`).
+    fn in_folder(base: &Path, mac: bool) -> LauncherFolders {
+        let dot = if mac { "" } else { "." };
+        LauncherFolders {
+            minecraft: base.join(format!("{dot}minecraft")),
+            tlauncher: base.join(format!("{dot}tlauncher")),
+        }
+    }
+}
+
+/// Where the launchers keep their folders on this PC: the home folder on Linux, `%APPDATA%`
+/// (the "Roaming" folder) on Windows, and `~/Library/Application Support` on a Mac.
+fn launcher_folders() -> Option<LauncherFolders> {
+    let mac = cfg!(target_os = "macos");
+    let base = if cfg!(windows) {
+        dirs::config_dir()
+    } else if mac {
+        dirs::data_dir()
+    } else {
+        dirs::home_dir()
+    };
+    Some(LauncherFolders::in_folder(&base?, mac))
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -227,6 +251,19 @@ mod tests {
     fn write(path: PathBuf, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn a_mac_keeps_them_without_a_dot() {
+        let base = Path::new("/home/someone");
+        let folders = LauncherFolders::in_folder(base, false);
+        assert_eq!(folders.minecraft, base.join(".minecraft"));
+        assert_eq!(folders.tlauncher, base.join(".tlauncher"));
+
+        let base = Path::new("/Users/someone/Library/Application Support");
+        let folders = LauncherFolders::in_folder(base, true);
+        assert_eq!(folders.minecraft, base.join("minecraft"));
+        assert_eq!(folders.tlauncher, base.join("tlauncher"));
     }
 
     #[test]

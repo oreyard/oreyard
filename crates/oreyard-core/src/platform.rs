@@ -1,5 +1,5 @@
-//! What differs between Linux and Windows: starting programs, asking about running ones, and
-//! moving files.
+//! What differs between Linux, Windows and macOS: starting programs, asking about running
+//! ones, and moving files.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -35,8 +35,9 @@ pub(crate) fn away_from_ctrl_c(command: &mut Command) {
 }
 
 /// Options every server's Java gets. On Windows, Java would otherwise write (and read) its
-/// console in the PC's old character set, which breaks names and chat in most languages.
-/// The `sun.` ones are the same thing for Java 8 to 18.
+/// console in the PC's old character set, which breaks names and chat in most languages. A Mac
+/// app opened from the Dock has no language setting for Java to go by, which does the same up
+/// to Java 17. The `sun.` ones are the same thing for Java 8 to 18.
 pub(crate) const JAVA_OPTIONS: &[&str] = if cfg!(windows) {
     &[
         "-Dfile.encoding=UTF-8",
@@ -45,6 +46,17 @@ pub(crate) const JAVA_OPTIONS: &[&str] = if cfg!(windows) {
         "-Dstderr.encoding=UTF-8",
         "-Dsun.stdout.encoding=UTF-8",
         "-Dsun.stderr.encoding=UTF-8",
+    ]
+} else if cfg!(target_os = "macos") {
+    &[
+        "-Dfile.encoding=UTF-8",
+        "-Dstdin.encoding=UTF-8",
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
+        "-Dsun.stdout.encoding=UTF-8",
+        "-Dsun.stderr.encoding=UTF-8",
+        // A plugin that draws pictures would otherwise put a Java icon in the Dock.
+        "-Djava.awt.headless=true",
     ]
 } else {
     &[]
@@ -138,8 +150,27 @@ pub(crate) fn is_locked(file: &Path) -> bool {
     fs::read(file).is_err_and(|error| error.raw_os_error() == Some(ERROR_LOCK_VIOLATION))
 }
 
+/// Does another program hold this file locked? (Minecraft locks `session.lock` in the world it
+/// has open, the way Java locks files: with `fcntl`.)
+#[cfg(target_os = "macos")]
+pub(crate) fn is_locked(file: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+
+    let Ok(file) = fs::File::open(file) else {
+        return false;
+    };
+    // Asks whether the whole file could be locked for writing. If not, the answer says by what.
+    // SAFETY: `flock` is plain numbers, so all zeros is a valid one, and `fcntl` gets an open
+    // file and a pointer to it that lives for the whole call.
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK;
+    lock.l_whence = libc::SEEK_SET as libc::c_short;
+    let asked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
+    asked == 0 && lock.l_type != libc::F_UNLCK
+}
+
 /// Not known on other systems.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub(crate) fn is_locked(_file: &Path) -> bool {
     false
 }

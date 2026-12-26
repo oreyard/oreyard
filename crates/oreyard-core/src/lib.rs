@@ -82,9 +82,10 @@ pub struct Oreyard {
 
 impl Oreyard {
     /// Uses `$OREYARD_HOME` if it is set (handy for trying things out),
-    /// otherwise the system's data folder: `~/.local/share/oreyard` on Linux, and
+    /// otherwise the system's data folder: `~/.local/share/oreyard` on Linux,
     /// `%LOCALAPPDATA%\oreyard` on Windows (the folder that stays on this PC, because worlds
-    /// are too big to be synced between PCs).
+    /// are too big to be synced between PCs), and `~/Library/Application Support/oreyard` on
+    /// a Mac.
     pub fn from_env() -> Result<Oreyard> {
         if let Some(home) = std::env::var_os("OREYARD_HOME") {
             return Ok(Oreyard::at(home));

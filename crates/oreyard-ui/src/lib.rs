@@ -52,6 +52,11 @@ pub use field::Field;
 pub use icon::{Icon, IconName};
 pub use icon_tile::IconTile;
 pub use input::{InputEvent, InputKey, TextInput};
+
+/// What a text field does with the clipboard, for an app's Edit menu (macOS has one).
+pub mod edit {
+    pub use crate::input::{Copy, Cut, Paste, SelectAll};
+}
 pub use label::{section_label, status_dot};
 pub use link::Link;
 pub use menu_item::{Menu, MenuItem};

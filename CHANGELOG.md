@@ -5,6 +5,14 @@ style.
 
 ## [Unreleased]
 
+### Added
+
+- macOS 11 or newer, on Apple's chips and on Intel Macs: a `.dmg` to drag Oreyard to Applications.
+  It has Oreyard's icon in the menu bar, notifications, the Mac's menus and keys, and a Quit (also
+  from the Dock, or when the Mac shuts down) that stops your worlds safely first. It isn't signed by
+  Apple yet, so the first time it needs Open Anyway in System Settings → Privacy & Security. A new
+  version opens its release page instead of updating in one click.
+
 ## [0.1.10] - 2026-12-26
 
 ### Added
