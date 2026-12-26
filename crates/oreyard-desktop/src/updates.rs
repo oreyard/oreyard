@@ -106,8 +106,12 @@ fn running_appimage() -> Option<PathBuf> {
 
 /// Where the new version's file goes, if this Oreyard can update itself: Windows' installer
 /// in the temporary folder, an AppImage next to the one that's running. `None` when it can't
-/// (the release has no checked file for this PC, or Oreyard wasn't installed from one).
+/// (the release has no checked file for this PC, or Oreyard wasn't installed from one, or
+/// it's a Mac: there the button opens the release page, for now).
 fn place_for(file: &UpdateFile) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
     if cfg!(windows) {
         return Some(std::env::temp_dir().join(WINDOWS_FOLDER).join(&file.name));
     }
