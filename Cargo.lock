@@ -4517,7 +4517,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oreyard"
+name = "oreyard-cli"
 version = "0.1.9"
 dependencies = [
  "anyhow",

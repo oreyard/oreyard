@@ -1,5 +1,10 @@
 //! The `oreyard` command: a thin layer over `oreyard-core`.
+//!
+//! There is no separate program for it: the Oreyard app is the command too. Started with words
+//! after its name (`oreyard list`, `oreyard --help`), the app hands them to [`run`] and ends,
+//! without opening a window.
 
+use std::ffi::OsString;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::thread;
@@ -28,9 +33,12 @@ macro_rules! out {
     }};
 }
 
+// `bin_name`: help and errors say `oreyard`, whatever the program file is called
+// (`oreyard-desktop`, `Oreyard.exe` or an AppImage). The `///` line below is the help's first line.
+
 /// Create, run and manage Minecraft servers.
 #[derive(Parser)]
-#[command(name = "oreyard", version)]
+#[command(name = "oreyard", bin_name = "oreyard", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -254,8 +262,15 @@ impl From<KindArg> for ServerKind {
     }
 }
 
-fn main() -> ExitCode {
-    let cli = Cli::parse();
+/// Runs the command `args` ask for, the program's own name first (as `std::env::args_os()`
+/// gives them), and says how it went. Help, `--version` and wrong words print what they need
+/// to and end the program, with exit code 0 or 2, like any command.
+pub fn run<I, T>(args: I) -> ExitCode
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let cli = Cli::parse_from(args);
 
     let result = match cli.command {
         Command::List => list(),
@@ -276,7 +291,7 @@ fn main() -> ExitCode {
             },
             accept_eula,
         ),
-        Command::Run { name } => run(&name),
+        Command::Run { name } => run_server(&name),
         Command::Backup { name } => backup(&name),
         Command::Restore { name, backup, yes } => restore(&name, backup.as_deref(), yes),
         Command::Delete {
@@ -418,7 +433,7 @@ fn new(
     Ok(())
 }
 
-fn run(name: &str) -> Result<()> {
+fn run_server(name: &str) -> Result<()> {
     let oreyard = Oreyard::from_env()?;
     let server = oreyard.server(name)?;
     if let Some(pid) = oreyard.running_pid(name) {
@@ -1189,4 +1204,39 @@ fn print_table(servers: &[Server]) {
 /// The width of a column: its longest value, but never narrower than its heading.
 fn column_width(heading: &str, lengths: impl Iterator<Item = usize>) -> usize {
     lengths.max().unwrap_or(0).max(heading.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn the_commands_are_well_formed() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn help_names_the_command_oreyard_whatever_the_file_is_called() {
+        let error = Cli::try_parse_from(["/opt/Oreyard-0.2.0-x86_64.AppImage", "--help"])
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help = error.to_string();
+        assert!(help.contains("Usage: oreyard <COMMAND>"), "{help}");
+        assert!(!help.contains("AppImage"), "{help}");
+    }
+
+    #[test]
+    fn words_become_commands() {
+        let cli =
+            Cli::try_parse_from(["Oreyard.exe", "mods", "add", "survival", "sodium"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Mods {
+                action: ModsCommand::Add { name, r#mod, datapack: false }
+            } if name == "survival" && r#mod == "sodium"
+        ));
+    }
 }

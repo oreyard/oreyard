@@ -1,5 +1,6 @@
 [package]
-name = "oreyard"
+name = "oreyard-cli"
+description = "The oreyard command, which the Oreyard app runs when it's given words after its name"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

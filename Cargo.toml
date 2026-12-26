@@ -15,6 +15,7 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/oreyard/oreyard"
 
 [workspace.dependencies]
+oreyard-cli = { path = "crates/oreyard-cli" }
 oreyard-land = { path = "crates/oreyard-land" }
 oreyard-ui = { path = "crates/oreyard-ui" }
 oreyard-core = { path = "crates/oreyard-core" }
@@ -57,10 +58,6 @@ winresource = "0.1"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
-
-# The `oreyard` command is one small file to download: leave out its symbols too.
-[profile.release.package.oreyard]
-strip = true
 
 # GPUI is far too slow without optimisation, so the libraries are optimised even in debug
 # builds; our own code stays quick to compile.
