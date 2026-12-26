@@ -6,7 +6,7 @@ mod appkit;
 
 use async_channel::Sender;
 use gpui::{
-    App, Context, Entity, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window,
+    App, AsyncApp, Context, Entity, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window,
     WindowAppearance, actions,
 };
 use oreyard_ui::{Theme, edit};
@@ -103,7 +103,13 @@ pub fn start(actions: Sender<AppAction>, servers: &Entity<Servers>, cx: &mut App
 /// Every world has stopped and saved: quit. If macOS asked first (the Dock's Quit, logging
 /// out), it's waiting for this answer.
 pub fn quit(cx: &App) {
-    if !appkit::quit_after_waiting() {
+    if appkit::macos_is_waiting() {
+        // The yes ends the app straight away, and GPUI's goodbye needs the app, which this
+        // update still holds. So it's said just after, from the app's own queue.
+        cx.spawn(async |_: &mut AsyncApp| appkit::say_yes())
+            .detach();
+    } else {
+        appkit::set_done();
         cx.quit();
     }
 }

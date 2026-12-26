@@ -66,20 +66,25 @@ pub fn set_busy(busy: bool) {
     BUSY.store(busy, Ordering::Relaxed);
 }
 
-/// Every world is saved. `true` if macOS was waiting for that and has now been told yes;
-/// `false` if the app should quit by itself.
-pub fn quit_after_waiting() -> bool {
-    if WAITING.load(Ordering::Relaxed) {
-        // SAFETY: on the main thread (the app's own), to the one app object, with a plain
-        // yes. That's what AppKit asks for after "wait".
-        unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::YES];
-        }
-        true
-    } else {
-        DONE.store(true, Ordering::Relaxed);
-        false
+/// Whether macOS asked "may I quit?" and is waiting for the yes.
+pub fn macos_is_waiting() -> bool {
+    WAITING.load(Ordering::Relaxed)
+}
+
+/// Oreyard has stopped everything: the next "may I quit?" is a yes.
+pub fn set_done() {
+    DONE.store(true, Ordering::Relaxed);
+}
+
+/// Tells the waiting macOS yes. macOS then ends the app at once, running GPUI's own goodbye,
+/// which needs the app free: so call this outside any update of the app.
+pub fn say_yes() {
+    set_done();
+    // SAFETY: on the main thread (the app's own), to the one app object, with a plain
+    // yes. That's what AppKit asks for after "wait".
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::YES];
     }
 }
 
