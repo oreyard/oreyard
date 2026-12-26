@@ -5,6 +5,11 @@ style.
 
 ## [Unreleased]
 
+### Added
+
+- Linux: a `.deb` (Ubuntu, Debian, Linux Mint, Pop!_OS) and an `.rpm` (Fedora, openSUSE) next to
+  the AppImage. Both put Oreyard in your app menu and the `oreyard` command on your `PATH`.
+
 ### Changed
 
 - The app is now also the `oreyard` command, with no separate download: type `oreyard --help`

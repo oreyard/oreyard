@@ -76,8 +76,12 @@ jobs:
             echo "Windows: download the \`Setup.exe\` below and double-click it. If Windows says it"
             echo "protected your PC, click More info → Run anyway."
             echo
-            echo "Linux: download the \`.AppImage\` below, allow it to run (right-click → Properties →"
-            echo "Executable), and double-click it."
+            echo "Ubuntu, Debian, Linux Mint, Pop!_OS: download the \`.deb\` below and open it."
+            echo
+            echo "Fedora, openSUSE: download the \`.rpm\` below and open it."
+            echo
+            echo "Any other Linux: download the \`.AppImage\` below, allow it to run (right-click →"
+            echo "Properties → Executable), and double-click it."
             echo
             echo "Oreyard is also the \`oreyard\` command in a terminal, with nothing else to install:"
             echo "[how to use it](https://github.com/oreyard/oreyard#the-oreyard-command)."

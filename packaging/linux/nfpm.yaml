@@ -1,0 +1,69 @@
+# The .deb and .rpm, made by nfpm (packaging/linux/packages.sh) from the same files as the AppImage.
+# packages.sh fills in BINARY (the built program), VERSION and REPO (this repo's top folder).
+name: oreyard
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: none
+release: 1
+section: games
+priority: optional
+maintainer: Oreyard <https://github.com/oreyard/oreyard/issues>
+vendor: Oreyard
+homepage: https://oreyard.suraniharsh.com
+license: GPL-3.0-or-later
+description: |
+  Play Minecraft with your friends on a server on your own PC, free.
+  Oreyard makes a Minecraft Java server, gets Java for it, keeps backups, lets friends join from
+  anywhere, and adds mods, plugins and shaders. The same program is the `oreyard` command.
+
+contents:
+  - src: ${BINARY}
+    dst: /usr/bin/oreyard-desktop
+    file_info: { mode: 0755 }
+  # `oreyard --help`: the app is also the command.
+  - src: oreyard-desktop
+    dst: /usr/bin/oreyard
+    type: symlink
+  - src: ${REPO}/packaging/linux/oreyard-desktop.desktop
+    dst: /usr/share/applications/oreyard-desktop.desktop
+  - src: ${REPO}/crates/oreyard-desktop/assets/logo/oreyard-32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/oreyard-desktop.png
+  - src: ${REPO}/crates/oreyard-desktop/assets/logo/oreyard-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/oreyard-desktop.png
+  - src: ${REPO}/crates/oreyard-desktop/assets/logo/oreyard-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/oreyard-desktop.png
+  - src: ${REPO}/crates/oreyard-desktop/assets/logo/oreyard-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/oreyard-desktop.png
+  - src: ${REPO}/LICENSE
+    dst: /usr/share/doc/oreyard/LICENSE
+  - src: ${REPO}/THIRD-PARTY-LICENSES.txt
+    dst: /usr/share/doc/oreyard/THIRD-PARTY-LICENSES.txt
+
+overrides:
+  # Ubuntu 22.04 and newer, Debian 12 and newer (glibc 2.35). Graphics go through Vulkan.
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libxcb1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libvulkan1
+      - libwayland-client0
+      - libfontconfig1
+      - libdbus-1-3
+    recommends:
+      - mesa-vulkan-drivers
+  # By library rather than package name, so the same file installs on Fedora and openSUSE.
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_2.35)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libvulkan.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libdbus-1.so.3()(64bit)

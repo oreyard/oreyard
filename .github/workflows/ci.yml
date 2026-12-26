@@ -95,6 +95,19 @@ jobs:
       - name: open it on Ubuntu, Debian, Fedora and Arch
         run: packaging/linux/check-appimage.sh dist/*.AppImage
 
+      # The same files as a .deb and an .rpm. A build that isn't a release is <version>+git<commit>.
+      - name: make the .deb and .rpm
+        run: |
+          set -eu
+          case "$GITHUB_REF" in
+            refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;;
+            *) version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)+git${GITHUB_SHA:0:7}" ;;
+          esac
+          packaging/linux/packages.sh target/release/oreyard-desktop "$version" dist
+
+      - name: install them on Ubuntu, Debian, Fedora and openSUSE
+        run: packaging/linux/check-packages.sh dist/*.deb dist/*.rpm
+
       - uses: actions/upload-artifact@v4
         with:
           name: appimage
