@@ -203,6 +203,29 @@ mod tests {
     }
 
     #[test]
+    fn the_commands_files_are_never_picked() {
+        // The `oreyard` command is released next to the app, and listed before it.
+        let sum = format!("sha256:{SHA}");
+        let all = format!(
+            "{},{},{},{},{}",
+            asset("oreyard-v0.2.0-linux-x86_64.tar.gz", &sum),
+            asset("oreyard-v0.2.0-windows-x86_64.zip", &sum),
+            asset("Oreyard-0.2.0-Setup.exe", &sum),
+            asset("Oreyard-0.2.0-x86_64.AppImage", &sum),
+            asset("SHA256SUMS", &sum),
+        );
+        let file = |installer| {
+            newest(release_with(&all), "0.1.0", installer)
+                .unwrap()
+                .file
+                .unwrap()
+                .name
+        };
+        assert_eq!(file(Installer::Windows), "Oreyard-0.2.0-Setup.exe");
+        assert_eq!(file(Installer::AppImage), "Oreyard-0.2.0-x86_64.AppImage");
+    }
+
+    #[test]
     fn no_file_without_githubs_checksum() {
         let file = |assets: &str| {
             newest(release_with(assets), "0.1.0", Installer::AppImage)
