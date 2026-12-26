@@ -17,6 +17,8 @@ mod servers;
 #[cfg(target_os = "linux")]
 mod single;
 #[cfg(windows)]
+mod terminal;
+#[cfg(windows)]
 mod title_bar;
 mod tray;
 mod updates;
@@ -84,6 +86,8 @@ fn main() -> ExitCode {
     // window, tray, single-instance door, desktop entry or update check).
     let args: Vec<OsString> = std::env::args_os().collect();
     if is_command(&args) {
+        #[cfg(windows)]
+        terminal::attach();
         return oreyard_cli::run(args);
     }
     // Opened a second time: the Oreyard that's already there shows its window instead.
