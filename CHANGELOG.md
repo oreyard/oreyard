@@ -5,6 +5,22 @@ style.
 
 ## [Unreleased]
 
+### Added
+
+- Mods. A new world can be Fabric, next to Paper and Vanilla, and a Vanilla world can change to
+  Fabric while it's off. Its Mods page finds mods on Modrinth, by name or by kind, and puts them in
+  with the mods they need; it keeps them up to date and takes them out again. A backup is made
+  first, and a world that's on restarts for a moment.
+- Pack for friends: one file with the mods your friends need, for the Modrinth App or Prism
+  Launcher. The invite says the world has mods, and its page lets friends without a bought
+  Minecraft download them as a .zip instead.
+- Shaders, for any world: pick one, and it goes in the friends' pack with Iris and Sodium, turned
+  on. The server doesn't change.
+- Plugins: a Paper world's page is Plugins, and works the same way. Friends need nothing for them.
+- Data packs, for any world, and a resource pack that Minecraft offers your friends when they join
+  (they download it from Modrinth themselves). A Vanilla world's page is Data packs. Resource packs
+  that only work with mods aren't offered.
+
 ## [0.1.8] - 2026-12-22
 
 ### Added
