@@ -127,9 +127,18 @@ Get the newest version from [the website](https://oreyard.suraniharsh.com/downlo
   yet, so it may say it protected your PC: click More info → Run anyway. The first time a server
   starts, its firewall asks about Java ("OpenJDK Platform binary"): click Allow, or friends on your
   Wi-Fi can't join.
-- **Linux:** download the `.AppImage`, allow it to run (right-click → Properties → Executable), and
-  double-click it. It's one file for 64-bit Linux, and needs a graphics driver with Vulkan. On its
-  first start it adds itself to your app menu.
+- **Ubuntu, Debian, Linux Mint, Pop!_OS:** download the `.deb` and open it, or in a terminal
+  `sudo apt install ./Oreyard-<version>-amd64.deb`.
+- **Fedora, openSUSE:** download the `.rpm` and open it, or in a terminal
+  `sudo dnf install ./Oreyard-<version>-x86_64.rpm` (on openSUSE:
+  `sudo zypper install --allow-unsigned-rpm ./Oreyard-<version>-x86_64.rpm`).
+- **Any other Linux:** download the `.AppImage`, allow it to run (right-click → Properties →
+  Executable), and double-click it. It's one file for 64-bit Linux; on its first start it adds itself
+  to your app menu.
+
+On Linux, Oreyard needs a graphics driver with Vulkan, and Ubuntu 22.04, Debian 12, Fedora 36 or
+newer (glibc 2.35). A new version shows a button in the app; with the `.deb` or `.rpm`, it opens the
+release page to download the new package.
 
 ## The `oreyard` command
 
@@ -141,7 +150,8 @@ them safely, backs them up and puts in mods, plugins and data packs.
 - **Windows:** the installer adds it. Open a new Command Prompt or PowerShell after installing (one
   that was already open doesn't know it yet) and type `oreyard --help`. (`oreyard` on its own
   opens the app.)
-- **Linux:** it appears in `~/.local/bin` once you've opened the AppImage. That folder has to be on
+- **Linux, with the `.deb` or `.rpm`:** it's there as soon as Oreyard is installed.
+- **Linux, with the AppImage:** it appears in `~/.local/bin` once you've opened the AppImage. That folder has to be on
   your `PATH`: `command -v oreyard` shows where the command is, and shows nothing if your terminal
   can't find it. Then sign out and back in (many Linux systems add the folder at sign-in), or add
   `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc`. You can also give the AppImage the
@@ -214,8 +224,8 @@ Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 - `crates/oreyard-land`: paints the pixel land, as plain pictures.
 - `crates/oreyard-ui`: Oreyard's own components (buttons, cards, text boxes, switches, the console),
   drawn with GPUI and themed in one place.
-- `packaging/`: what's needed to install the app: the Linux AppImage, and the Windows installer,
-  which also puts the `oreyard` command on the `PATH`.
+- `packaging/`: what's needed to install the app: the Linux AppImage, `.deb` and `.rpm`, and the
+  Windows installer, which also puts the `oreyard` command on the `PATH`.
 
 ```sh
 cargo test
