@@ -7,8 +7,8 @@ style.
 
 ### Changed
 
-- The app is now also the `oreyard` command, with no separate download: type `oreyard` in a
-  terminal. On Windows the installer adds it; on Linux it appears in `~/.local/bin` once the
+- The app is now also the `oreyard` command, with no separate download: type `oreyard --help`
+  in a terminal. On Windows the installer adds it; on Linux it appears in `~/.local/bin` once the
   AppImage has been opened. The command's own downloads stay on
   [oreyard-core's releases](https://github.com/oreyard/oreyard-core/releases), up to 0.1.9; its
   history until then is in

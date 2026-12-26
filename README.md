@@ -139,7 +139,8 @@ terminal instead of opening a window. It makes servers, runs them with their liv
 them safely, backs them up and puts in mods, plugins and data packs.
 
 - **Windows:** the installer adds it. Open a new Command Prompt or PowerShell after installing (one
-  that was already open doesn't know it yet) and type `oreyard`.
+  that was already open doesn't know it yet) and type `oreyard --help`. (`oreyard` on its own
+  opens the app.)
 - **Linux:** it appears in `~/.local/bin` once you've opened the AppImage. That folder has to be on
   your `PATH`: `command -v oreyard` shows where the command is, and shows nothing if your terminal
   can't find it. Then sign out and back in (many Linux systems add the folder at sign-in), or add
