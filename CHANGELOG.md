@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-26
+
 ### Added
 
 - Fabric servers: `oreyard new --type fabric`, with Mojang's server and Fabric's libraries, all
