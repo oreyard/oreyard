@@ -10,6 +10,10 @@ use gpui::App;
 use crate::AppAction;
 use crate::views::Page;
 
+/// The "Add as friend" button's name. On Windows, clicking it after Oreyard has closed may
+/// start Oreyard with this word after its name, which must open the app, not the command.
+pub const LET_IN: &str = "let-in";
+
 /// Where clicks on a notification go: the app's own channel, set once at start.
 static ACTIONS: OnceLock<Sender<AppAction>> = OnceLock::new();
 
@@ -71,7 +75,7 @@ pub fn show(notice: Notice, _cx: &mut App) {
             // A click on the notification itself.
             .action("default", "Open");
         if notice.let_in {
-            notification.action("let-in", "Add as friend");
+            notification.action(LET_IN, "Add as friend");
         }
         let Ok(handle) = notification.show() else {
             return; // No notification service on this desktop: nothing to do.
@@ -82,7 +86,7 @@ pub fn show(notice: Notice, _cx: &mut App) {
             };
             let action = match action {
                 "default" => Some(notice.open()),
-                "let-in" => notice.add_friend(),
+                LET_IN => notice.add_friend(),
                 _ => None,
             };
             if let Some(action) = action {
@@ -111,7 +115,7 @@ fn listen(cx: &mut App) {
             return;
         };
         let action = match response.action_id.as_deref() {
-            Some("let-in") => notice.add_friend(),
+            Some(LET_IN) => notice.add_friend(),
             _ => Some(notice.open()),
         };
         if let (Some(actions), Some(action)) = (ACTIONS.get(), action) {
@@ -131,7 +135,7 @@ pub fn show(notice: Notice, cx: &mut App) {
         body: notice.body.clone().into(),
         actions: if notice.let_in {
             vec![gpui::SystemNotificationAction {
-                id: "let-in".into(),
+                id: LET_IN.into(),
                 label: "Add as friend".into(),
             }]
         } else {

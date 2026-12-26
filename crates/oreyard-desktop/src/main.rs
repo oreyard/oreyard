@@ -196,9 +196,14 @@ fn main() -> ExitCode {
 /// Whether the program was started as the `oreyard` command: with anything at all after its
 /// name. The app itself is always started with nothing there: by the app menu and its
 /// `.desktop` file, a double-click, the Windows installer's "open Oreyard" (also after a
-/// one-click update) and the Linux update's restart.
+/// one-click update) and the Linux update's restart. One word is the app's too: a Windows
+/// notification's button clicked after Oreyard has closed starts it with the button's name.
 fn is_command(args: &[OsString]) -> bool {
-    args.len() > 1
+    match args {
+        [] | [_] => false,
+        [_, word] => word != notify::LET_IN,
+        _ => true,
+    }
 }
 
 /// Whether there's a screen to open the window on: a Wayland or an X11 desktop.
@@ -337,5 +342,7 @@ mod tests {
         assert!(is_command(&args(&["oreyard", "list"])));
         assert!(is_command(&args(&["Oreyard.exe", "--version"])));
         assert!(is_command(&args(&["oreyard", ""])));
+        assert!(!is_command(&args(&["Oreyard.exe", "let-in"])));
+        assert!(is_command(&args(&["oreyard", "let-in", "x"])));
     }
 }
