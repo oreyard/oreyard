@@ -392,6 +392,14 @@ impl Shell {
         false
     }
 
+    /// Closes the window the way its close button does: Cmd+W on a Mac.
+    #[cfg(target_os = "macos")]
+    pub fn close_window(&mut self, window: &mut Window, cx: &mut Context<Shell>) {
+        if self.should_close(window, cx) {
+            window.remove_window();
+        }
+    }
+
     /// The question when closing the window while a server runs.
     fn closing_question(&self, theme: &Theme, cx: &mut Context<Shell>) -> impl IntoElement {
         let servers = self.servers.read(cx);
@@ -414,13 +422,18 @@ impl Shell {
             shell.closing = false;
             cx.notify();
         };
-        let keep = Button::new("close-keep", "Keep on in the tray").on_click(cx.listener(
-            |shell, _e, window, cx| {
+        // A Mac brings the window back from the Dock, or the icon in the menu bar.
+        let keep_words = if cfg!(target_os = "macos") {
+            "Keep running"
+        } else {
+            "Keep on in the tray"
+        };
+        let keep =
+            Button::new("close-keep", keep_words).on_click(cx.listener(|shell, _e, window, cx| {
                 shell.closing = false;
                 window.remove_window();
                 cx.notify();
-            },
-        ));
+            }));
         let buttons = div()
             .flex()
             .justify_end()
