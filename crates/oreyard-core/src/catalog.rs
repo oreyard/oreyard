@@ -725,8 +725,6 @@ fn newest_stable(builds: Vec<PaperBuild>) -> Option<PaperBuild> {
     builds.into_iter().find(|b| b.channel == "STABLE")
 }
 
-/// Azul lists its newest security release next to the one before: the higher version is the one
-/// with the fixes.
 /// How Adoptium and Azul name this computer's processor.
 fn java_arch() -> Result<&'static str> {
     match std::env::consts::ARCH {
@@ -772,6 +770,8 @@ impl JavaSystem {
     };
 }
 
+/// Azul lists its newest security release next to the one before: the higher version is the one
+/// with the fixes.
 fn newest_zulu(packages: Vec<ZuluPackage>, major: u32) -> Option<JavaDownload> {
     let package = packages
         .into_iter()
