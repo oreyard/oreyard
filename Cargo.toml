@@ -57,6 +57,8 @@ windows = { version = "0.61", features = [
 ] }
 # Puts the icon in the Windows program.
 winresource = "0.1"
+# The icon in the Mac's menu bar; the same Apple libraries GPUI uses.
+tray-icon = { version = "0.29", default-features = false }
 
 [profile.release]
 lto = "thin"
