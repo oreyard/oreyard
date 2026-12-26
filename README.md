@@ -20,7 +20,8 @@ is ready, with your friends on the list.
 It is written in Rust with [GPUI](https://www.gpui.rs), on top of Oreyard Core, the part that does
 the work, which lives in [`crates/oreyard-core`](crates/oreyard-core) of this repo.
 
-> **Status: early.** For Linux and Windows, Java Edition only (Paper, Vanilla and Fabric).
+> **Status: early.** For Linux, Windows and macOS (the newest: tell us how it goes), Java Edition
+> only (Paper, Vanilla and Fabric).
 
 <p align="center"><img src="docs/home.png" alt="Oreyard: your world, with friends round the fire" width="860"></p>
 
@@ -135,6 +136,12 @@ Get the newest version from [the website](https://oreyard.suraniharsh.com/downlo
 - **Any other Linux:** download the `.AppImage`, allow it to run (right-click → Properties →
   Executable), and double-click it. It's one file for 64-bit Linux; on its first start it adds itself
   to your app menu.
+- **macOS 11 or newer** (Apple's chips and Intel): download the `.dmg`, open it and drag Oreyard to
+  Applications. Oreyard isn't signed by Apple yet, so the first time you open it macOS says it can't
+  check it: close that message, then go to System Settings → Privacy & Security, scroll down to
+  Oreyard and click Open Anyway. If the Mac's firewall is on, it asks about Java the first time a
+  server starts: allow it, or friends on your Wi-Fi can't join. A new version shows a button in the
+  app that opens the release page.
 
 On Linux, Oreyard needs a graphics driver with Vulkan, and Ubuntu 22.04, Debian 12, Fedora 36 or
 newer (glibc 2.35). A new version shows a button in the app; with the `.deb` or `.rpm`, it opens the
@@ -151,6 +158,9 @@ them safely, backs them up and puts in mods, plugins and data packs.
   that was already open doesn't know it yet) and type `oreyard --help`. (`oreyard` on its own
   opens the app.)
 - **Linux, with the `.deb` or `.rpm`:** it's there as soon as Oreyard is installed.
+- **macOS:** it's the program inside the app: `/Applications/Oreyard.app/Contents/MacOS/Oreyard --help`.
+  To type just `oreyard`, link it once:
+  `sudo mkdir -p /usr/local/bin && sudo ln -s /Applications/Oreyard.app/Contents/MacOS/Oreyard /usr/local/bin/oreyard`.
 - **Linux, with the AppImage:** it appears in `~/.local/bin` once you've opened the AppImage. That folder has to be on
   your `PATH`: `command -v oreyard` shows where the command is, and shows nothing if your terminal
   can't find it. Then sign out and back in (many Linux systems add the folder at sign-in), or add
@@ -185,6 +195,10 @@ sudo apt install build-essential pkg-config cmake libfontconfig1-dev libfreetype
 
 It runs on Wayland and on X11.
 
+On a Mac you need Xcode from the App Store (the Command Line Tools alone aren't enough: GPUI builds
+its Metal shaders with it). With Xcode 26 or newer, also run
+`xcodebuild -downloadComponent MetalToolchain` once.
+
 ```sh
 git clone https://github.com/oreyard/oreyard.git
 cd oreyard
@@ -209,8 +223,10 @@ servers made with one show up in the other:
 └── stats.json        the numbers it has sent
 ```
 
-On Windows, the folder is `%LOCALAPPDATA%\oreyard`. A copy of `stats.json` is in `~/.config/oreyard`
-(`%APPDATA%\oreyard` on Windows), so that nobody is counted twice.
+On Windows, the folder is `%LOCALAPPDATA%\oreyard`, and on a Mac
+`~/Library/Application Support/oreyard`. A copy of `stats.json` is in `~/.config/oreyard`
+(`%APPDATA%\oreyard` on Windows, `~/Library/Preferences/oreyard` on a Mac), so that nobody is counted
+twice.
 
 Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 
@@ -224,8 +240,8 @@ Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 - `crates/oreyard-land`: paints the pixel land, as plain pictures.
 - `crates/oreyard-ui`: Oreyard's own components (buttons, cards, text boxes, switches, the console),
   drawn with GPUI and themed in one place.
-- `packaging/`: what's needed to install the app: the Linux AppImage, `.deb` and `.rpm`, and the
-  Windows installer, which also puts the `oreyard` command on the `PATH`.
+- `packaging/`: what's needed to install the app: the Linux AppImage, `.deb` and `.rpm`, the
+  Windows installer, which also puts the `oreyard` command on the `PATH`, and the Mac's `.dmg`.
 
 ```sh
 cargo test
