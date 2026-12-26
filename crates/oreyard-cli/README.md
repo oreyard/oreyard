@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../docs/oreyard-logo-dark-bg.svg">
-    <img src="../../docs/oreyard-logo-light-bg.svg" alt="Oreyard" width="320">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/oreyard/oreyard/main/docs/oreyard-logo-dark-bg.svg">
+    <img src="https://raw.githubusercontent.com/oreyard/oreyard/main/docs/oreyard-logo-light-bg.svg" alt="Oreyard" width="320">
   </picture>
 </p>
 
@@ -20,7 +20,7 @@ data packs and shaders from Modrinth.
 
 This folder is the `oreyard` command, written in Rust. It is part of the
 [Oreyard](https://github.com/oreyard/oreyard) repository, next to the app and to Oreyard Core
-([`crates/oreyard-core`](../oreyard-core)), the part that does the work for both. Until 0.1.9 the
+([`crates/oreyard-core`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-core)), the part that does the work for both. Until 0.1.9 the
 core and the command had their own repository, `oreyard/oreyard-core`. Looking for the app, with
 windows and buttons? [Get Oreyard](https://github.com/oreyard/oreyard).
 
@@ -196,11 +196,11 @@ if there is one (`$JAVA_HOME`, your `PATH` or `/usr/lib/jvm`), and otherwise dow
 
 The command is two of the crates in this repository's Cargo workspace:
 
-- [`crates/oreyard-core`](../oreyard-core): the library with all the logic, shared with the app:
+- [`crates/oreyard-core`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-core): the library with all the logic, shared with the app:
   downloads and Java, running and stopping servers, players and the friends list, their faces (from
   their Minecraft skins) and play time, chat, backups, `server.properties`, the launcher's version,
   PC and server usage, playit.gg tunnels, and newer releases of Oreyard.
-- [`crates/oreyard-cli`](.): the `oreyard` command, a thin layer over the core.
+- [`crates/oreyard-cli`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-cli): the `oreyard` command, a thin layer over the core.
 
 From the top folder of the repository:
 
@@ -224,12 +224,12 @@ Minecraft servers are on [the website](https://oreyard.suraniharsh.com/learn).
 
 ## Licence
 
-Oreyard is free software under the [GNU General Public License](../../LICENSE), version 3 or (at your option)
+Oreyard is free software under the [GNU General Public License](https://github.com/oreyard/oreyard/blob/main/LICENSE), version 3 or (at your option)
 any later version. You can use, change and share it. If you share it, changed or not, you have to
 share its code under the same licence too. It comes with no warranty.
 
 The libraries it is built with have their own licences, listed in
-[THIRD-PARTY-LICENSES.txt](../../THIRD-PARTY-LICENSES.txt).
+[THIRD-PARTY-LICENSES.txt](https://github.com/oreyard/oreyard/blob/main/THIRD-PARTY-LICENSES.txt).
 
 ## Not affiliated with Mojang
 
