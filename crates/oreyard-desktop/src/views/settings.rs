@@ -12,12 +12,12 @@ use oreyard_ui::{
     focus_ring, section_label, status_dot,
 };
 
-use crate::numbers;
 use crate::servers::{ServerEntry, Servers};
 use crate::views::frame::Room;
 use crate::views::people::server_icon;
 use crate::views::shell::{Confirm, Copied, Page, Shell};
 use crate::views::{memory_card, status, theme_page};
+use crate::{community, numbers};
 
 /// Minecraft's own defaults, for settings missing from `server.properties`.
 const DEFAULT_MOTD: &str = "A Minecraft Server";
@@ -1075,5 +1075,25 @@ fn you(shell: &Shell, cx: &Context<Shell>) -> Div {
                 .quiet()
                 .on_click(|_event, _window, cx| cx.open_url(numbers::WHATS_SENT)),
         );
-    rows([row(name, change).py_4(), row(numbers, share)], &theme)
+    let help = div()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(
+            Link::new("discord", "Discord")
+                .icon(IconName::Chat)
+                .on_click(|_event, _window, cx| cx.open_url(community::DISCORD)),
+        )
+        .child(
+            Link::new("issues", "GitHub")
+                .on_click(|_event, _window, cx| cx.open_url(community::ISSUES)),
+        );
+    rows(
+        [
+            row(name, change).py_4(),
+            row(numbers, share),
+            row("Help and ideas", help),
+        ],
+        &theme,
+    )
 }

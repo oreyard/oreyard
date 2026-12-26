@@ -6,8 +6,9 @@ use gpui::{
     prelude::*, px,
 };
 use oreyard_core::{Reach, ServerState, Timestamp};
-use oreyard_ui::{Button, Icon, IconName, Pill, Theme, fade, section_label};
+use oreyard_ui::{Button, Icon, IconName, Link, Pill, Theme, fade, section_label};
 
+use crate::community;
 use crate::door::Visitor;
 use crate::servers::{ServerEntry, Status};
 use crate::views::shell::Shell;
@@ -262,7 +263,15 @@ pub fn panel(shell: &Shell, name: &str, cx: &Context<Shell>) -> Option<Div> {
                     .child(fade(
                         format!("fixes-{}", check.seen.label()),
                         fix_list(fixes, &theme).mt_2(),
-                    )),
+                    ))
+                    // When nothing here helps, people who've seen it before can.
+                    .child(
+                        div().flex_none().mt_4().child(
+                            Link::new("ask-discord", "Ask on Discord")
+                                .icon(IconName::Chat)
+                                .on_click(|_event, _window, cx| cx.open_url(community::DISCORD)),
+                        ),
+                    ),
             ),
     )
 }
