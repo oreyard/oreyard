@@ -146,9 +146,8 @@ impl Oreyard {
         };
         // A folder for each release: an older one may be running a server right now.
         let dest = java_dir.join(folder_name(&download.release));
-        let java_path = dest.join("bin").join(JAVA);
         // A leftover folder that doesn't hold a working Java is replaced.
-        if dest.exists() && installed(&java_path).is_none() {
+        if dest.exists() && installed(&program_in(&dest)).is_none() {
             fs::remove_dir_all(&dest).map_err(|source| Error::Write {
                 path: dest.clone(),
                 source,
@@ -167,6 +166,7 @@ impl Oreyard {
         }
 
         // Prove it runs before calling it installed.
+        let java_path = program_in(&dest);
         let java = installed(&java_path).ok_or(Error::JavaDoesNotRun { path: java_path })?;
         if java.safe {
             self.remove_unsafe_javas(major);
@@ -186,11 +186,11 @@ impl Oreyard {
         {
             return;
         }
-        for path in programs_in(&self.java_dir()) {
-            let unsafe_one = java_version(&path)
+        for folder in folders_in(&self.java_dir()) {
+            let unsafe_one = java_version(&program_in(&folder))
                 .is_some_and(|version| version[0] == major && !is_safe(&version));
-            // `java/<version>/bin/java`
-            if unsafe_one && let Some(folder) = path.parent().and_then(Path::parent) {
+            // The whole `java/<version>/`, not just where its program is.
+            if unsafe_one {
                 let _ = fs::remove_dir_all(folder);
             }
         }
@@ -211,22 +211,49 @@ fn folder_name(release: &str) -> String {
 /// The Javas in a folder that has each of them in a folder of its own, the newest first as far
 /// as their names tell.
 fn programs_in(folder: &Path) -> Vec<PathBuf> {
-    let mut programs: Vec<PathBuf> = fs::read_dir(folder)
+    folders_in(folder)
+        .into_iter()
+        .map(|folder| program_in(&folder))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// The folders in a folder, the newest first as far as their names tell. Not the hidden ones:
+/// `.unpacking-25` isn't finished.
+fn folders_in(folder: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        // `.unpacking-25`: not finished.
         .filter(|path| {
             !path
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with('.'))
         })
-        .map(|path| path.join("bin").join(JAVA))
-        .filter(|path| path.is_file())
+        .filter(|path| path.is_dir())
         .collect();
-    programs.sort();
-    programs.reverse();
-    programs
+    folders.sort();
+    folders.reverse();
+    folders
+}
+
+/// Where the program is in a Java's folder: `bin/java`, or on a Mac, where a Java is an app
+/// bundle, `Contents/Home/bin/java`.
+fn program_in(folder: &Path) -> PathBuf {
+    program_in_shape(folder, cfg!(target_os = "macos"))
+}
+
+/// [`program_in`], where `bundles` says whether Javas can be app bundles. Homebrew's Javas on
+/// a Mac aren't, so a folder whose `bin/java` is there and whose bundle isn't is taken as it is.
+fn program_in_shape(folder: &Path, bundles: bool) -> PathBuf {
+    let plain = folder.join("bin").join(JAVA);
+    if bundles {
+        let bundle = folder.join("Contents/Home/bin").join(JAVA);
+        if bundle.is_file() || !plain.is_file() {
+            return bundle;
+        }
+    }
+    plain
 }
 
 /// Unpacks a Java download into `unpacking/`, then moves its single top folder
@@ -283,19 +310,55 @@ fn system_java_candidates() -> Vec<PathBuf> {
     for folder in java_folders() {
         candidates.extend(programs_in(&folder));
     }
+    #[cfg(target_os = "macos")]
+    candidates.extend(homebrew_javas());
 
     let mut seen = HashSet::new();
     candidates
         .into_iter()
         .filter(|path| path.is_file())
+        .filter(|path| !is_stand_in(path))
         .filter(|path| seen.insert(fs::canonicalize(path).unwrap_or_else(|_| path.clone())))
         .collect()
 }
 
+/// A Mac's `/usr/bin/java` isn't a Java: it hands over to one installed elsewhere (found in
+/// [`java_folders`] anyway), or asks the person to install one when there is none.
+fn is_stand_in(path: &Path) -> bool {
+    cfg!(target_os = "macos") && path == Path::new("/usr/bin/java")
+}
+
 /// The folders Java is usually installed in, each version in a folder of its own.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn java_folders() -> Vec<PathBuf> {
     vec![PathBuf::from("/usr/lib/jvm")]
+}
+
+/// The folders Java is usually installed in, each version in a folder of its own: on a Mac,
+/// the system's and the person's own (where IntelliJ puts the Javas it downloads).
+#[cfg(target_os = "macos")]
+fn java_folders() -> Vec<PathBuf> {
+    let mut folders = vec![PathBuf::from("/Library/Java/JavaVirtualMachines")];
+    if let Some(home) = dirs::home_dir() {
+        folders.push(home.join("Library/Java/JavaVirtualMachines"));
+    }
+    folders
+}
+
+/// Homebrew's Javas: `openjdk`, `openjdk@21` and so on, in `/opt/homebrew` on Apple's own chips
+/// and `/usr/local` on Intel ones.
+#[cfg(target_os = "macos")]
+fn homebrew_javas() -> Vec<PathBuf> {
+    ["/opt/homebrew/opt", "/usr/local/opt"]
+        .iter()
+        .flat_map(|folder| folders_in(Path::new(folder)))
+        .filter(|folder| {
+            folder
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("openjdk"))
+        })
+        .map(|folder| folder.join("bin").join(JAVA))
+        .collect()
 }
 
 /// The folders Java is usually installed in, each version in a folder of its own: on Windows,
@@ -427,12 +490,48 @@ mod tests {
     #[cfg(unix)]
     const NOWHERE: u32 = 99;
 
-    /// `java/<folder>/bin/java` that says it's `version`.
+    /// `java/<folder>/bin/java` that says it's `version`: or, on a Mac, the same in an app
+    /// bundle, as Oreyard installs them there.
     #[cfg(unix)]
     fn installed(oreyard: &Oreyard, folder: &str, version: &str) -> PathBuf {
-        let path = oreyard.java_dir().join(folder).join("bin/java");
+        let path = oreyard.java_dir().join(folder);
+        let path = if cfg!(target_os = "macos") {
+            path.join("Contents/Home/bin/java")
+        } else {
+            path.join("bin/java")
+        };
         write_program(&path, &fake_java_script(version));
         path
+    }
+
+    #[test]
+    fn finds_the_program_in_a_javas_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path();
+        let plain = folder.join("bin").join(JAVA);
+        let bundle = folder.join("Contents/Home/bin").join(JAVA);
+
+        // Nothing there yet: where it will be once unpacked.
+        assert_eq!(program_in_shape(folder, false), plain);
+        assert_eq!(program_in_shape(folder, true), bundle);
+
+        // Homebrew's, on a Mac: no bundle, just `bin/java`.
+        fs::create_dir_all(plain.parent().unwrap()).unwrap();
+        fs::write(&plain, "").unwrap();
+        assert_eq!(program_in_shape(folder, true), plain);
+
+        // Temurin's and Zulu's, on a Mac: an app bundle.
+        fs::create_dir_all(bundle.parent().unwrap()).unwrap();
+        fs::write(&bundle, "").unwrap();
+        assert_eq!(program_in_shape(folder, true), bundle);
+        assert_eq!(program_in_shape(folder, false), plain);
+    }
+
+    #[test]
+    fn only_a_macs_usr_bin_java_is_a_stand_in() {
+        let usr_bin = Path::new("/usr/bin/java");
+        assert_eq!(is_stand_in(usr_bin), cfg!(target_os = "macos"));
+        assert!(!is_stand_in(Path::new("/usr/lib/jvm/java-21/bin/java")));
     }
 
     #[cfg(unix)]
@@ -493,6 +592,8 @@ mod tests {
         let other = installed(&oreyard, "17", "17.0.9");
         oreyard.remove_unsafe_javas(21);
         assert!(!old.exists() && new.exists() && other.exists());
+        // All of it goes, not just the folder its program is in.
+        assert!(!oreyard.java_dir().join("21").exists());
     }
 
     #[cfg(unix)]
@@ -500,8 +601,14 @@ mod tests {
     fn unpacks_temurin_layout() {
         let temp = tempfile::tempdir().unwrap();
 
-        // Build a small archive shaped like Temurin's: one top folder holding bin/java.
-        let source = temp.path().join("source/jdk-21.0.5+11-jre/bin/java");
+        // Build a small archive shaped like Temurin's: one top folder holding bin/java, or on a
+        // Mac, an app bundle holding Contents/Home/bin/java.
+        let inside = if cfg!(target_os = "macos") {
+            "Contents/Home/bin/java"
+        } else {
+            "bin/java"
+        };
+        let source = temp.path().join("source/jdk-21.0.5+11-jre").join(inside);
         write_program(&source, &fake_java_script("21.0.5"));
         let archive = temp.path().join("java.tar.gz");
         let gz = flate2::write::GzEncoder::new(
@@ -521,7 +628,8 @@ mod tests {
         unpack_java(&archive, &temp.path().join("java/.unpacking-21"), &dest).unwrap();
 
         // Other tests may have kept the new file busy for a moment (see `write_program`).
-        let java = dest.join("bin/java");
+        let java = program_in(&dest);
+        assert_eq!(java, dest.join(inside));
         let version = (0..50).find_map(|_| {
             java_version(&java).or_else(|| {
                 std::thread::sleep(std::time::Duration::from_millis(20));
