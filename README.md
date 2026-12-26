@@ -13,15 +13,16 @@
   <a href="https://discord.gg/vnRXtwZqG2"><b>Discord</b></a>
 </p>
 
-Oreyard sets up a Paper or Vanilla server with one command: it downloads the server, checks it, and
-gets the right Java for it, so you never install Java by hand. Then it runs the server with its live
-console and stops it safely, and it backs up and restores your worlds.
+Oreyard sets up a Paper, Vanilla or Fabric server with one command: it downloads the server, checks
+it, and gets the right Java for it, so you never install Java by hand. Then it runs the server with
+its live console and stops it safely, backs up and restores your worlds, and puts in mods, plugins,
+data packs and shaders from Modrinth.
 
 This repository is Oreyard Core: the part of [Oreyard](https://github.com/oreyard/oreyard) that does
 the work, and the `oreyard` command, written in Rust. Looking for the app, with windows and buttons?
 [Get Oreyard](https://github.com/oreyard/oreyard).
 
-> **Status: early.** For Linux and Windows, Java Edition only (Paper and Vanilla).
+> **Status: early.** For Linux and Windows, Java Edition only (Paper, Vanilla and Fabric).
 
 ## Install
 
@@ -75,7 +76,7 @@ oreyard new survival --type paper --version 26.3 --memory 4096 --accept-eula
   needs.
 - `--offline` lets players without a bought Minecraft account join (see below).
 
-Downloads are checked against the checksums Mojang and PaperMC publish.
+Downloads are checked against the checksums Mojang, PaperMC, Fabric and Modrinth publish.
 
 ### Running servers
 
