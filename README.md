@@ -133,11 +133,20 @@ Get the newest version from [the website](https://oreyard.suraniharsh.com/downlo
 
 ## The `oreyard` command
 
-Oreyard also comes as a command, for a terminal or a PC without a screen. It makes servers, runs
-them with their live console and stops them safely, backs them up and puts in mods, plugins and data
-packs. Every release has it next to the app: `oreyard-v<version>-linux-x86_64.tar.gz`, one file for
-any 64-bit Linux, and `oreyard-v<version>-windows-x86_64.zip` for Windows. The release notes say how
-to install it.
+Oreyard is also a command, for a terminal or a PC without a screen. It's the same program as the
+app, so there's nothing else to download: given words after its name, it does what they say in the
+terminal instead of opening a window. It makes servers, runs them with their live console and stops
+them safely, backs them up and puts in mods, plugins and data packs.
+
+- **Windows:** the installer adds it. Open a new Command Prompt or PowerShell after installing (one
+  that was already open doesn't know it yet) and type `oreyard`.
+- **Linux:** it appears in `~/.local/bin` once you've opened the AppImage. That folder has to be on
+  your `PATH`: `command -v oreyard` shows where the command is, and shows nothing if your terminal
+  can't find it. Then sign out and back in (many Linux systems add the folder at sign-in), or add
+  `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc`. You can also give the AppImage the
+  words yourself: `./Oreyard-<version>-x86_64.AppImage list`. If `~/.local/bin/oreyard` is already
+  a file of your own (like the separate `oreyard` download of 0.1.9 and before), Oreyard leaves it
+  alone: delete it to use the app's.
 
 ```sh
 oreyard new survival          # asks for the type, the version and Mojang's EULA, then sets it up
@@ -145,9 +154,10 @@ oreyard list                  # all servers, and whether each is running
 oreyard run survival          # starts it with its live console; Ctrl+C stops it safely
 oreyard backup survival       # packs the world into a dated backup
 oreyard mods add survival biomes-o-plenty
+oreyard --help                # everything else
 ```
 
-Everything it can do, and how to build it yourself, is in [its README](crates/oreyard-cli/README.md).
+Everything it can do is in [its README](crates/oreyard-cli/README.md).
 
 ## Build it yourself
 
@@ -195,18 +205,19 @@ Set `OREYARD_HOME` to use another folder, e.g. to try things out.
 - `crates/oreyard-desktop`: the app (its screens are in `src/views`).
 - `crates/oreyard-core`: Oreyard Core, the library that does the work for the app and the command:
   downloads and Java, running servers, players, backups, mods, playit.gg tunnels and updates.
-- `crates/oreyard-cli`: the `oreyard` command, a thin layer over the core.
+- `crates/oreyard-cli`: the `oreyard` command, a thin layer over the core. It's a library: the app
+  runs it when it's started with words after its name.
 - `crates/oreyard-land`: paints the pixel land, as plain pictures.
 - `crates/oreyard-ui`: Oreyard's own components (buttons, cards, text boxes, switches, the console),
   drawn with GPUI and themed in one place.
-- `packaging/`: what's needed to install the app (the Linux AppImage and the Windows installer) and
-  to pack the command (`packaging/cli`).
+- `packaging/`: what's needed to install the app: the Linux AppImage, and the Windows installer,
+  which also puts the `oreyard` command on the `PATH`.
 
 ```sh
 cargo test
 cargo clippy --all-targets
 cargo test -p oreyard-core -- --ignored       # also checks the live Mojang, PaperMC, Modrinth… APIs
-cargo run -p oreyard -- list                  # the command, without installing it
+cargo run -p oreyard-desktop -- list          # the command, without installing it
 cargo run -p oreyard-desktop --example gate   # the GPUI prototype checked first
 ```
 
