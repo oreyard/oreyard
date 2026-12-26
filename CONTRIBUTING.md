@@ -2,7 +2,8 @@
 
 Thanks for wanting to help. This repository holds the app (`crates/oreyard-desktop`, with
 `crates/oreyard-ui` and `crates/oreyard-land`), Oreyard Core (`crates/oreyard-core`) and the
-`oreyard` command (`crates/oreyard-cli`).
+`oreyard` command (`crates/oreyard-cli`, which the app runs when it's started with words after its
+name).
 
 ## Issues and ideas
 
@@ -22,8 +23,8 @@ installs them.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p oreyard-desktop        # the app
-cargo run -p oreyard -- list        # the command
+cargo run -p oreyard-desktop           # the app
+cargo run -p oreyard-desktop -- list   # the command: the app, with words after its name
 ```
 
 The tests need no internet. The ones that talk to Mojang, PaperMC, Modrinth and others are left
