@@ -23,13 +23,8 @@ git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exist
 [ -n "$(scripts/changelog-section.sh Unreleased)" ] \
     || die "CHANGELOG.md has nothing under [Unreleased]"
 
-# The release is built with the core named in Cargo.lock, not the one checked out on this PC.
-locked=$(sed -n 's|^source = "git+https://github.com/oreyard/oreyard-core#\(.*\)"$|\1|p' Cargo.lock)
-newest=$(git ls-remote https://github.com/oreyard/oreyard-core refs/heads/main | cut -f1)
-[ "$locked" = "$newest" ] \
-    || die "the core on GitHub is newer than the one in Cargo.lock: run \`cargo update -p oreyard-core\`, test and commit first"
-
-# 1. The version in Cargo.toml (the first `version =` is the app's), and in Cargo.lock.
+# 1. The version in Cargo.toml (the first `version =` is the workspace's, which the app, the
+#    core and the `oreyard` command all use), and in Cargo.lock.
 sed -i "0,/^version = \".*\"/s//version = \"$version\"/" Cargo.toml
 cargo check --quiet
 
