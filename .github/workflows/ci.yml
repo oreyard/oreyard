@@ -1,7 +1,8 @@
 name: ci
 
-# Checks every change, and builds the app the way people will download it. release.yml runs
-# this same file, so what gets released is built exactly like what was tested.
+# Checks every change, and builds the app the way people will download it (the app is the
+# `oreyard` command too). release.yml runs this same file, so what gets released is built
+# exactly like what was tested.
 
 on:
   push:
@@ -101,7 +102,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # A pull request stops after the tests, like above.
+  # The tests run for every change; a pull request skips the app's installer, like above.
   windows:
     name: Windows
     runs-on: windows-2022
@@ -144,7 +145,7 @@ jobs:
           $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.Substring(1) } else { $env:GITHUB_SHA.Substring(0, 7) }
           packaging\windows\installer.ps1 target\release\oreyard-desktop.exe $version dist
 
-      - name: install it, open it and uninstall it
+      - name: install it, try the oreyard command, open it and uninstall it
         if: github.event_name != 'pull_request'
         run: packaging\windows\check-installer.ps1 (Get-Item dist\*-Setup.exe).FullName
 

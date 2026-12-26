@@ -5,6 +5,15 @@ style.
 
 ## [Unreleased]
 
+### Changed
+
+- The app is now also the `oreyard` command, with no separate download: type `oreyard --help`
+  in a terminal. On Windows the installer adds it; on Linux it appears in `~/.local/bin` once the
+  AppImage has been opened. The command's own downloads stay on
+  [oreyard-core's releases](https://github.com/oreyard/oreyard-core/releases), up to 0.1.9; its
+  history until then is in
+  [crates/oreyard-cli/CHANGELOG.md](https://github.com/oreyard/oreyard/blob/main/crates/oreyard-cli/CHANGELOG.md).
+
 ## [0.1.9] - 2026-12-26
 
 ### Added

@@ -2,7 +2,8 @@ name: release
 
 # Make a release with `scripts/release.sh 0.1.0`, then push the tag it creates: this tests and
 # builds everything, and publishes it on GitHub with that version's CHANGELOG section as notes.
-# The app looks for releases here, so publishing one is what tells people to update.
+# The app looks for releases here, so publishing one is what tells people to update. The app is
+# also the `oreyard` command, so there is nothing else to publish for it.
 #
 # To try it without publishing, run the "ci" workflow by hand: it builds the same files.
 
@@ -66,8 +67,9 @@ jobs:
       - name: release notes from the changelog
         run: |
           set -eu
+          tag="$GITHUB_REF_NAME"
           {
-            scripts/changelog-section.sh "${GITHUB_REF_NAME#v}"
+            scripts/changelog-section.sh "${tag#v}"
             echo
             echo "## Install"
             echo
@@ -76,6 +78,9 @@ jobs:
             echo
             echo "Linux: download the \`.AppImage\` below, allow it to run (right-click → Properties →"
             echo "Executable), and double-click it."
+            echo
+            echo "Oreyard is also the \`oreyard\` command in a terminal, with nothing else to install:"
+            echo "[how to use it](https://github.com/oreyard/oreyard#the-oreyard-command)."
           } > notes.md
 
       # A tag with a dash, like v0.2.0-beta.1, is published as a pre-release.

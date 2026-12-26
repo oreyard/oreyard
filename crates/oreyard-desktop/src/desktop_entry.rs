@@ -6,7 +6,11 @@
 //! puts both in place from `packaging/linux`. A plain download has nobody to do that, so the
 //! app does it itself at every start, in the user's own folder: written when missing, and
 //! again when the app has moved. Nothing happens when a package already did it.
+//!
+//! The AppImage also makes the `oreyard` command: the same program, typed in a terminal with
+//! words after it. It puts a link to itself at `~/.local/bin/oreyard`.
 
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -41,11 +45,36 @@ fn install() -> io::Result<()> {
     };
     // An AppImage runs from a folder that's gone once it closes: the file to open is the
     // AppImage itself.
-    let program = match env::var_os("APPIMAGE") {
-        Some(path) => PathBuf::from(path),
+    let appimage = running_appimage();
+    let program = match &appimage {
+        Some(path) => path.clone(),
         None => env::current_exe()?,
     };
-    write_entry(&data, &program)
+    let entry = write_entry(&data, &program);
+    if let (Some(appimage), Some(bin)) = (appimage, user_bin_dir())
+        && let Err(error) = link_command(&bin, &appimage)
+    {
+        eprintln!("Couldn't make the oreyard command: {error}");
+    }
+    entry
+}
+
+/// The AppImage this program runs from. AppImages tell the programs they start which file
+/// they are (`APPIMAGE`), and every program started from those programs inherits it: Oreyard
+/// started from another app's AppImage (an editor's terminal, a game launcher) would see that
+/// app's file. So it counts only when this program really is inside the AppImage's folder
+/// (`APPDIR`).
+fn running_appimage() -> Option<PathBuf> {
+    appimage_of(
+        env::var_os("APPIMAGE")?.into(),
+        &fs::canonicalize(env::var_os("APPDIR")?).ok()?,
+        &env::current_exe().ok()?,
+    )
+}
+
+/// `appimage`, when `program` runs from inside its folder `appdir`.
+fn appimage_of(appimage: PathBuf, appdir: &Path, program: &Path) -> Option<PathBuf> {
+    (appimage.is_absolute() && program.starts_with(appdir)).then_some(appimage)
 }
 
 /// Writes the icons and the `.desktop` file into `data` (the user's `~/.local/share`), each
@@ -115,6 +144,80 @@ fn write_if_changed(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&temp, &path)
 }
 
+/// What to do about `~/.local/bin/oreyard`.
+#[derive(Debug, PartialEq)]
+enum LinkStep {
+    /// Nothing is there yet: make the link.
+    Make,
+    /// It's our link, to this AppImage already.
+    Keep,
+    /// It's our link to another Oreyard AppImage (an older one, or one somewhere else; a
+    /// one-click update changes the file's name), or a link to a file that's gone (an AppImage
+    /// that was renamed, moved or deleted, whatever its name was): point it here instead.
+    Replace,
+    /// It's someone else's, like the `oreyard` command people downloaded on its own up to
+    /// 0.1.9, or a link they made to something else: never touch it.
+    LeaveAlone,
+}
+
+/// Puts the link `bin/oreyard` → `appimage` in place, if it's ours to put there.
+fn link_command(bin: &Path, appimage: &Path) -> io::Result<()> {
+    let link = bin.join("oreyard");
+    match link_step(&link, appimage) {
+        LinkStep::Keep => Ok(()),
+        LinkStep::LeaveAlone => {
+            eprintln!(
+                "{} isn't Oreyard's own link, so it's left as it is: the oreyard command there may \
+                 not be this Oreyard",
+                link.display()
+            );
+            Ok(())
+        }
+        LinkStep::Make => {
+            fs::create_dir_all(bin)?;
+            symlink(appimage, &link)
+        }
+        LinkStep::Replace => {
+            // Made next to it, then moved over it: the command is never missing for a moment.
+            let temp = bin.join(".oreyard.tmp");
+            let _ = fs::remove_file(&temp);
+            symlink(appimage, &temp)?;
+            fs::rename(&temp, &link)
+        }
+    }
+}
+
+fn link_step(link: &Path, appimage: &Path) -> LinkStep {
+    match fs::symlink_metadata(link) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => LinkStep::Make,
+        Ok(found) if found.file_type().is_symlink() => match fs::read_link(link) {
+            Ok(target) if target == appimage => LinkStep::Keep,
+            // `link.exists()` follows the link: false when what it points at is gone.
+            Ok(target) if is_oreyard_appimage(&target) || !link.exists() => LinkStep::Replace,
+            _ => LinkStep::LeaveAlone,
+        },
+        _ => LinkStep::LeaveAlone,
+    }
+}
+
+/// Whether a file is an Oreyard AppImage, by its name: `Oreyard-0.1.9-x86_64.AppImage`, or the
+/// like when someone renamed it.
+fn is_oreyard_appimage(file: &Path) -> bool {
+    file.file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|name| name.contains("oreyard") && name.ends_with(".appimage"))
+}
+
+/// `~/.local/bin`, where commands of the user's own go. Most Linux systems have it on the
+/// `PATH` once it exists (some only from the next sign-in).
+fn user_bin_dir() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+        .map(|home| home.join(".local/bin"))
+}
+
 /// `~/.local/share`, or wherever `XDG_DATA_HOME` says.
 fn user_data_dir() -> Option<PathBuf> {
     env::var_os("XDG_DATA_HOME")
@@ -159,6 +262,126 @@ mod tests {
         write_entry(data, Path::new("/home/me/Apps/oreyard-desktop")).unwrap();
         let entry = fs::read_to_string(data.join("applications/oreyard-desktop.desktop")).unwrap();
         assert!(entry.contains("Exec=/home/me/Apps/oreyard-desktop\n"));
+    }
+
+    /// A folder with `~/.local/bin` (not made yet) and two Oreyard AppImages in it.
+    fn bin_and_appimages() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join(".local/bin");
+        let old = temp.path().join("Oreyard-0.1.9-x86_64.AppImage");
+        let new = temp.path().join("Oreyard-0.2.0-x86_64.AppImage");
+        fs::write(&old, "old").unwrap();
+        fs::write(&new, "new").unwrap();
+        (temp, bin, old, new)
+    }
+
+    #[test]
+    fn the_command_is_made_where_there_was_none() {
+        let (_temp, bin, _old, new) = bin_and_appimages();
+        let link = bin.join("oreyard");
+        assert_eq!(link_step(&link, &new), LinkStep::Make);
+        link_command(&bin, &new).unwrap();
+        assert_eq!(fs::read_link(&link).unwrap(), new);
+        assert_eq!(link_step(&link, &new), LinkStep::Keep);
+    }
+
+    #[test]
+    fn our_link_to_this_appimage_is_kept() {
+        let (_temp, bin, _old, new) = bin_and_appimages();
+        fs::create_dir_all(&bin).unwrap();
+        symlink(&new, bin.join("oreyard")).unwrap();
+        assert_eq!(link_step(&bin.join("oreyard"), &new), LinkStep::Keep);
+        link_command(&bin, &new).unwrap();
+        assert_eq!(fs::read_link(bin.join("oreyard")).unwrap(), new);
+    }
+
+    #[test]
+    fn our_link_to_an_older_appimage_follows_the_update() {
+        let (_temp, bin, old, new) = bin_and_appimages();
+        fs::create_dir_all(&bin).unwrap();
+        symlink(&old, bin.join("oreyard")).unwrap();
+        // The update removed the old AppImage: the link points at nothing now.
+        fs::remove_file(&old).unwrap();
+        assert_eq!(link_step(&bin.join("oreyard"), &new), LinkStep::Replace);
+        link_command(&bin, &new).unwrap();
+        assert_eq!(fs::read_link(bin.join("oreyard")).unwrap(), new);
+        assert!(!bin.join(".oreyard.tmp").exists());
+    }
+
+    #[test]
+    fn a_file_of_someone_elses_is_left_alone() {
+        // Like the `oreyard` command downloaded on its own, up to 0.1.9.
+        let (_temp, bin, _old, new) = bin_and_appimages();
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("oreyard"), "#!/bin/sh\n").unwrap();
+        assert_eq!(link_step(&bin.join("oreyard"), &new), LinkStep::LeaveAlone);
+        link_command(&bin, &new).unwrap();
+        assert_eq!(
+            fs::read_to_string(bin.join("oreyard")).unwrap(),
+            "#!/bin/sh\n"
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_renamed_appimage_follows_it() {
+        // Opened first as `minecraft-server.AppImage`, which was then renamed or deleted.
+        let (temp, bin, _old, new) = bin_and_appimages();
+        fs::create_dir_all(&bin).unwrap();
+        let gone = temp.path().join("apps/minecraft-server.AppImage");
+        symlink(&gone, bin.join("oreyard")).unwrap();
+        assert_eq!(link_step(&bin.join("oreyard"), &new), LinkStep::Replace);
+        link_command(&bin, &new).unwrap();
+        assert_eq!(fs::read_link(bin.join("oreyard")).unwrap(), new);
+    }
+
+    #[test]
+    fn a_link_of_someone_elses_is_left_alone() {
+        let (temp, bin, _old, new) = bin_and_appimages();
+        fs::create_dir_all(&bin).unwrap();
+        let theirs = temp.path().join("oreyard-core/target/release/oreyard");
+        fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        fs::write(&theirs, "theirs").unwrap();
+        symlink(&theirs, bin.join("oreyard")).unwrap();
+        assert_eq!(link_step(&bin.join("oreyard"), &new), LinkStep::LeaveAlone);
+        link_command(&bin, &new).unwrap();
+        assert_eq!(fs::read_link(bin.join("oreyard")).unwrap(), theirs);
+    }
+
+    #[test]
+    fn oreyard_appimages_are_known_by_their_name() {
+        assert!(is_oreyard_appimage(Path::new(
+            "/home/me/Apps/Oreyard-0.1.9-x86_64.AppImage"
+        )));
+        assert!(is_oreyard_appimage(Path::new("/opt/oreyard.appimage")));
+        assert!(!is_oreyard_appimage(Path::new("/opt/Oreyard-0.1.9.tar.gz")));
+        assert!(!is_oreyard_appimage(Path::new("/opt/Other.AppImage")));
+    }
+
+    #[test]
+    fn only_the_appimage_oreyard_runs_from_counts() {
+        let ours = PathBuf::from("/home/me/Apps/Oreyard-0.2.0-x86_64.AppImage");
+        let inside = Path::new("/tmp/.mount_OreyarAb12/usr/bin/oreyard-desktop");
+        assert_eq!(
+            appimage_of(ours.clone(), Path::new("/tmp/.mount_OreyarAb12"), inside),
+            Some(ours)
+        );
+        // Started from another app's AppImage, whose `APPIMAGE` it inherited.
+        assert_eq!(
+            appimage_of(
+                PathBuf::from("/home/me/Apps/Cursor.AppImage"),
+                Path::new("/tmp/.mount_CursorXy34"),
+                Path::new("/home/me/oreyard/target/debug/oreyard-desktop"),
+            ),
+            None
+        );
+        assert_eq!(
+            appimage_of(
+                PathBuf::from("Oreyard.AppImage"),
+                Path::new("/tmp/.mount_OreyarAb12"),
+                inside
+            ),
+            None
+        );
     }
 
     #[test]

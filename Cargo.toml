@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = [
+  "crates/oreyard-cli",
+  "crates/oreyard-core",
+  "crates/oreyard-desktop",
+  "crates/oreyard-land",
+  "crates/oreyard-ui",
+]
 
 [workspace.package]
 version = "0.1.9"
@@ -9,10 +15,10 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/oreyard/oreyard"
 
 [workspace.dependencies]
+oreyard-cli = { path = "crates/oreyard-cli" }
 oreyard-land = { path = "crates/oreyard-land" }
 oreyard-ui = { path = "crates/oreyard-ui" }
-# The core, from its GitHub repo. (Locally, `.cargo/config.toml` may point this at a checkout.)
-oreyard-core = { git = "https://github.com/oreyard/oreyard-core" }
+oreyard-core = { path = "crates/oreyard-core" }
 
 # GPUI, pinned to one exact revision so it never changes under us. This is Sonora's fork of
 # Zed's GPUI (Apache-2.0); the prototype decides whether we stay on it.
@@ -34,11 +40,15 @@ notify-rust = { version = "4.19", default-features = false, features = ["z"] }
 unicode-segmentation = "1.13"
 # Which Windows window is ours, for its title bar; the same version GPUI uses.
 raw-window-handle = "0.6"
-# Windows' own functions, for the tray and the title bar; the same version GPUI uses.
+# Windows' own functions, for the tray, the title bar and the `oreyard` command's terminal; the
+# same version GPUI uses.
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
   "Win32_System_LibraryLoader",
   "Win32_System_Shutdown",
   "Win32_System_Threading",

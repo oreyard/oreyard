@@ -30,7 +30,7 @@ for licence in found["licenses"]:
     group = groups.setdefault(key, {"name": licence["name"], "text": licence["text"], "by": {}})
     for use in licence["used_by"]:
         crate = use["crate"]
-        if crate["name"] == "oreyard" or crate["name"].startswith("oreyard-"):
+        if crate["name"].startswith("oreyard-"):
             continue  # Our own.
         entry = f"{crate['name']} {crate['version']}"
         # No licence file of its own, so the text is the standard one: say whose it is.
