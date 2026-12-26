@@ -20,9 +20,9 @@ static ACTIONS: OnceLock<Sender<AppAction>> = OnceLock::new();
 /// Lets clicks on notifications reach the app.
 pub fn init(actions: Sender<AppAction>, cx: &mut App) {
     let _ = ACTIONS.set(actions);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     listen(cx);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = cx;
 }
 
@@ -96,18 +96,22 @@ pub fn show(notice: Notice, _cx: &mut App) {
     });
 }
 
-// ----- Windows: GPUI shows notifications there itself -----
+// ----- Windows and macOS: GPUI shows notifications there itself -----
+//
+// On a Mac only from the real app (Oreyard.app), which has the name macOS knows it by; a
+// program started on its own shows none. macOS asks the person the first time.
 
 /// The notifications shown so far, by the tag GPUI gives back when one is clicked.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[derive(Default)]
 struct Shown(std::collections::HashMap<gpui::SharedString, Notice>);
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 impl gpui::Global for Shown {}
 
-/// Says who the notifications are from, and waits for clicks on them.
-#[cfg(windows)]
+/// Says who the notifications are from, and waits for clicks on them. (On a Mac, the app's
+/// Info.plist says who they're from; GPUI skips the name given here.)
+#[cfg(any(windows, target_os = "macos"))]
 fn listen(cx: &mut App) {
     cx.set_app_identity("Oreyard.Desktop", "Oreyard");
     cx.on_system_notification_response(|response, cx| {
@@ -125,7 +129,7 @@ fn listen(cx: &mut App) {
 }
 
 /// Shows a notification.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn show(notice: Notice, cx: &mut App) {
     // The same one again takes the place of the one before.
     let tag = gpui::SharedString::from(format!("{}: {}", notice.server, notice.summary));
