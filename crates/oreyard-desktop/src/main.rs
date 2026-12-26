@@ -90,6 +90,16 @@ fn main() -> ExitCode {
         terminal::attach();
         return oreyard_cli::run(args);
     }
+    // Typed with no words over SSH or on a server: there's no window to open, and waiting for
+    // one would only hang. Say so and stop, like the command does when it's missing its words.
+    #[cfg(target_os = "linux")]
+    if !has_screen() {
+        eprintln!(
+            "There's no screen here, so Oreyard can't open its window. For the oreyard command, \
+             type: oreyard --help"
+        );
+        return ExitCode::from(2);
+    }
     // Opened a second time: the Oreyard that's already there shows its window instead.
     #[cfg(windows)]
     if tray::show_if_open() {
@@ -189,6 +199,14 @@ fn main() -> ExitCode {
 /// one-click update) and the Linux update's restart.
 fn is_command(args: &[OsString]) -> bool {
     args.len() > 1
+}
+
+/// Whether there's a screen to open the window on: a Wayland or an X11 desktop.
+#[cfg(target_os = "linux")]
+fn has_screen() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
 fn open_window(cx: &mut App) {
