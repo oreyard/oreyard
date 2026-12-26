@@ -1,7 +1,8 @@
 name: ci
 
-# Checks every change, and builds the app the way people will download it. release.yml runs
-# this same file, so what gets released is built exactly like what was tested.
+# Checks every change, and builds the app and the `oreyard` command the way people will
+# download them. release.yml runs this same file, so what gets released is built exactly like
+# what was tested.
 
 on:
   push:
@@ -50,6 +51,53 @@ jobs:
 
       - name: tests
         run: cargo test --workspace --locked
+
+  # The `oreyard` command as one static file: it needs nothing from the Linux it runs on,
+  # however old.
+  command:
+    name: oreyard command on other distributions
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: the compiler for static programs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends musl-tools
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-11-04
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: musl
+          cache-on-failure: true
+
+      - name: build
+        run: cargo build --release --locked --package oreyard --target x86_64-unknown-linux-musl
+
+      - name: run it on Ubuntu 20.04, Debian, Fedora and Alpine
+        run: packaging/cli/portable-check.sh target/x86_64-unknown-linux-musl/release/oreyard
+
+      # Named after the version when it's a release, after the commit otherwise.
+      - name: package
+        run: |
+          set -eu
+          case "$GITHUB_REF" in
+            refs/tags/v*) version="$GITHUB_REF_NAME" ;;
+            *) version="${GITHUB_SHA:0:7}" ;;
+          esac
+          packaging/cli/package.sh target/x86_64-unknown-linux-musl/release/oreyard "$version" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oreyard-linux-x86_64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
 
   # Built on Ubuntu 22.04: a program runs on the Linux it was built on and anything newer, so
   # the older the better. A pull request skips this; it's the slow part.
@@ -101,7 +149,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # A pull request stops after the tests, like above.
+  # The tests and the `oreyard` command run for every change; a pull request skips the app's
+  # installer, like above.
   windows:
     name: Windows
     runs-on: windows-2022
@@ -128,6 +177,25 @@ jobs:
 
       - name: tests
         run: cargo test --workspace --locked
+
+      # Without Google's app ID, as before: only the app has Google Drive backups.
+      - name: build the oreyard command
+        run: cargo build --release --locked --package oreyard
+
+      - name: package the oreyard command
+        run: |
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME } else { $env:GITHUB_SHA.Substring(0, 7) }
+          packaging\cli\package.ps1 target\release\oreyard.exe $version dist-cli
+
+      - name: try the oreyard command out
+        run: packaging\cli\windows-check.ps1 (Get-Item dist-cli\*.zip).FullName
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oreyard-windows-x86_64
+          path: dist-cli/*
+          if-no-files-found: error
+          retention-days: 14
 
       - name: build
         if: github.event_name != 'pull_request'
