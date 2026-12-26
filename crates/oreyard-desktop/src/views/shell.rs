@@ -358,6 +358,8 @@ impl Shell {
             .is_some_and(|oreyard| oreyard.player_name().is_none());
         if first_run {
             shell.open_setup(true, window, cx);
+        } else {
+            shell.start_again_after_update(cx);
         }
         shell.dev_start(cx);
         shell
@@ -539,6 +541,28 @@ impl Shell {
         });
         self.setup = Some((setup, subscription));
         cx.notify();
+    }
+
+    /// After a one-click update, the worlds that were on start again, and the first of them is
+    /// shown.
+    fn start_again_after_update(&mut self, cx: &mut Context<Shell>) {
+        let Some(root) = self
+            .servers
+            .read(cx)
+            .oreyard()
+            .map(|o| o.root().to_path_buf())
+        else {
+            return;
+        };
+        let names = crate::updates::worlds_to_start_again(&root);
+        if let Some(first) = names.first() {
+            self.selected = Some(first.clone());
+        }
+        self.servers.update(cx, |servers, cx| {
+            for name in &names {
+                servers.start(name, cx);
+            }
+        });
     }
 
     /// For developing only (debug builds): `OREYARD_DEV_START=<server>` starts that server,
@@ -1099,11 +1123,19 @@ impl Shell {
         // it: nothing moves under the pointer when they come and go.
         // Over the box to type in, on the pages that have one.
         let types = matches!(self.page, Page::Chat | Page::Console);
+        // On Mods: over the shop when the shelf is beside it, else above Pack for friends.
+        let (left, raised) = match self.page {
+            Page::Mods => match mods::shop_starts_at(room.width - 2. * room.side()) {
+                Some(shop) => (room.side() + shop, false),
+                None => (0., true),
+            },
+            _ => (0., types),
+        };
         let message = entry.message.clone().map(|message| {
             div()
                 .absolute()
-                .bottom(px(if types { 84. } else { 24. }))
-                .left_0()
+                .bottom(px(if raised { 84. } else { 24. }))
+                .left(px(left))
                 .right_0()
                 .flex()
                 .justify_center()

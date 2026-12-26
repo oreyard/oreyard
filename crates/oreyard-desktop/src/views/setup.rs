@@ -335,12 +335,25 @@ impl Setup {
                 .oreyard(cx)
                 .and_then(|oreyard| oreyard.player_name())
                 .or_else(|| self.launcher.player.clone());
-            match owner {
+            let base = match owner {
                 Some(owner) => format!("{owner}'s World"),
                 None => "My World".to_string(),
-            }
+            };
+            self.free_title(&base, cx)
         });
         self.world.update(cx, |input, cx| input.set_text(title, cx));
+    }
+
+    /// `base`, or "base 2", "base 3"… when a world already has that title.
+    fn free_title(&self, base: &str, cx: &gpui::App) -> String {
+        let taken: Vec<String> = self
+            .oreyard(cx)
+            .and_then(|oreyard| oreyard.list_servers().ok())
+            .unwrap_or_default()
+            .iter()
+            .map(|server| server.title().to_string())
+            .collect();
+        untaken(base, &taken)
     }
 
     fn back(&mut self, window: &mut Window, cx: &mut Context<Setup>) {
@@ -491,7 +504,7 @@ impl Setup {
         };
         let typed = self.world.read(cx).text().trim().to_string();
         let title = if typed.is_empty() {
-            format!("{player}'s World")
+            self.free_title(&format!("{player}'s World"), cx)
         } else {
             typed
         };
@@ -829,5 +842,39 @@ impl Render for Setup {
 impl Focusable for Setup {
     fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// `base` if no title in `taken` is the same (ignoring case), else the first free "base n".
+fn untaken(base: &str, taken: &[String]) -> String {
+    let free = |title: &str| !taken.iter().any(|t| t.eq_ignore_ascii_case(title));
+    if free(base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(|title| free(title))
+        .expect("some number is free")
+}
+
+#[cfg(test)]
+mod untaken_tests {
+    use super::untaken;
+
+    #[test]
+    fn a_second_world_gets_a_number() {
+        let taken = |titles: &[&str]| titles.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(untaken("Riya's World", &taken(&[])), "Riya's World");
+        assert_eq!(
+            untaken("Riya's World", &taken(&["riya's world"])),
+            "Riya's World 2"
+        );
+        assert_eq!(
+            untaken(
+                "Riya's World",
+                &taken(&["Riya's World", "Riya's World 2", "Mod World"])
+            ),
+            "Riya's World 3"
+        );
     }
 }

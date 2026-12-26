@@ -21,8 +21,13 @@ pub const BAR: f32 = 48.;
 /// The room for the world's name, unless there's more.
 const NAME: f32 = 232.;
 
-/// The narrowest panel with room to say how far the address reaches.
-const REACH: f32 = 1000.;
+/// The narrowest panel with room to say how far the address reaches. Below it, the world's
+/// name comes first: at 1100 wide (the window Oreyard opens at) it was cut to "Sunn…".
+const REACH: f32 = 1160.;
+
+/// The narrowest panel where Copy has its word; below it, the icon (and the address in its
+/// tooltip), so a half-screen window still shows the world's name.
+const COPY_WORD: f32 = 940.;
 
 /// How much room there is, worked out from the window's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -451,12 +456,16 @@ fn address(
     let to_copy = address.clone();
     let copied = shell.copied == Some(Copied::Address);
     // On Home, with the world on, this is the one thing to do.
-    let copy =
-        Button::new("copy-address", if copied { "Copied" } else { "Copy" }).icon(if copied {
-            IconName::Check
-        } else {
-            IconName::Copy
-        });
+    let icon = if copied {
+        IconName::Check
+    } else {
+        IconName::Copy
+    };
+    let copy = if room.width >= COPY_WORD {
+        Button::new("copy-address", if copied { "Copied" } else { "Copy" }).icon(icon)
+    } else {
+        Button::only_icon("copy-address", icon, format!("Copy {address}"))
+    };
     let copy = match shell.page {
         Page::Home => copy.primary(),
         _ => copy.on_sky(*sky),

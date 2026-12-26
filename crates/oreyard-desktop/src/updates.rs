@@ -180,12 +180,55 @@ fn make_runnable(_path: &Path) -> std::io::Result<()> {
 }
 
 /// Restarts into the downloaded version: every world is stopped and saved the usual way
-/// first, then [`install`] runs as Oreyard goes.
+/// first, then [`install`] runs as Oreyard goes. The worlds that were on are written down, so
+/// the new version starts them again ([`worlds_to_start_again`]).
 pub fn restart(servers: &mut Servers, cx: &mut Context<Servers>) {
     if let Some(Updating::Ready(path)) = &servers.updating {
+        let on: Vec<&str> = servers
+            .entries
+            .iter()
+            .filter(|entry| entry.is_ours())
+            .map(|entry| entry.name())
+            .collect();
+        if let Some(oreyard) = servers.oreyard() {
+            let file = oreyard.root().join(START_AGAIN_FILE);
+            // Without it the worlds just stay off, as before: not worth stopping the update for.
+            let _ = if on.is_empty() {
+                fs::remove_file(file)
+            } else {
+                fs::write(file, on.join("\n"))
+            };
+        }
         servers.install_on_quit = Some(path.clone());
         servers.quit(cx);
     }
+}
+
+/// The worlds that were on when Oreyard restarted to update, one name a line, in Oreyard's own
+/// folder.
+const START_AGAIN_FILE: &str = "start-after-update";
+
+/// Older than this, the list is from an update that didn't come back (it failed, or the PC was
+/// turned off): starting worlds then would surprise the owner.
+const START_AGAIN_WITHIN: Duration = Duration::from_secs(15 * 60);
+
+/// The worlds to start again after an update, read once: the list is removed as it's read.
+pub fn worlds_to_start_again(oreyard_root: &Path) -> Vec<String> {
+    let file = oreyard_root.join(START_AGAIN_FILE);
+    let fresh = fs::metadata(&file)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|written| written.elapsed().is_ok_and(|age| age < START_AGAIN_WITHIN));
+    let names = fs::read_to_string(&file).unwrap_or_default();
+    let _ = fs::remove_file(&file);
+    if !fresh {
+        return Vec::new();
+    }
+    names
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Puts the new version in place, as the last thing before Oreyard quits. On Windows the
@@ -243,4 +286,41 @@ exec "$2""#;
         command.process_group(0);
     }
     let _ = command.spawn();
+}
+
+#[cfg(test)]
+mod start_again_tests {
+    use super::*;
+
+    #[test]
+    fn worlds_on_before_an_update_start_again_once() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(
+            home.path().join(START_AGAIN_FILE),
+            "sunny-hills\nmod-world\n",
+        )
+        .unwrap();
+        assert_eq!(
+            worlds_to_start_again(home.path()),
+            ["sunny-hills", "mod-world"]
+        );
+        // Read once: the next start of Oreyard starts nothing.
+        assert!(worlds_to_start_again(home.path()).is_empty());
+    }
+
+    #[test]
+    fn an_old_list_starts_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(START_AGAIN_FILE);
+        fs::write(&file, "sunny-hills").unwrap();
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        assert!(worlds_to_start_again(home.path()).is_empty());
+        assert!(!file.exists());
+    }
 }
