@@ -1,7 +1,7 @@
 # Check that a packed `oreyard` works on Windows: unpack it, list a (pretend) server, back up
 # its world, change the world, put the backup back, and delete the server.
 #
-#   scripts\windows-check.ps1 dist\oreyard-v0.1.0-windows-x86_64.zip
+#   packaging\cli\windows-check.ps1 dist\oreyard-v0.1.0-windows-x86_64.zip
 param([Parameter(Mandatory)] [string] $Package)
 $ErrorActionPreference = 'Stop'
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Check that an `oreyard` program works on other Linux distributions, using Docker.
 #
-#   scripts/portable-check.sh target/x86_64-unknown-linux-musl/release/oreyard [image…]
+#   packaging/cli/portable-check.sh target/x86_64-unknown-linux-musl/release/oreyard [image…]
 #
 # In each one, as a normal user and with nothing installed: list a (pretend) server, back up
 # its world, change the world, put the backup back, and delete the server.
