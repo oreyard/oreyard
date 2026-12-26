@@ -179,6 +179,9 @@ jobs:
     # cancel without starting. An Intel Mac builds both halves too; it opens the Intel one.
     runs-on: macos-15-intel
     timeout-minutes: 150
+    # In a release, a Mac that fails (or never comes) doesn't hold back Linux and Windows:
+    # the release goes out without the .dmg.
+    continue-on-error: ${{ startsWith(github.ref, 'refs/tags/v') }}
     env:
       # The oldest macOS it runs on, the same as in packaging/macos/Info.plist.
       MACOSX_DEPLOYMENT_TARGET: "11.0"

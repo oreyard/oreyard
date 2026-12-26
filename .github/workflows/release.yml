@@ -61,7 +61,9 @@ jobs:
           name: windows
           path: dist
 
+      # Missing when the Mac job failed: then this release has no .dmg.
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: macos
           path: dist
@@ -91,13 +93,15 @@ jobs:
             echo "Any other Linux: download the \`.AppImage\` below, allow it to run (right-click →"
             echo "Properties → Executable), and double-click it."
             echo
-            echo "macOS 11 or newer (Apple's chips and Intel): download the \`.dmg\` below, open it and"
-            echo "drag Oreyard to Applications."
-            if [ "$NOTARISED" != true ]; then
-              echo "Oreyard isn't checked by Apple yet, so the first time macOS won't open it: go to"
-              echo "System Settings → Privacy & Security and click Open Anyway."
+            if ls dist/*.dmg >/dev/null 2>&1; then
+              echo "macOS 11 or newer (Apple's chips and Intel): download the \`.dmg\` below, open it and"
+              echo "drag Oreyard to Applications."
+              if [ "$NOTARISED" != true ]; then
+                echo "Oreyard isn't checked by Apple yet, so the first time macOS won't open it: go to"
+                echo "System Settings → Privacy & Security and click Open Anyway."
+              fi
+              echo
             fi
-            echo
             echo "Oreyard is also the \`oreyard\` command in a terminal, with nothing else to install:"
             echo "[how to use it](https://github.com/oreyard/oreyard#the-oreyard-command)."
           } > notes.md
