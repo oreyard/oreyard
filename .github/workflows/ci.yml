@@ -169,3 +169,125 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 14
+
+  # On a Mac with Apple's chip. While the Mac version is new, a pull request also makes the
+  # .app and opens it: no other Mac checks it. The .dmg holds one program for Apple's chips
+  # and Intel Macs both.
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      # The oldest macOS it runs on, the same as in packaging/macos/Info.plist.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Signed with a Developer ID and notarised only when Apple's secrets are there (never
+      # in a pull request). Otherwise it gets an ad-hoc signature.
+      HAS_DEVELOPER_ID: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_ID != '' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-11-04
+        with:
+          toolchain: 1.98.1
+          components: clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      # GPUI turns its drawing code into Metal shaders while it's built. Newer Xcodes keep
+      # the Metal compiler as a separate download.
+      - name: Xcode and its Metal compiler
+        run: |
+          xcodebuild -version
+          xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: tests
+        run: cargo test --workspace --locked
+
+      - name: build for Apple's chips and for Intel
+        env:
+          # Oreyard's app ID with Google, for Google Drive backups (repository or organisation
+          # secrets). Without them the app is built without Google Drive.
+          OREYARD_GOOGLE_CLIENT_ID: ${{ secrets.OREYARD_GOOGLE_CLIENT_ID }}
+          OREYARD_GOOGLE_CLIENT_SECRET: ${{ secrets.OREYARD_GOOGLE_CLIENT_SECRET }}
+        run: |
+          cargo build --release --locked --package oreyard-desktop --target aarch64-apple-darwin
+          cargo build --release --locked --package oreyard-desktop --target x86_64-apple-darwin
+
+      # APPLE_CERTIFICATE is the Developer ID Application certificate as a .p12 file, in
+      # base64; APPLE_CERTIFICATE_PASSWORD is its password.
+      - name: the Developer ID, in a keychain of its own
+        if: env.HAS_DEVELOPER_ID == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -eu
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          # shellcheck disable=SC2046 # one keychain per word
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | xargs)
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -1)
+          if [ -z "$identity" ]; then
+            echo "::error::APPLE_CERTIFICATE holds no Developer ID Application certificate"
+            exit 1
+          fi
+          echo "MACOS_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      # Named after the version when it's a release, after the commit otherwise.
+      - name: make Oreyard.app and the .dmg
+        run: |
+          set -eu
+          case "$GITHUB_REF" in
+            refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;;
+            *) version="${GITHUB_SHA:0:7}" ;;
+          esac
+          packaging/macos/app.sh target/aarch64-apple-darwin/release/oreyard-desktop \
+            target/x86_64-apple-darwin/release/oreyard-desktop "$version" dist
+
+      # Rosetta runs the Intel half on this Mac, for the check below.
+      - name: Rosetta
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license || true
+
+      - name: open the .dmg, try the oreyard command, open the app and quit it
+        run: packaging/macos/check-app.sh dist/*.dmg screenshot/macos.png
+
+      # APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD (an app-specific password).
+      - name: notarise it with Apple
+        if: env.HAS_NOTARY == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: packaging/macos/notarize.sh dist/*.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      # What the app looked like on the Mac, to look at by hand.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-screenshot
+          path: screenshot/
+          if-no-files-found: ignore
+          retention-days: 14
