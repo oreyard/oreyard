@@ -75,7 +75,7 @@ the work, which lives in [`crates/oreyard-core`](crates/oreyard-core) of this re
 - **Updates:** when a newer Oreyard is out, a button for it appears at the bottom left. Oreyard asks GitHub
   when it opens and every 12 hours.
 
-<p align="center"><img src="docs/friends.png" alt="The Friends tab: who's playing, and one friend's profile" width="860"></p>
+<p align="center"><img src="docs/friends.png" alt="The Friends tab: a friend at the gate to let in, who's here now and who's away" width="860"></p>
 
 <p align="center"><img src="docs/backups.png" alt="The Backups tab: the world is safe, and every backup by day" width="860"></p>
 
