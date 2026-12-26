@@ -65,6 +65,12 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", Down, Some(CONTEXT)),
         KeyBinding::new("escape", Escape, Some(CONTEXT)),
     ]);
+    // On a Mac, Cmd with an arrow goes to the start or end of the line.
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
+        KeyBinding::new("cmd-right", End, Some(CONTEXT)),
+    ]);
 }
 
 /// What a text field tells the view it's in.
