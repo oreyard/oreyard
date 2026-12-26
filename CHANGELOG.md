@@ -5,6 +5,11 @@ style.
 
 ## [Unreleased]
 
+### Added
+
+- Arch Linux: Oreyard is on the AUR as `oreyard-bin` (`yay -S oreyard-bin`), and your package
+  manager keeps it up to date.
+
 ### Changed
 
 - The app is now also the `oreyard` command, with no separate download: type `oreyard --help`
