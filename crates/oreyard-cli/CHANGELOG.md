@@ -3,7 +3,7 @@
 What was new in each version of Oreyard Core and the `oreyard` command while they had their own
 repository, `oreyard/oreyard-core`, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 style. They now live in the Oreyard repository and are released with the app: newer versions are in
-its [CHANGELOG.md](../../CHANGELOG.md).
+its [CHANGELOG.md](https://github.com/oreyard/oreyard/blob/main/CHANGELOG.md).
 
 ## [0.1.9] - 2026-12-26
 

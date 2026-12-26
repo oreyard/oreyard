@@ -1,4 +1,5 @@
-# Pack a built `oreyard.exe` for download, with its licence, its README and what's new.
+# Pack a built `oreyard.exe` for download, with its licence, its README and what's new (and
+# what was new while it had its own repository).
 #
 #   packaging\cli\package.ps1 target\release\oreyard.exe v0.1.0 dist
 param(
@@ -17,6 +18,7 @@ try {
     Copy-Item "$top\crates\oreyard-cli\README.md" "$work\$name\"
     'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-LICENSES.txt' |
         ForEach-Object { Copy-Item "$top\$_" "$work\$name\" }
+    Copy-Item "$top\crates\oreyard-cli\CHANGELOG.md" "$work\$name\CHANGELOG-until-0.1.9.md"
     Compress-Archive -Force "$work\$name" "$Out\$name.zip"
 } finally {
     Remove-Item -Recurse -Force $work
