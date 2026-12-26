@@ -54,8 +54,11 @@ ln -s "$PWD/Oreyard-<version>-x86_64.AppImage" ~/.local/bin/oreyard
 ```
 
 The AppImage needs two small libraries a desktop always has, which a server may not: on Debian or
-Ubuntu, `sudo apt install libxcb1 libxkbcommon-x11-0`. Without FUSE, set
-`APPIMAGE_EXTRACT_AND_RUN=1` first.
+Ubuntu, `sudo apt install libxcb1 libxkbcommon-x11-0`; on Fedora, `sudo dnf install libxcb
+libxkbcommon-x11`. Without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1` first. It needs a Linux from 2022
+or newer (glibc 2.35, like Ubuntu 22.04 or Debian 12), and doesn't run on Alpine. On older systems,
+the separate `oreyard` command of 0.1.9 and before still works: it's on
+[oreyard-core's releases](https://github.com/oreyard/oreyard-core/releases).
 
 To build it yourself instead, you need [Rust](https://rustup.rs) and the libraries listed in
 [the app's README](https://github.com/oreyard/oreyard#build-it-yourself):
