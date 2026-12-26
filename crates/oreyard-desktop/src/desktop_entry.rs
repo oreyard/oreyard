@@ -45,9 +45,7 @@ fn install() -> io::Result<()> {
     };
     // An AppImage runs from a folder that's gone once it closes: the file to open is the
     // AppImage itself.
-    let appimage = env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute());
+    let appimage = running_appimage();
     let program = match &appimage {
         Some(path) => path.clone(),
         None => env::current_exe()?,
@@ -59,6 +57,24 @@ fn install() -> io::Result<()> {
         eprintln!("Couldn't make the oreyard command: {error}");
     }
     entry
+}
+
+/// The AppImage this program runs from. AppImages tell the programs they start which file
+/// they are (`APPIMAGE`), and every program started from those programs inherits it: Oreyard
+/// started from another app's AppImage (an editor's terminal, a game launcher) would see that
+/// app's file. So it counts only when this program really is inside the AppImage's folder
+/// (`APPDIR`).
+fn running_appimage() -> Option<PathBuf> {
+    appimage_of(
+        env::var_os("APPIMAGE")?.into(),
+        &fs::canonicalize(env::var_os("APPDIR")?).ok()?,
+        &env::current_exe().ok()?,
+    )
+}
+
+/// `appimage`, when `program` runs from inside its folder `appdir`.
+fn appimage_of(appimage: PathBuf, appdir: &Path, program: &Path) -> Option<PathBuf> {
+    (appimage.is_absolute() && program.starts_with(appdir)).then_some(appimage)
 }
 
 /// Writes the icons and the `.desktop` file into `data` (the user's `~/.local/share`), each
@@ -339,6 +355,33 @@ mod tests {
         assert!(is_oreyard_appimage(Path::new("/opt/oreyard.appimage")));
         assert!(!is_oreyard_appimage(Path::new("/opt/Oreyard-0.1.9.tar.gz")));
         assert!(!is_oreyard_appimage(Path::new("/opt/Other.AppImage")));
+    }
+
+    #[test]
+    fn only_the_appimage_oreyard_runs_from_counts() {
+        let ours = PathBuf::from("/home/me/Apps/Oreyard-0.2.0-x86_64.AppImage");
+        let inside = Path::new("/tmp/.mount_OreyarAb12/usr/bin/oreyard-desktop");
+        assert_eq!(
+            appimage_of(ours.clone(), Path::new("/tmp/.mount_OreyarAb12"), inside),
+            Some(ours)
+        );
+        // Started from another app's AppImage, whose `APPIMAGE` it inherited.
+        assert_eq!(
+            appimage_of(
+                PathBuf::from("/home/me/Apps/Cursor.AppImage"),
+                Path::new("/tmp/.mount_CursorXy34"),
+                Path::new("/home/me/oreyard/target/debug/oreyard-desktop"),
+            ),
+            None
+        );
+        assert_eq!(
+            appimage_of(
+                PathBuf::from("Oreyard.AppImage"),
+                Path::new("/tmp/.mount_OreyarAb12"),
+                inside
+            ),
+            None
+        );
     }
 
     #[test]
