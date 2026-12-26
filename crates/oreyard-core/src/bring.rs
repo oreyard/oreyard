@@ -1091,9 +1091,11 @@ pub(crate) mod tests {
             &[("level.dat", &level_dat(&[])), ("session.lock", b"")],
         );
         let world = World::open(&save).unwrap();
-        // macOS's `struct flock`: start, length, pid, type, whence.
+        // macOS's `struct flock`: start, length, pid, type, whence. Perl's fcntl writes back
+        // into it, so it has to be a variable.
         let script = r#"use Fcntl; open(my $f, "+<", $ARGV[0]) or die "$!";
-            fcntl($f, F_SETLKW, pack("qqlss", 0, 0, 0, F_WRLCK, 0)) or die "$!";
+            my $lock = pack("qqlss", 0, 0, 0, F_WRLCK, 0);
+            fcntl($f, F_SETLKW, $lock) or die "$!";
             $| = 1; print "locked\n"; <STDIN>;"#;
         let mut minecraft = Command::new("perl")
             .args(["-e", script])
