@@ -40,8 +40,13 @@ pub fn page(new: &NewVersion) -> String {
     format!("{RELEASE_PAGES}/{}", new.tag)
 }
 
-/// Starts looking, for as long as the app runs.
+/// Starts looking, for as long as the app runs. Not when a package manager put Oreyard on this
+/// PC (the AUR's `oreyard-bin`, say): it updates Oreyard, and a button that opened GitHub would
+/// only get in its way.
 pub fn watch(cx: &mut Context<Servers>) {
+    if std::env::current_exe().is_ok_and(|exe| by_package_manager(&exe)) {
+        return;
+    }
     // The installer from the last update has done its work.
     if cfg!(windows) {
         let _ = fs::remove_dir_all(std::env::temp_dir().join(WINDOWS_FOLDER));
@@ -90,6 +95,12 @@ fn releases() -> String {
         return url;
     }
     RELEASES.to_string()
+}
+
+/// Whether the program at `exe` was put there by a package manager: those install into `/usr`,
+/// where nothing else may write. An AppImage runs from a mount in `/tmp`; Windows never counts.
+fn by_package_manager(exe: &Path) -> bool {
+    cfg!(target_os = "linux") && exe.starts_with("/usr/")
 }
 
 /// The AppImage this Oreyard runs from, if it does. Debug builds take
@@ -322,5 +333,27 @@ mod start_again_tests {
             .unwrap();
         assert!(worlds_to_start_again(home.path()).is_empty());
         assert!(!file.exists());
+    }
+}
+
+#[cfg(test)]
+mod package_manager_tests {
+    use super::by_package_manager;
+    use std::path::Path;
+
+    #[test]
+    fn only_a_program_in_usr_is_left_to_the_package_manager() {
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(
+            by_package_manager(Path::new("/usr/bin/oreyard-desktop")),
+            linux
+        );
+        assert!(!by_package_manager(Path::new(
+            "/tmp/.mount_OreyarAb12/usr/bin/oreyard-desktop"
+        )));
+        assert!(!by_package_manager(Path::new(
+            "/home/alex/Apps/oreyard-desktop"
+        )));
+        assert!(!by_package_manager(Path::new("/usrlocal/oreyard-desktop")));
     }
 }

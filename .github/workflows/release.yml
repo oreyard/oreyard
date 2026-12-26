@@ -103,3 +103,24 @@ jobs:
       tag: ${{ github.ref_name }}
     secrets:
       DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+
+  # Arch Linux: the AUR's oreyard-bin, pointed at this release's AppImage. Not for pre-releases,
+  # and skipped (with a note) until the AUR account's key is a repo secret, AUR_SSH_KEY.
+  aur:
+    name: update the AUR package
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: oreyard-bin
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          set -eu
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::notice::No AUR_SSH_KEY secret yet, so the AUR package wasn't updated."
+            exit 0
+          fi
+          packaging/aur/update.sh "${GITHUB_REF_NAME#v}"
+          packaging/aur/publish.sh
