@@ -146,3 +146,7 @@ Step 'it uninstalls' {
     if (Test-Path $shortcut) { throw "$shortcut is still there" }
     if ((TimesOnPath) -ne 0) { throw "$folder\bin is still on the PATH" }
 }
+
+# Every step above stops the script if it fails. A step that checks a failing command on purpose
+# leaves its exit code behind, which would fail the CI step after all of them passed.
+exit 0
