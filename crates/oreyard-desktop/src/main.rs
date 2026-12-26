@@ -15,7 +15,7 @@ mod logo;
 mod notify;
 mod numbers;
 mod servers;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod single;
 #[cfg(windows)]
 mod terminal;
@@ -106,7 +106,7 @@ fn main() -> ExitCode {
     if tray::show_if_open() {
         return ExitCode::SUCCESS;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let door = match single::start() {
         single::Start::First(door) => door,
         single::Start::AlreadyOpen => return ExitCode::SUCCESS,
@@ -127,7 +127,7 @@ fn main() -> ExitCode {
             let servers = cx.new(Servers::new);
             cx.set_global(AppServers(servers));
             open_window(cx);
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             if let Some(door) = door {
                 door.listen(sender.clone());
             }
