@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-26
+
 ### Added
 
 - Mods. A new world can be Fabric, next to Paper and Vanilla, and a Vanilla world can change to
@@ -20,6 +22,11 @@ style.
 - Data packs, for any world, and a resource pack that Minecraft offers your friends when they join
   (they download it from Modrinth themselves). A Vanilla world's page is Data packs. Resource packs
   that only work with mods aren't offered.
+
+### Fixed
+
+- A new world can still get Java when Adoptium's download service is down: it then comes from Azul
+  Zulu, checked the same way. Thanks to @hetbpatel369.
 
 ## [0.1.8] - 2026-12-22
 
