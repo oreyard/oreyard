@@ -206,13 +206,19 @@ fn main() -> ExitCode {
 /// name. The app itself is always started with nothing there: by the app menu and its
 /// `.desktop` file, a double-click, the Windows installer's "open Oreyard" (also after a
 /// one-click update) and the Linux update's restart. One word is the app's too: a Windows
-/// notification's button clicked after Oreyard has closed starts it with the button's name.
+/// notification's button clicked after Oreyard has closed starts it with the button's name,
+/// and Finder may start a Mac app with a word of its own (`-psn_0_12345`).
 fn is_command(args: &[OsString]) -> bool {
     match args {
         [] | [_] => false,
-        [_, word] => word != notify::LET_IN,
+        [_, word] => word != notify::LET_IN && !(cfg!(target_os = "macos") && from_finder(word)),
         _ => true,
     }
+}
+
+/// The word older macOS adds when Finder opens an app: its "process serial number".
+fn from_finder(word: &OsString) -> bool {
+    word.to_str().is_some_and(|word| word.starts_with("-psn_"))
 }
 
 /// On a Mac, clicking Oreyard in the Dock (or opening it again from Finder) while its window
@@ -361,5 +367,10 @@ mod tests {
         assert!(is_command(&args(&["oreyard", ""])));
         assert!(!is_command(&args(&["Oreyard.exe", "let-in"])));
         assert!(is_command(&args(&["oreyard", "let-in", "x"])));
+        let finder = args(&[
+            "/Applications/Oreyard.app/Contents/MacOS/Oreyard",
+            "-psn_0_1234",
+        ]);
+        assert_eq!(is_command(&finder), !cfg!(target_os = "macos"));
     }
 }
