@@ -18,31 +18,53 @@ it, and gets the right Java for it, so you never install Java by hand. Then it r
 its live console and stops it safely, backs up and restores your worlds, and puts in mods, plugins,
 data packs and shaders from Modrinth.
 
-This folder is the `oreyard` command, written in Rust. It is part of the
-[Oreyard](https://github.com/oreyard/oreyard) repository, next to the app and to Oreyard Core
-([`crates/oreyard-core`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-core)), the part that does the work for both. Until 0.1.9 the
-core and the command had their own repository, `oreyard/oreyard-core`. Looking for the app, with
-windows and buttons? [Get Oreyard](https://github.com/oreyard/oreyard).
+This folder is the `oreyard` command, written in Rust. It comes with the
+[Oreyard](https://github.com/oreyard/oreyard) app: it's the same program, which does what the words
+after its name say in the terminal instead of opening a window. It is part of the Oreyard
+repository, next to the app and to Oreyard Core
+([`crates/oreyard-core`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-core)), the part
+that does the work for both. Until 0.1.9 the core and the command had their own repository,
+`oreyard/oreyard-core`, where the command's own downloads for those versions still are.
 
 > **Status: early.** For Linux and Windows, Java Edition only (Paper, Vanilla and Fabric).
 
 ## Install
 
-Download the newest version from [Releases](https://github.com/oreyard/oreyard/releases), where it
-comes with the app: `oreyard-v<version>-linux-x86_64.tar.gz` for 64-bit Linux, or
-`oreyard-v<version>-windows-x86_64.zip` for Windows, with nothing else to install. Each release says
-how.
+Install [Oreyard](https://github.com/oreyard/oreyard/releases/latest): the command comes with it,
+with nothing else to download.
 
-To build it yourself instead, you need [Rust](https://rustup.rs):
+- **Windows:** the installer adds it. Open a new Command Prompt or PowerShell after installing (one
+  that was already open doesn't know it yet) and type `oreyard`.
+- **Linux:** it appears in `~/.local/bin` once you've opened the AppImage. That folder has to be on
+  your `PATH`: `command -v oreyard` shows where the command is, and shows nothing if your terminal
+  can't find it. Then sign out and back in (many Linux systems add the folder at sign-in), or add
+  `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc`. If `~/.local/bin/oreyard` is already a
+  file of your own (like the separate `oreyard` download of 0.1.9 and before), Oreyard leaves it
+  alone: delete it to use the app's.
+
+On a Linux PC without a screen, where the app can't open, make the link yourself:
+
+```sh
+chmod +x Oreyard-<version>-x86_64.AppImage
+mkdir -p ~/.local/bin
+ln -s "$PWD/Oreyard-<version>-x86_64.AppImage" ~/.local/bin/oreyard
+```
+
+The AppImage needs two small libraries a desktop always has, which a server may not: on Debian or
+Ubuntu, `sudo apt install libxcb1 libxkbcommon-x11-0`. Without FUSE, set
+`APPIMAGE_EXTRACT_AND_RUN=1` first.
+
+To build it yourself instead, you need [Rust](https://rustup.rs) and the libraries listed in
+[the app's README](https://github.com/oreyard/oreyard#build-it-yourself):
 
 ```sh
 git clone https://github.com/oreyard/oreyard.git
 cd oreyard
-cargo install --path crates/oreyard-cli
+cargo build --release -p oreyard-desktop
 ```
 
-This installs the `oreyard` command into `~/.cargo/bin`. If your shell can't find it, add that folder
-to your `PATH`.
+`target/release/oreyard-desktop` is then the app, and the command when you give it words:
+`target/release/oreyard-desktop list`.
 
 ## Use
 
@@ -192,21 +214,24 @@ if there is one (`$JAVA_HOME`, your `PATH` or `/usr/lib/jvm`), and otherwise dow
 
 ## Development
 
-The command is two of the crates in this repository's Cargo workspace:
+The command is two of the crates in this repository's Cargo workspace, and the app
+([`crates/oreyard-desktop`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-desktop))
+runs it:
 
 - [`crates/oreyard-core`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-core): the library with all the logic, shared with the app:
   downloads and Java, running and stopping servers, players and the friends list, their faces (from
   their Minecraft skins) and play time, chat, backups, `server.properties`, the launcher's version,
   PC and server usage, playit.gg tunnels, and newer releases of Oreyard.
-- [`crates/oreyard-cli`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-cli): the `oreyard` command, a thin layer over the core.
+- [`crates/oreyard-cli`](https://github.com/oreyard/oreyard/tree/main/crates/oreyard-cli): the `oreyard` command, a thin layer over the core. It's a
+  library: the app hands it the words it was started with.
 
 From the top folder of the repository:
 
 ```sh
-cargo test -p oreyard-core -p oreyard        # unit tests, offline
+cargo test -p oreyard-core -p oreyard-cli    # unit tests, offline
 cargo test -p oreyard-core -- --ignored      # also checks the live Mojang, TLauncher, PaperMC, Adoptium and Azul APIs
-cargo clippy -p oreyard-core -p oreyard --all-targets
-cargo run -p oreyard -- list                 # run without installing
+cargo clippy -p oreyard-core -p oreyard-cli --all-targets
+cargo run -p oreyard-desktop -- list         # run without installing
 ```
 
 ## AI use
