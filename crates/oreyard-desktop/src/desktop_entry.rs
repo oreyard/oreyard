@@ -136,7 +136,8 @@ enum LinkStep {
     /// It's our link, to this AppImage already.
     Keep,
     /// It's our link to another Oreyard AppImage (an older one, or one somewhere else; a
-    /// one-click update changes the file's name): point it here instead.
+    /// one-click update changes the file's name), or a link to a file that's gone (an AppImage
+    /// that was renamed, moved or deleted, whatever its name was): point it here instead.
     Replace,
     /// It's someone else's, like the `oreyard` command people downloaded on its own up to
     /// 0.1.9, or a link they made to something else: never touch it.
@@ -175,7 +176,8 @@ fn link_step(link: &Path, appimage: &Path) -> LinkStep {
         Err(error) if error.kind() == io::ErrorKind::NotFound => LinkStep::Make,
         Ok(found) if found.file_type().is_symlink() => match fs::read_link(link) {
             Ok(target) if target == appimage => LinkStep::Keep,
-            Ok(target) if is_oreyard_appimage(&target) => LinkStep::Replace,
+            // `link.exists()` follows the link: false when what it points at is gone.
+            Ok(target) if is_oreyard_appimage(&target) || !link.exists() => LinkStep::Replace,
             _ => LinkStep::LeaveAlone,
         },
         _ => LinkStep::LeaveAlone,
@@ -305,10 +307,24 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_a_renamed_appimage_follows_it() {
+        // Opened first as `minecraft-server.AppImage`, which was then renamed or deleted.
+        let (temp, bin, _old, new) = bin_and_appimages();
+        fs::create_dir_all(&bin).unwrap();
+        let gone = temp.path().join("apps/minecraft-server.AppImage");
+        symlink(&gone, bin.join("oreyard")).unwrap();
+        assert_eq!(link_step(&bin.join("oreyard"), &new), LinkStep::Replace);
+        link_command(&bin, &new).unwrap();
+        assert_eq!(fs::read_link(bin.join("oreyard")).unwrap(), new);
+    }
+
+    #[test]
     fn a_link_of_someone_elses_is_left_alone() {
         let (temp, bin, _old, new) = bin_and_appimages();
         fs::create_dir_all(&bin).unwrap();
         let theirs = temp.path().join("oreyard-core/target/release/oreyard");
+        fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        fs::write(&theirs, "theirs").unwrap();
         symlink(&theirs, bin.join("oreyard")).unwrap();
         assert_eq!(link_step(&bin.join("oreyard"), &new), LinkStep::LeaveAlone);
         link_command(&bin, &new).unwrap();
