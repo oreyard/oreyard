@@ -175,9 +175,9 @@ jobs:
   # and Intel Macs both.
   macos:
     name: macOS
-    # macos-15 machines are short on GitHub right now: jobs wait 15 minutes and cancel without
-    # starting. macos-26 is Apple chips too, from another pool (macos-14 is gone).
-    runs-on: macos-26
+    # GitHub's Apple-chip Macs (macos-15, macos-26) are short right now: jobs wait 15 minutes and
+    # cancel without starting. An Intel Mac builds both halves too; it opens the Intel one.
+    runs-on: macos-15-intel
     timeout-minutes: 150
     env:
       # The oldest macOS it runs on, the same as in packaging/macos/Info.plist.
