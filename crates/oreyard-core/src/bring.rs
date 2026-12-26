@@ -1076,6 +1076,48 @@ pub(crate) mod tests {
         ));
     }
 
+    /// Minecraft (Java) locks `session.lock` with `fcntl`, which only another program's lock
+    /// shows. Perl comes with every Mac.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_world_thats_open_in_minecraft_is_left_alone() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+
+        let (temp, oreyard) = oreyard();
+        let save = temp.path().join("save");
+        write(
+            &save,
+            &[("level.dat", &level_dat(&[])), ("session.lock", b"")],
+        );
+        let world = World::open(&save).unwrap();
+        // macOS's `struct flock`: start, length, pid, type, whence.
+        let script = r#"use Fcntl; open(my $f, "+<", $ARGV[0]) or die "$!";
+            fcntl($f, F_SETLKW, pack("qqlss", 0, 0, 0, F_WRLCK, 0)) or die "$!";
+            $| = 1; print "locked\n"; <STDIN>;"#;
+        let mut minecraft = Command::new("perl")
+            .args(["-e", script])
+            .arg(save.join("session.lock"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(minecraft.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "locked\n");
+
+        assert!(matches!(
+            oreyard.bring_world("smp", &world, |_, _| true),
+            Err(Error::WorldInUse { .. })
+        ));
+        // Closing its input lets it go.
+        drop(minecraft.stdin.take());
+        minecraft.wait().unwrap();
+        assert!(!crate::platform::is_locked(&save.join("session.lock")));
+    }
+
     #[test]
     fn old_servers_know_settings_by_number() {
         let bytes = level(&[byte("Difficulty", 2), byte("GameType", 0)]);

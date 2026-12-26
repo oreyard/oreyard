@@ -4539,6 +4539,7 @@ dependencies = [
  "hex",
  "iana-time-zone",
  "image",
+ "libc",
  "md-5 0.11.0",
  "playit-agent-core",
  "playit-api-client",

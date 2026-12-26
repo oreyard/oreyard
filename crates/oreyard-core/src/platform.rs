@@ -150,8 +150,27 @@ pub(crate) fn is_locked(file: &Path) -> bool {
     fs::read(file).is_err_and(|error| error.raw_os_error() == Some(ERROR_LOCK_VIOLATION))
 }
 
+/// Does another program hold this file locked? (Minecraft locks `session.lock` in the world it
+/// has open, the way Java locks files: with `fcntl`.)
+#[cfg(target_os = "macos")]
+pub(crate) fn is_locked(file: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+
+    let Ok(file) = fs::File::open(file) else {
+        return false;
+    };
+    // Asks whether the whole file could be locked for writing. If not, the answer says by what.
+    // SAFETY: `flock` is plain numbers, so all zeros is a valid one, and `fcntl` gets an open
+    // file and a pointer to it that lives for the whole call.
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK;
+    lock.l_whence = libc::SEEK_SET as libc::c_short;
+    let asked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
+    asked == 0 && lock.l_type != libc::F_UNLCK
+}
+
 /// Not known on other systems.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub(crate) fn is_locked(_file: &Path) -> bool {
     false
 }
