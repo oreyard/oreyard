@@ -147,7 +147,9 @@ them safely, backs them up and puts in mods, plugins and data packs.
   `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc`. You can also give the AppImage the
   words yourself: `./Oreyard-<version>-x86_64.AppImage list`. If `~/.local/bin/oreyard` is already
   a file of your own (like the separate `oreyard` download of 0.1.9 and before), Oreyard leaves it
-  alone: delete it to use the app's. On a PC without a screen, see
+  alone: delete it to use the app's. If `command -v oreyard` shows a place other than
+  `~/.local/bin`, an older `oreyard` is found first: one built with `cargo install` lives in
+  `~/.cargo/bin`, and `cargo uninstall oreyard` removes it. On a PC without a screen, see
   [the command's README](crates/oreyard-cli/README.md#install).
 
 ```sh

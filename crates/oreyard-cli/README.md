@@ -41,7 +41,9 @@ with nothing else to download.
   can't find it. Then sign out and back in (many Linux systems add the folder at sign-in), or add
   `export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc`. If `~/.local/bin/oreyard` is already a
   file of your own (like the separate `oreyard` download of 0.1.9 and before), Oreyard leaves it
-  alone: delete it to use the app's.
+  alone: delete it to use the app's. If `command -v oreyard` shows a place other than
+  `~/.local/bin`, an older `oreyard` is found first: one built with `cargo install` lives in
+  `~/.cargo/bin`, and `cargo uninstall oreyard` removes it.
 
 On a Linux PC without a screen, where the app can't open, make the link yourself:
 
