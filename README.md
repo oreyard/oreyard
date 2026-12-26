@@ -138,8 +138,6 @@ them with their live console and stops them safely, backs them up and puts in mo
 packs. Every release has it next to the app: `oreyard-v<version>-linux-x86_64.tar.gz`, one file for
 any 64-bit Linux, and `oreyard-v<version>-windows-x86_64.zip` for Windows. The release notes say how
 to install it.
-Up to 0.1.9, the command's downloads are on
-[its old releases page](https://github.com/oreyard/oreyard-core/releases).
 
 ```sh
 oreyard new survival          # asks for the type, the version and Mojang's EULA, then sets it up

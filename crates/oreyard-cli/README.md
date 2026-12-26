@@ -32,8 +32,6 @@ Download the newest version from [Releases](https://github.com/oreyard/oreyard/r
 comes with the app: `oreyard-v<version>-linux-x86_64.tar.gz` for 64-bit Linux, or
 `oreyard-v<version>-windows-x86_64.zip` for Windows, with nothing else to install. Each release says
 how.
-Up to 0.1.9, the command's downloads are on
-[its old releases page](https://github.com/oreyard/oreyard-core/releases).
 
 To build it yourself instead, you need [Rust](https://rustup.rs):
 
