@@ -234,6 +234,12 @@ fn ask(shell: &mut Shell, wanted: Wanted, from: u32, cx: &mut Context<Shell>) {
     .detach();
 }
 
+/// Where the shop column starts on a page `width` wide, when the shelf is beside it: messages
+/// go over the shop, so they never cover the shelf's Pack for friends.
+pub fn shop_starts_at(width: f32) -> Option<f32> {
+    (width >= SIDE_BY_SIDE).then_some(SHELF + GAP)
+}
+
 pub fn render(
     shell: &mut Shell,
     width: f32,

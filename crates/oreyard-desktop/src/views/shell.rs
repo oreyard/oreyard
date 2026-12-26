@@ -1123,11 +1123,19 @@ impl Shell {
         // it: nothing moves under the pointer when they come and go.
         // Over the box to type in, on the pages that have one.
         let types = matches!(self.page, Page::Chat | Page::Console);
+        // On Mods: over the shop when the shelf is beside it, else above Pack for friends.
+        let (left, raised) = match self.page {
+            Page::Mods => match mods::shop_starts_at(room.width - 2. * room.side()) {
+                Some(shop) => (room.side() + shop, false),
+                None => (0., true),
+            },
+            _ => (0., types),
+        };
         let message = entry.message.clone().map(|message| {
             div()
                 .absolute()
-                .bottom(px(if types { 84. } else { 24. }))
-                .left_0()
+                .bottom(px(if raised { 84. } else { 24. }))
+                .left(px(left))
                 .right_0()
                 .flex()
                 .justify_center()
