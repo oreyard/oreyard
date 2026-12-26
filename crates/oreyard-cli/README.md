@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/oreyard-logo-dark-bg.svg">
-    <img src="assets/oreyard-logo-light-bg.svg" alt="Oreyard" width="320">
+    <source media="(prefers-color-scheme: dark)" srcset="../../docs/oreyard-logo-dark-bg.svg">
+    <img src="../../docs/oreyard-logo-light-bg.svg" alt="Oreyard" width="320">
   </picture>
 </p>
 
@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://oreyard.suraniharsh.com/github"><b>Website</b></a> ·
-  <a href="https://github.com/oreyard/oreyard-core/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/oreyard/oreyard/releases/latest"><b>Download</b></a> ·
   <a href="https://discord.gg/vnRXtwZqG2"><b>Discord</b></a>
 </p>
 
@@ -18,22 +18,26 @@ it, and gets the right Java for it, so you never install Java by hand. Then it r
 its live console and stops it safely, backs up and restores your worlds, and puts in mods, plugins,
 data packs and shaders from Modrinth.
 
-This repository is Oreyard Core: the part of [Oreyard](https://github.com/oreyard/oreyard) that does
-the work, and the `oreyard` command, written in Rust. Looking for the app, with windows and buttons?
-[Get Oreyard](https://github.com/oreyard/oreyard).
+This folder is the `oreyard` command, written in Rust. It is part of the
+[Oreyard](https://github.com/oreyard/oreyard) repository, next to the app and to Oreyard Core
+([`crates/oreyard-core`](../oreyard-core)), the part that does the work for both. Until 0.1.9 the
+core and the command had their own repository, `oreyard/oreyard-core`. Looking for the app, with
+windows and buttons? [Get Oreyard](https://github.com/oreyard/oreyard).
 
 > **Status: early.** For Linux and Windows, Java Edition only (Paper, Vanilla and Fabric).
 
 ## Install
 
-Download the newest version from [Releases](https://github.com/oreyard/oreyard-core/releases): one file for
-64-bit Linux or Windows, with nothing else to install. Each release says how.
+Download the newest version from [Releases](https://github.com/oreyard/oreyard/releases), where it
+comes with the app: `oreyard-v<version>-linux-x86_64.tar.gz` for 64-bit Linux, or
+`oreyard-v<version>-windows-x86_64.zip` for Windows, with nothing else to install. Each release says
+how.
 
 To build it yourself instead, you need [Rust](https://rustup.rs):
 
 ```sh
-git clone https://github.com/oreyard/oreyard-core.git
-cd oreyard-core
+git clone https://github.com/oreyard/oreyard.git
+cd oreyard
 cargo install --path crates/oreyard-cli
 ```
 
@@ -188,40 +192,42 @@ if there is one (`$JAVA_HOME`, your `PATH` or `/usr/lib/jvm`), and otherwise dow
 
 ## Development
 
-The code is a Cargo workspace with two crates:
+The command is two of the crates in this repository's Cargo workspace:
 
-- `crates/oreyard-core`: the library with all the logic, shared with the app: downloads and Java,
-  running and stopping servers, players and the friends list, their faces (from their Minecraft
-  skins) and play time, chat, backups, `server.properties`, the launcher's version, PC and server
-  usage, playit.gg tunnels, and newer releases of Oreyard.
-- `crates/oreyard-cli`: the `oreyard` command, a thin layer over the core.
+- [`crates/oreyard-core`](../oreyard-core): the library with all the logic, shared with the app:
+  downloads and Java, running and stopping servers, players and the friends list, their faces (from
+  their Minecraft skins) and play time, chat, backups, `server.properties`, the launcher's version,
+  PC and server usage, playit.gg tunnels, and newer releases of Oreyard.
+- [`crates/oreyard-cli`](.): the `oreyard` command, a thin layer over the core.
+
+From the top folder of the repository:
 
 ```sh
-cargo test                                   # unit tests, offline
+cargo test -p oreyard-core -p oreyard        # unit tests, offline
 cargo test -p oreyard-core -- --ignored      # also checks the live Mojang, TLauncher, PaperMC, Adoptium and Azul APIs
-cargo clippy --all-targets
+cargo clippy -p oreyard-core -p oreyard --all-targets
 cargo run -p oreyard -- list                 # run without installing
 ```
 
 ## AI use
 
 Most of Oreyard's code is written with AI. I decide what goes in and test releases on my own
-servers. If something looks wrong, please [open an issue](https://github.com/oreyard/oreyard-core/issues).
+servers. If something looks wrong, please [open an issue](https://github.com/oreyard/oreyard/issues).
 
 ## Help and ideas
 
 Questions, ideas, or a world to show off: come to the [Oreyard Discord](https://discord.gg/vnRXtwZqG2).
-Found something broken? [Open an issue](https://github.com/oreyard/oreyard-core/issues). Guides about
+Found something broken? [Open an issue](https://github.com/oreyard/oreyard/issues). Guides about
 Minecraft servers are on [the website](https://oreyard.suraniharsh.com/learn).
 
 ## Licence
 
-Oreyard is free software under the [GNU General Public License](LICENSE), version 3 or (at your option)
+Oreyard is free software under the [GNU General Public License](../../LICENSE), version 3 or (at your option)
 any later version. You can use, change and share it. If you share it, changed or not, you have to
 share its code under the same licence too. It comes with no warranty.
 
 The libraries it is built with have their own licences, listed in
-[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+[THIRD-PARTY-LICENSES.txt](../../THIRD-PARTY-LICENSES.txt).
 
 ## Not affiliated with Mojang
 
