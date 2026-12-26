@@ -22,6 +22,8 @@ mod tray;
 mod updates;
 mod views;
 
+use std::ffi::OsString;
+use std::process::ExitCode;
 use std::rc::Rc;
 
 use gpui::{
@@ -76,16 +78,23 @@ pub enum AppAction {
     Quit,
 }
 
-fn main() {
+fn main() -> ExitCode {
+    // `oreyard list`, `oreyard --help`: with words after its name, this program is the
+    // `oreyard` command. It runs the command and ends, before anything of the app starts (no
+    // window, tray, single-instance door, desktop entry or update check).
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if is_command(&args) {
+        return oreyard_cli::run(args);
+    }
     // Opened a second time: the Oreyard that's already there shows its window instead.
     #[cfg(windows)]
     if tray::show_if_open() {
-        return;
+        return ExitCode::SUCCESS;
     }
     #[cfg(target_os = "linux")]
     let door = match single::start() {
         single::Start::First(door) => door,
-        single::Start::AlreadyOpen => return,
+        single::Start::AlreadyOpen => return ExitCode::SUCCESS,
     };
     // `Explicit`: closing the window doesn't quit, so servers keep running and the tray icon
     // brings the window back. Quitting goes through `quit`, which stops servers first.
@@ -167,6 +176,15 @@ fn main() {
             })
             .detach();
         });
+    ExitCode::SUCCESS
+}
+
+/// Whether the program was started as the `oreyard` command: with anything at all after its
+/// name. The app itself is always started with nothing there: by the app menu and its
+/// `.desktop` file, a double-click, the Windows installer's "open Oreyard" (also after a
+/// one-click update) and the Linux update's restart.
+fn is_command(args: &[OsString]) -> bool {
+    args.len() > 1
 }
 
 fn open_window(cx: &mut App) {
@@ -284,4 +302,18 @@ pub fn quit(cx: &mut App) {
         open_window(cx);
     }
     servers.update(cx, |servers, cx| servers.quit(cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_after_the_name_make_it_the_command() {
+        let args = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(!is_command(&args(&["/usr/bin/oreyard-desktop"])));
+        assert!(is_command(&args(&["oreyard", "list"])));
+        assert!(is_command(&args(&["Oreyard.exe", "--version"])));
+        assert!(is_command(&args(&["oreyard", ""])));
+    }
 }
