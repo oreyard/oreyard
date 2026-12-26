@@ -1,0 +1,2 @@
+# Windows reads its .cmd files most reliably with Windows line endings.
+*.cmd text eol=crlf

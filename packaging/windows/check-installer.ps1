@@ -1,4 +1,5 @@
-# Install Oreyard from its installer, open it, close it and uninstall it again.
+# Install Oreyard from its installer, try the `oreyard` command, open the app, close it, install
+# it again over itself (as an update does) and uninstall it.
 #
 #   packaging\windows\check-installer.ps1 dist\Oreyard-0.1.0-Setup.exe
 #
@@ -21,11 +22,61 @@ function Run($program, [string[]] $options) {
 $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 $folder = "$env:LOCALAPPDATA\Programs\Oreyard"
 $shortcut = "$([Environment]::GetFolderPath('Programs'))\Oreyard.lnk"
+$command = "$folder\bin\oreyard.cmd"
+
+# How many times the command's folder is on the user's own PATH, as new terminals will see it.
+function TimesOnPath {
+    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+    @("$path".Split(';') | Where-Object { $_.TrimEnd('\') -eq "$folder\bin" }).Count
+}
 
 Step 'it installs' {
     Run (Resolve-Path $Installer).ProviderPath $quiet
-    foreach ($file in "$folder\Oreyard.exe", "$folder\LICENSE.txt", "$folder\THIRD-PARTY-LICENSES.txt", $shortcut) {
+    foreach ($file in "$folder\Oreyard.exe", "$folder\LICENSE.txt", "$folder\THIRD-PARTY-LICENSES.txt", $command, $shortcut) {
         if (-not (Test-Path $file)) { throw "no $file" }
+    }
+}
+
+Step 'the oreyard command is on the PATH once' {
+    $times = TimesOnPath
+    if ($times -ne 1) { throw "$folder\bin is on the PATH $times times" }
+}
+
+# The command with a (pretend) server, in a folder of its own: list it, back up its world, change
+# the world, put the backup back, and delete the server. No window opens for any of it.
+Step 'the oreyard command works' {
+    $work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
+    $env:OREYARD_HOME = "$work\home"
+    try {
+        function Oreyard { & $command @args; if ($LASTEXITCODE -ne 0) { throw "oreyard $args failed ($LASTEXITCODE)" } }
+        $server = "$env:OREYARD_HOME\servers\test"
+        New-Item -ItemType Directory "$server\world" | Out-Null
+        Set-Content -Encoding ascii "$server\oreyard.toml" @'
+type = "paper"
+version = "26.3"
+memory_mb = 2048
+java = 25
+'@
+        Set-Content -Encoding ascii "$server\world\level.dat" before
+        $version = Oreyard --version
+        if ($version -notmatch '^oreyard \d') { throw "--version said: $version" }
+        if (-not ((Oreyard list) -match 'test')) { throw 'the server is not in the list' }
+        Oreyard backup test
+        Set-Content -Encoding ascii "$server\world\level.dat" after
+        Oreyard restore test (Get-ChildItem "$env:OREYARD_HOME\backups\test")[0].Name --yes
+        if ((Get-Content "$server\world\level.dat") -ne 'before') { throw 'the world did not come back' }
+        Oreyard delete test --with-backups --yes
+        if (Test-Path $server) { throw 'the server is still there' }
+        # A failing command says so with its exit code. (What it prints on the error output
+        # mustn't stop this script.)
+        $ErrorActionPreference = 'Continue'
+        $null = & $command backup nothing-here 2>$null
+        $ErrorActionPreference = 'Stop'
+        if ($LASTEXITCODE -ne 1) { throw "a failed command ended with $LASTEXITCODE, not 1" }
+        if (Get-Process Oreyard -ErrorAction SilentlyContinue) { throw 'the app opened' }
+    } finally {
+        Remove-Item Env:\OREYARD_HOME
+        Remove-Item -Recurse -Force $work
     }
 }
 
@@ -50,10 +101,18 @@ Step 'closing the window ends it' {
     if (-not $app.WaitForExit(20000)) { throw 'it is still there' }
 }
 
+Step 'installing it again, as an update does, keeps it on the PATH once' {
+    Run (Resolve-Path $Installer).ProviderPath $quiet
+    $times = TimesOnPath
+    if ($times -ne 1) { throw "$folder\bin is on the PATH $times times" }
+}
+
 Step 'it uninstalls' {
     Run "$folder\unins000.exe" $quiet
     # The uninstaller finishes in a copy of itself, after the one just waited for.
     for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
     if (Test-Path "$folder\Oreyard.exe") { throw "$folder is still there" }
+    if (Test-Path $command) { throw "$command is still there" }
     if (Test-Path $shortcut) { throw "$shortcut is still there" }
+    if ((TimesOnPath) -ne 0) { throw "$folder\bin is still on the PATH" }
 }
