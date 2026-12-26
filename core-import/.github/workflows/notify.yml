@@ -1,0 +1,49 @@
+# Tells the Oreyard admin panel (its alerts) when a ci or release run fails (never for pull requests; only the
+# first failure in a row), and when a release run succeeds. Signed with the organisation secret
+# OREYARD_HOOK_SECRET (the same value as the site's HOOK_SECRET, in oreyard/oreyard-site); without it, nothing is sent.
+name: notify
+
+on:
+  workflow_run:
+    workflows: [ci, release]
+    types: [completed]
+
+permissions:
+  actions: read
+
+jobs:
+  notify:
+    # Never for pull requests: those failures are the pull request's own business.
+    if: >-
+      github.event.workflow_run.event != 'pull_request' && (github.event.workflow_run.conclusion == 'failure' ||
+      (github.event.workflow_run.name == 'release' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tell the admin panel
+        env:
+          SECRET: ${{ secrets.OREYARD_HOOK_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [ -z "$SECRET" ]; then echo "No OREYARD_HOOK_SECRET: nothing sent."; exit 0; fi
+          if [ "$CONCLUSION" = success ]; then
+            kind=released; title="$BRANCH"; branch=""; url="https://github.com/$REPO/releases/tag/$BRANCH"
+          else
+            before=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?branch=$BRANCH&status=completed&per_page=5" \
+              --jq "[.workflow_runs[] | select(.id < $RUN_ID)][0].conclusion // \"\"")
+            if [ "$before" = failure ]; then echo "It failed last time too: already told."; exit 0; fi
+            kind=run-failed; title="$WORKFLOW"; branch="$BRANCH"; url="$RUN_URL"
+          fi
+          body=$(jq -nc --arg kind "$kind" --arg repo "$REPO" --arg title "$title" --arg branch "$branch" --arg url "$url" \
+            '{kind: $kind, repo: $repo, title: $title, url: $url} + (if $branch == "" then {} else {branch: $branch} end)')
+          time=$(date +%s)
+          signature=$(printf '%s.%s' "$time" "$body" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1)
+          curl -fsS --retry 3 -X POST https://oreyard.suraniharsh.com/m/hook \
+            -H 'content-type: application/json' -H "x-oreyard-time: $time" -H "x-oreyard-signature: sha256=$signature" \
+            --data "$body"
