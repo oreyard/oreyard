@@ -1,5 +1,5 @@
-//! What differs between Linux and Windows: starting programs, asking about running ones, and
-//! moving files.
+//! What differs between Linux, Windows and macOS: starting programs, asking about running
+//! ones, and moving files.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -35,8 +35,9 @@ pub(crate) fn away_from_ctrl_c(command: &mut Command) {
 }
 
 /// Options every server's Java gets. On Windows, Java would otherwise write (and read) its
-/// console in the PC's old character set, which breaks names and chat in most languages.
-/// The `sun.` ones are the same thing for Java 8 to 18.
+/// console in the PC's old character set, which breaks names and chat in most languages. A Mac
+/// app opened from the Dock has no language setting for Java to go by, which does the same up
+/// to Java 17. The `sun.` ones are the same thing for Java 8 to 18.
 pub(crate) const JAVA_OPTIONS: &[&str] = if cfg!(windows) {
     &[
         "-Dfile.encoding=UTF-8",
@@ -45,6 +46,17 @@ pub(crate) const JAVA_OPTIONS: &[&str] = if cfg!(windows) {
         "-Dstderr.encoding=UTF-8",
         "-Dsun.stdout.encoding=UTF-8",
         "-Dsun.stderr.encoding=UTF-8",
+    ]
+} else if cfg!(target_os = "macos") {
+    &[
+        "-Dfile.encoding=UTF-8",
+        "-Dstdin.encoding=UTF-8",
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
+        "-Dsun.stdout.encoding=UTF-8",
+        "-Dsun.stderr.encoding=UTF-8",
+        // A plugin that draws pictures would otherwise put a Java icon in the Dock.
+        "-Djava.awt.headless=true",
     ]
 } else {
     &[]
