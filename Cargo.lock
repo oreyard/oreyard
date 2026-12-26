@@ -4518,7 +4518,7 @@ dependencies = [
 
 [[package]]
 name = "oreyard-cli"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "clap",
@@ -4530,7 +4530,7 @@ dependencies = [
 
 [[package]]
 name = "oreyard-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4565,7 +4565,7 @@ dependencies = [
 
 [[package]]
 name = "oreyard-desktop"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-channel",
  "chrono",
@@ -4587,14 +4587,14 @@ dependencies = [
 
 [[package]]
 name = "oreyard-land"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "oreyard-ui"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "gpui",
  "image",

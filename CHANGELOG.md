@@ -5,19 +5,34 @@ style.
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-26
+
 ### Added
 
-- Linux: a `.deb` (Ubuntu, Debian, Linux Mint, Pop!_OS) and an `.rpm` (Fedora, openSUSE) next to
-  the AppImage. Both put Oreyard in your app menu and the `oreyard` command on your `PATH`.
-
-### Changed
-
-- The app is now also the `oreyard` command, with no separate download: type `oreyard --help`
-  in a terminal. On Windows the installer adds it; on Linux it appears in `~/.local/bin` once the
-  AppImage has been opened. The command's own downloads stay on
+- Oreyard is also the `oreyard` command, with nothing else to install: type `oreyard --help` in a
+  terminal (`oreyard` on its own opens the app). On Windows the installer puts it on the `PATH`; on
+  Linux the `.deb` and `.rpm` do, and the AppImage puts it in `~/.local/bin` once it has been
+  opened. The separate downloads of the command stay on
   [oreyard-core's releases](https://github.com/oreyard/oreyard-core/releases), up to 0.1.9; its
   history until then is in
   [crates/oreyard-cli/CHANGELOG.md](https://github.com/oreyard/oreyard/blob/main/crates/oreyard-cli/CHANGELOG.md).
+- Linux: a `.deb` (Ubuntu, Debian, Linux Mint, Pop!_OS) and an `.rpm` (Fedora, openSUSE) next to
+  the AppImage. Both put Oreyard in your app menu.
+- Worlds that were on when you click Restart to update start again by themselves afterwards. This
+  works from the next update on, since the version you update from has to note them.
+
+### Changed
+
+- Oreyard Core and the `oreyard` command now live in this repository, so the app, the core and the
+  command are changed, tested and released together.
+
+### Fixed
+
+- A new world's name is never one another world already has: a second "Alex's World" is called
+  "Alex's World 2".
+- The world's name stays readable at the top at the size Oreyard opens at and in half a screen,
+  instead of being cut to its first letters.
+- On the Mods page, messages no longer cover Pack for friends.
 
 ## [0.1.9] - 2026-12-26
 
