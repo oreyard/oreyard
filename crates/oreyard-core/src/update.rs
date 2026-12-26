@@ -204,7 +204,8 @@ mod tests {
 
     #[test]
     fn the_commands_files_are_never_picked() {
-        // The `oreyard` command is released next to the app, and listed before it.
+        // Other files in a release, listed before the app's, are never picked: like the
+        // `oreyard` command's own downloads, which releases had up to 0.1.9.
         let sum = format!("sha256:{SHA}");
         let all = format!(
             "{},{},{},{},{}",
