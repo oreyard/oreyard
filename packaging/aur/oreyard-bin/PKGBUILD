@@ -1,0 +1,45 @@
+# Maintainer: Harsh Surani (https://github.com/suraniharsh)
+#
+# Made from packaging/aur in https://github.com/oreyard/oreyard: change it there, not on the AUR.
+# Each release fills in pkgver and the checksum (packaging/aur/update.sh).
+
+pkgname=oreyard-bin
+_appimage=Oreyard
+pkgver=0.1.9
+pkgrel=1
+pkgdesc='Play Minecraft with your friends on a server on your own PC, free'
+arch=('x86_64')
+url='https://oreyard.suraniharsh.com'
+license=('GPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'dbus' 'fontconfig' 'hicolor-icon-theme' 'libxcb' 'libxkbcommon'
+         'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+optdepends=('vulkan-intel: Vulkan driver for Intel graphics'
+            'vulkan-radeon: Vulkan driver for AMD graphics'
+            'nvidia-utils: Vulkan driver for NVIDIA graphics')
+provides=('oreyard')
+conflicts=('oreyard')
+options=('!strip' '!debug')
+source=("${_appimage}-${pkgver}-${CARCH}.AppImage::https://github.com/oreyard/oreyard/releases/download/v${pkgver}/${_appimage}-${pkgver}-${CARCH}.AppImage")
+noextract=("${_appimage}-${pkgver}-${CARCH}.AppImage")
+sha256sums=('c310390b2ddfb2ab7256d640b4b4c06abecd1dca6f55b0b672b78d0a56b7296c')
+
+prepare() {
+  # The AppImage holds only Oreyard's program, menu entry, icons and licences: take them out of it.
+  chmod +x "${_appimage}-${pkgver}-${CARCH}.AppImage"
+  rm -rf squashfs-root
+  "./${_appimage}-${pkgver}-${CARCH}.AppImage" --appimage-extract >/dev/null
+}
+
+package() {
+  cd squashfs-root/usr
+  install -Dm755 bin/oreyard-desktop "${pkgdir}/usr/bin/oreyard-desktop"
+  # The same program is the `oreyard` command: `oreyard --help`.
+  ln -s oreyard-desktop "${pkgdir}/usr/bin/oreyard"
+  install -Dm644 share/applications/oreyard-desktop.desktop -t "${pkgdir}/usr/share/applications"
+  for size in 32 64 128 256; do
+    install -Dm644 "share/icons/hicolor/${size}x${size}/apps/oreyard-desktop.png" \
+      -t "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps"
+  done
+  install -Dm644 share/doc/oreyard-desktop/LICENSE share/doc/oreyard-desktop/THIRD-PARTY-LICENSES.txt \
+    -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}
