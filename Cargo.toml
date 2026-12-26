@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = [
+  "crates/oreyard-cli",
+  "crates/oreyard-core",
+  "crates/oreyard-desktop",
+  "crates/oreyard-land",
+  "crates/oreyard-ui",
+]
 
 [workspace.package]
 version = "0.1.9"
@@ -11,8 +17,7 @@ repository = "https://github.com/oreyard/oreyard"
 [workspace.dependencies]
 oreyard-land = { path = "crates/oreyard-land" }
 oreyard-ui = { path = "crates/oreyard-ui" }
-# The core, from its GitHub repo. (Locally, `.cargo/config.toml` may point this at a checkout.)
-oreyard-core = { git = "https://github.com/oreyard/oreyard-core" }
+oreyard-core = { path = "crates/oreyard-core" }
 
 # GPUI, pinned to one exact revision so it never changes under us. This is Sonora's fork of
 # Zed's GPUI (Apache-2.0); the prototype decides whether we stay on it.
@@ -52,6 +57,10 @@ winresource = "0.1"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# The `oreyard` command is one small file to download: leave out its symbols too.
+[profile.release.package.oreyard]
+strip = true
 
 # GPUI is far too slow without optimisation, so the libraries are optimised even in debug
 # builds; our own code stays quick to compile.
