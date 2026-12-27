@@ -3,15 +3,20 @@
 //!
 //! The tray runs on its own thread. The app sends it a [`TrayState`] whenever what it shows
 //! changes; clicks in its menu come back as [`AppAction`]s. What it shows is decided here;
-//! `linux.rs` and `windows.rs` each know how to show it on their system.
+//! `linux.rs`, `windows.rs` and `macos.rs` each know how to show it on their system. (On a
+//! Mac it's the icon in the menu bar, and it runs on the app's own thread.)
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "linux")]
 pub use linux::start;
+#[cfg(target_os = "macos")]
+pub use macos::start;
 #[cfg(windows)]
 pub use windows::{show_if_open, start};
 

@@ -36,6 +36,10 @@ uuid = { version = "1.18", features = ["serde"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 zstd = "0.14.5"
 
+# macOS: asking whether Minecraft has a world open (`platform::is_locked`).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 tempfile = "3.27.0"
 # A small web server that plays Google in the Drive tests.

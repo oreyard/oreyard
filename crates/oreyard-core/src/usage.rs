@@ -88,7 +88,9 @@ impl Monitor {
 
 impl Monitor {
     /// Bytes read and written a second since the last reading, over all drives. Parts of one
-    /// drive mounted in several places (`/` and `/boot`) count once each, by their name.
+    /// drive mounted in several places (`/` and `/boot`) count once each, by their name. On a
+    /// Mac, every volume of a drive has a name of its own but gives the whole drive's numbers,
+    /// so the same numbers count once.
     fn disk_speed(&mut self) -> (f32, f32) {
         let now = Instant::now();
         let since = self.last_read.replace(now).map(|last| now - last);
@@ -105,8 +107,12 @@ impl Monitor {
         let mut seen = HashSet::new();
         let (mut read, mut written) = (0u64, 0u64);
         for disk in disks.iter() {
-            if seen.insert(disk.name().to_os_string()) {
-                let usage = disk.usage();
+            let usage = disk.usage();
+            #[cfg(target_os = "macos")]
+            let drive = (usage.total_read_bytes, usage.total_written_bytes);
+            #[cfg(not(target_os = "macos"))]
+            let drive = disk.name().to_os_string();
+            if seen.insert(drive) {
                 read += usage.read_bytes;
                 written += usage.written_bytes;
             }

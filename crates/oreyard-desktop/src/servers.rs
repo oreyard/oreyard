@@ -1732,6 +1732,9 @@ impl Servers {
             if let Some(file) = &self.install_on_quit {
                 crate::updates::install(file);
             }
+            #[cfg(target_os = "macos")]
+            crate::mac::quit(cx);
+            #[cfg(not(target_os = "macos"))]
             cx.quit();
         }
     }

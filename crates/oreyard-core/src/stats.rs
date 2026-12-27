@@ -43,6 +43,14 @@ const MOST_MINUTES: u32 = 20_000;
 const MINUTES: &str = "server_minutes";
 
 const STATS_FILE: &str = "stats.json";
+/// The system each report names.
+const OS: &str = if cfg!(windows) {
+    "windows"
+} else if cfg!(target_os = "macos") {
+    "macos"
+} else {
+    "linux"
+};
 
 /// How many of each thing: for "server.kind", `{"paper": 2, "vanilla": 1}`.
 type Facts = BTreeMap<String, BTreeMap<String, i64>>;
@@ -384,7 +392,7 @@ fn facts(oreyard: &Oreyard, app: &str, now: Timestamp) -> (Facts, Vec<&'static s
             .or_default() += 1;
     };
     add("pc.app", app);
-    add("pc.system", system());
+    add("pc.system", &system());
     add("pc.package", package());
     if let Some(mb) = crate::total_memory_mb() {
         // PCs report a little less than what's in them.
@@ -559,21 +567,56 @@ fn is_version(version: &str) -> bool {
         })
 }
 
-fn system() -> &'static str {
+fn system() -> String {
+    if cfg!(target_os = "macos") {
+        return mac_system(sysinfo::System::os_version().ok().as_deref());
+    }
     if !cfg!(windows) {
-        return "Linux";
+        return "Linux".into();
     }
     match sysinfo::System::os_version() {
         Ok(version) if version.starts_with("11") => "Windows 11",
         Ok(version) if version.starts_with("10") => "Windows 10",
         _ => "Windows",
     }
+    .into()
+}
+
+/// A Mac's system with its main version only: "15.2" is "macOS 15".
+fn mac_system(version: Option<&str>) -> String {
+    let major = version
+        .and_then(|version| version.split('.').next())
+        .filter(|major| {
+            (1..=2).contains(&major.len()) && major.bytes().all(|b| b.is_ascii_digit())
+        });
+    match major {
+        Some(major) => format!("macOS {major}"),
+        None => "macOS".into(),
+    }
+}
+
+/// Is this program the one in a Mac app: `Oreyard.app/Contents/MacOS/Oreyard`?
+fn in_mac_app(exe: &Path) -> bool {
+    let mut folders = exe.ancestors().skip(1);
+    let mut next_is = |name: &str| {
+        folders
+            .next()
+            .is_some_and(|folder| folder.file_name().is_some_and(|n| n == name))
+    };
+    next_is("MacOS")
+        && next_is("Contents")
+        && folders
+            .next()
+            .is_some_and(|app| app.extension().is_some_and(|ext| ext == "app"))
 }
 
 /// How Oreyard got onto this PC.
 fn package() -> &'static str {
     if std::env::var_os("APPIMAGE").is_some() {
         return "appimage";
+    }
+    if cfg!(target_os = "macos") && std::env::current_exe().is_ok_and(|exe| in_mac_app(&exe)) {
+        return "app";
     }
     // The Windows setup puts its uninstaller next to Oreyard.
     let setup = std::env::current_exe()
@@ -666,13 +709,19 @@ impl Stats {
     }
 }
 
-/// Where the copy of `stats.json` is: `~/.config/oreyard`, or `%APPDATA%\oreyard` on Windows.
+/// Where the copy of `stats.json` is: `~/.config/oreyard`, `%APPDATA%\oreyard` on Windows,
+/// and `~/Library/Preferences/oreyard` on a Mac (whose config folder is the data folder).
 /// None for an Oreyard with a folder of its own (`$OREYARD_HOME`), for trying things out.
 fn copy_file() -> Option<PathBuf> {
     if std::env::var_os("OREYARD_HOME").is_some() {
         return None;
     }
-    Some(dirs::config_dir()?.join("oreyard").join(STATS_FILE))
+    let folder = if cfg!(target_os = "macos") {
+        dirs::preference_dir()
+    } else {
+        dirs::config_dir()
+    };
+    Some(folder?.join("oreyard").join(STATS_FILE))
 }
 
 struct Reporter {
@@ -806,7 +855,7 @@ impl Reporter {
             v: 1,
             session: self.session.clone(),
             app: self.app.clone(),
-            os: if cfg!(windows) { "windows" } else { "linux" },
+            os: OS,
             open,
             live: self.live,
             batch,
@@ -853,6 +902,29 @@ fn now() -> Timestamp {
 mod tests {
     use super::*;
     use crate::FriendChange;
+
+    #[test]
+    fn names_a_macs_system_by_its_main_version() {
+        assert_eq!(mac_system(Some("15.2")), "macOS 15");
+        assert_eq!(mac_system(Some("26.0.1")), "macOS 26");
+        assert_eq!(mac_system(Some("11")), "macOS 11");
+        assert_eq!(mac_system(Some("something else")), "macOS");
+        assert_eq!(mac_system(None), "macOS");
+    }
+
+    #[test]
+    fn knows_a_program_in_a_mac_app() {
+        let app = Path::new("/Applications/Oreyard.app/Contents/MacOS/Oreyard");
+        assert!(in_mac_app(app));
+        assert!(!in_mac_app(Path::new("/Users/a/bin/oreyard")));
+        assert!(!in_mac_app(Path::new(
+            "/Applications/Oreyard/Contents/MacOS/Oreyard"
+        )));
+        assert!(!in_mac_app(Path::new(
+            "/Applications/Oreyard.app/MacOS/Oreyard"
+        )));
+        assert!(!in_mac_app(Path::new("Oreyard")));
+    }
 
     const DAY: i64 = 24 * 3600;
     /// Noon in India, on a Monday.
