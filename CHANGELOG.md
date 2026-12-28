@@ -5,6 +5,8 @@ style.
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-28
+
 ### Added
 
 - macOS 11 or newer, on Apple's chips and on Intel Macs: a `.dmg` to drag Oreyard to Applications.
@@ -12,6 +14,8 @@ style.
   from the Dock, or when the Mac shuts down) that stops your worlds safely first. It isn't signed by
   Apple yet, so the first time it needs Open Anyway in System Settings → Privacy & Security. A new
   version opens its release page instead of updating in one click.
+- Help and ideas in Settings › You: Oreyard's Discord and GitHub. "Friend can't join?" has an Ask
+  on Discord link at the bottom.
 
 ## [0.1.10] - 2026-12-26
 
